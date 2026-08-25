@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 
 /**
  * Publish: rebuild nicepeople.au from what is currently in Supabase Storage.
@@ -36,6 +37,30 @@ export async function POST() {
       { error: `Netlify refused the build (${res.status}). Try again in a minute.` },
       { status: 502 }
     );
+  }
+
+  // Record what was published, so "unpublished changes" is a fact about the
+  // site rather than something a page reload forgets.
+  try {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+    const r = await fetch(`${url}/storage/v1/object/website/manifest.json?t=${Date.now()}`, {
+      headers: { Authorization: `Bearer ${key}`, apikey: key },
+      cache: "no-store",
+    });
+    if (r.ok) {
+      const m = await r.json();
+      m.published_version = m.version;
+      await supabase.storage
+        .from("website")
+        .upload("manifest.json", new Blob([JSON.stringify(m, null, 1)], { type: "application/json" }), {
+          upsert: true,
+          contentType: "application/json",
+          cacheControl: "no-store",
+        });
+    }
+  } catch {
+    // the build was already triggered; failing to stamp it is not worth an error
   }
 
   return NextResponse.json({

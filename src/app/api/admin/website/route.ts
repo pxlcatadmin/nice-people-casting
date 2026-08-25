@@ -31,6 +31,8 @@ export interface WebsiteModel {
 }
 export interface Manifest {
   version: number;
+  /** The version that was last pushed to the live site. */
+  published_version?: number;
   /** Live on nicepeople.au, in this exact order. */
   board: string[];
   /** Signed, but not on the site yet. Same records, just not published. */
@@ -39,7 +41,11 @@ export interface Manifest {
 }
 
 function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer T> ? T : never) {
-  return cookieStore.get("admin_auth")?.value === process.env.ADMIN_PASSWORD;
+  const expected = process.env.ADMIN_PASSWORD;
+  // Without this guard, a deploy missing ADMIN_PASSWORD would compare
+  // undefined to undefined and let the whole internet in.
+  if (!expected) return false;
+  return cookieStore.get("admin_auth")?.value === expected;
 }
 
 /**
@@ -53,21 +59,42 @@ function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer 
 async function readManifest(): Promise<Manifest> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const empty: Manifest = { version: 1, board: [], models: {} };
-  if (!url || !key) return empty;
+  if (!url || !key) throw new Error("Storage is not configured.");
+
+  let res: Response;
   try {
-    const res = await fetch(`${url}/storage/v1/object/${BUCKET}/${MANIFEST}?t=${Date.now()}`, {
+    res = await fetch(`${url}/storage/v1/object/${BUCKET}/${MANIFEST}?t=${Date.now()}`, {
       headers: { Authorization: `Bearer ${key}`, apikey: key },
       cache: "no-store",
     });
-    if (!res.ok) return empty;
-    return (await res.json()) as Manifest;
-  } catch {
-    return empty;
+  } catch (e) {
+    throw new Error(`Could not read the board: ${(e as Error).message}. Nothing was saved.`);
   }
+
+  // The ONLY legitimate empty board is a bucket that has no manifest yet.
+  // Every other failure must throw, or a one-second outage would be treated as
+  // "the board is empty" and the next save would write that over everything.
+  if (res.status === 404) return { version: 1, board: [], models: {} };
+  if (!res.ok) throw new Error(`Could not read the board (${res.status}). Nothing was saved.`);
+
+  let m: Manifest;
+  try {
+    m = (await res.json()) as Manifest;
+  } catch {
+    throw new Error("The board file could not be read. Nothing was saved.");
+  }
+  if (!Array.isArray(m.board) || typeof m.models !== "object" || m.models === null) {
+    throw new Error("The board file looks wrong. Nothing was saved.");
+  }
+  return m;
 }
 
 async function writeManifest(m: Manifest) {
+  // Last line of defence: whatever went wrong upstream, refuse to persist a
+  // manifest that has lost everyone.
+  if (m.board.length === 0 && (m.waiting || []).length === 0 && Object.keys(m.models).length === 0) {
+    throw new Error("Refusing to save an empty board.");
+  }
   m.version = (m.version || 0) + 1;
   const { error } = await supabase.storage
     .from(BUCKET)
@@ -98,7 +125,12 @@ export async function GET() {
   const cookieStore = await cookies();
   if (!isAuthed(cookieStore)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const manifest = await readManifest();
+  let manifest: Manifest;
+  try {
+    manifest = await readManifest();
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+  }
   const everyone = [...manifest.board, ...(manifest.waiting || [])];
   const paths = everyone.flatMap((slug) =>
     (manifest.models[slug]?.photos || []).map((f) => `models/${slug}/${f}`)
@@ -153,7 +185,12 @@ export async function POST(request: NextRequest) {
   const files = form.getAll("files").filter((f): f is File => f instanceof File);
   if (!files.length) return NextResponse.json({ error: "No files" }, { status: 400 });
 
-  const manifest = await readManifest();
+  let manifest: Manifest;
+  try {
+    manifest = await readManifest();
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+  }
   const model = manifest.models[slug] || { name: slug, full_name: slug, photos: [] };
   const added: string[] = [];
 
@@ -175,7 +212,11 @@ export async function POST(request: NextRequest) {
 
   model.photos = [...model.photos, ...added];
   manifest.models[slug] = model;
-  if (!manifest.board.includes(slug)) manifest.board.push(slug);
+  // Adding a photo must never put someone on the public site. Going live is
+  // always a deliberate press of "put on the site".
+  if (!manifest.board.includes(slug) && !(manifest.waiting || []).includes(slug)) {
+    manifest.waiting = [...(manifest.waiting || []), slug];
+  }
   await writeManifest(manifest);
 
   return NextResponse.json({ ok: true, added });
@@ -190,7 +231,12 @@ export async function DELETE(request: NextRequest) {
   const file = cleanFile(request.nextUrl.searchParams.get("file"));
   if (!slug) return NextResponse.json({ error: "Bad slug" }, { status: 400 });
 
-  const manifest = await readManifest();
+  let manifest: Manifest;
+  try {
+    manifest = await readManifest();
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+  }
   const model = manifest.models[slug];
   if (!model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
 
@@ -228,7 +274,12 @@ export async function PATCH(request: NextRequest) {
     last_check_in?: string | null;
     last_test_shoot?: string | null;
   };
-  const manifest = await readManifest();
+  let manifest: Manifest;
+  try {
+    manifest = await readManifest();
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+  }
 
   // add a brand new person, straight from a signing, with no photos yet
   if (body.create) {

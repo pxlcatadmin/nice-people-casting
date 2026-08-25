@@ -37,6 +37,7 @@ function ago(d?: string) {
 }
 interface Manifest {
   version: number;
+  published_version?: number;
   board: string[];
   waiting?: string[];
   models: Record<string, Model>;
@@ -75,7 +76,7 @@ export default function WebsitePage() {
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
-  const [dirty, setDirty] = useState(false);
+  const [dirtyLocal, setDirtyLocal] = useState(false);
   const [publishState, setPublishState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [publishMsg, setPublishMsg] = useState("");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
@@ -151,12 +152,15 @@ export default function WebsitePage() {
       load();
       return false;
     }
-    setDirty(true);
+    setDirtyLocal(true);
     return true;
   };
 
   /** Move a name up or down. Drag does not work on phones, so this is the real control. */
   const move = async (slug: string, dir: -1 | 1) => {
+    // Ordering is only meaningful against the full board. With a filter on,
+    // positions in the visible list do not map to positions on the site.
+    if (onlyOverdue || tab !== "live") return;
     if (!manifest) return;
     const next = [...manifest.board];
     const i = next.indexOf(slug);
@@ -187,6 +191,7 @@ export default function WebsitePage() {
     const from = dragModel.current;
     dragModel.current = null;
     if (!manifest || !from || from === target) return;
+    if (onlyOverdue || tab !== "live") return;
     const next = manifest.board.filter((s) => s !== from);
     next.splice(next.indexOf(target), 0, from);
     setManifest({ ...manifest, board: next });
@@ -212,6 +217,19 @@ export default function WebsitePage() {
     await patch({ slug, [field]: today() });
   };
 
+  /** Nudge a photo one place earlier. Dragging does not work on a phone. */
+  const movePhoto = async (slug: string, file: string, dir: -1 | 1) => {
+    if (!manifest) return;
+    const photos = [...manifest.models[slug].photos];
+    const i = photos.indexOf(file);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= photos.length) return;
+    [photos[i], photos[j]] = [photos[j], photos[i]];
+    const models = { ...manifest.models, [slug]: { ...manifest.models[slug], photos } };
+    setManifest({ ...manifest, models });
+    await patch({ slug, photos });
+  };
+
   const makeFirst = async (slug: string, file: string) => {
     if (!manifest) return;
     const photos = [file, ...manifest.models[slug].photos.filter((p) => p !== file)];
@@ -223,22 +241,42 @@ export default function WebsitePage() {
   const removePhoto = async (slug: string, file: string) => {
     const who = manifest?.models[slug]?.full_name || slug;
     if (!confirm(`Delete this photo of ${who}?\n\nIt will be gone for good.`)) return;
+    setError("");
     setBusy(`${slug}/${file}`);
-    await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, { method: "DELETE" });
+    try {
+      const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "That photo could not be removed.");
+      } else {
+        setDirtyLocal(true);
+      }
+    } catch {
+      setError("That photo could not be removed. Check your connection.");
+    }
     setBusy("");
-    setDirty(true);
     load();
   };
 
   const upload = async (slug: string, files: FileList | null) => {
     if (!files?.length) return;
+    setError("");
     setBusy(slug);
     const fd = new FormData();
     fd.append("slug", slug);
     Array.from(files).forEach((f) => fd.append("files", f));
-    await fetch("/api/admin/website", { method: "POST", body: fd });
+    try {
+      const res = await fetch("/api/admin/website", { method: "POST", body: fd });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Those photos did not upload. Please try again.");
+      } else {
+        setDirtyLocal(true);
+      }
+    } catch {
+      setError("Those photos did not upload. Check your connection and try again.");
+    }
     setBusy("");
-    setDirty(true);
     load();
   };
 
@@ -250,7 +288,7 @@ export default function WebsitePage() {
     if (res.ok) {
       setPublishState("done");
       setPublishMsg(data.message || "Published. The site updates in about a minute.");
-      setDirty(false);
+      setDirtyLocal(false);
     } else {
       setPublishState("error");
       setPublishMsg(data.error || "Could not publish. Please try again.");
@@ -284,6 +322,8 @@ export default function WebsitePage() {
 
   if (!manifest) return <div className="min-h-screen bg-white p-8 text-sm text-gray-500">Loading…</div>;
 
+  // a reload must not lose the fact that the live site is behind
+  const dirty = dirtyLocal || manifest.version !== (manifest.published_version ?? -1);
   const totalPhotos = manifest.board.reduce((n, s) => n + (manifest.models[s]?.photos.length || 0), 0);
 
   const isOverdue = (m?: Model) =>
@@ -309,7 +349,12 @@ export default function WebsitePage() {
       <div className="border-b border-nice-border sticky top-0 bg-white z-20">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
           <div>
-            <h1 className="text-base font-medium">Website</h1>
+            <div className="flex items-baseline gap-3">
+              <h1 className="text-base font-medium">Website</h1>
+              <a href="/admin" className="text-xs text-gray-400 hover:text-black underline underline-offset-4">
+                castings
+              </a>
+            </div>
             <p className="text-xs text-gray-500 mt-0.5">
               {manifest.board.length} on the board · {totalPhotos} photos
               {dirty && <span className="text-amber-600"> · unpublished changes</span>}
@@ -434,17 +479,17 @@ export default function WebsitePage() {
                   ) : (
                     <div className="w-9 h-12 shrink-0 rounded bg-gray-100" />
                   )}
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 overflow-hidden">
                     <p className="text-sm truncate">{slug}</p>
                     <p className="text-xs text-gray-400 truncate">{m.full_name}</p>
                     {/* on a narrow screen the status sits under the name instead of squashing it */}
-                    <div className="flex gap-1 mt-1 sm:hidden">{statusPills(m)}</div>
+                    <div className="flex flex-wrap gap-1 mt-1 sm:hidden">{statusPills(m)}</div>
                   </div>
-                  {tab === "live" && (
-                    <span className="flex flex-col shrink-0 mr-1">
+                  {tab === "live" && !onlyOverdue && (
+                    <span className="flex flex-col shrink-0 mr-2 border border-nice-border rounded-md overflow-hidden bg-white">
                       <button
                         onClick={(e) => { e.stopPropagation(); move(slug, -1); }}
-                        disabled={i === 0}
+                        disabled={manifest.board.indexOf(slug) === 0}
                         aria-label="move up"
                         className="w-7 h-6 text-gray-400 hover:text-black disabled:opacity-20 leading-none"
                       >
@@ -452,7 +497,7 @@ export default function WebsitePage() {
                       </button>
                       <button
                         onClick={(e) => { e.stopPropagation(); move(slug, 1); }}
-                        disabled={i === shown.length - 1}
+                        disabled={manifest.board.indexOf(slug) === manifest.board.length - 1}
                         aria-label="move down"
                         className="w-7 h-6 text-gray-400 hover:text-black disabled:opacity-20 leading-none"
                       >
@@ -464,7 +509,9 @@ export default function WebsitePage() {
                   <span className={`hidden sm:block text-xs w-20 shrink-0 text-right ${m.photos.length === 0 ? "text-amber-600" : "text-gray-400"}`}>
                     {m.photos.length === 0 ? "no photos" : `${m.photos.length} photos`}
                   </span>
-                  <span className="text-gray-300 text-xs">{isOpen ? "▲" : "▼"}</span>
+                  <span className="text-xs text-gray-400 shrink-0 w-10 text-right">
+                    {isOpen ? "close" : "open"}
+                  </span>
                 </div>
 
                 {isOpen && (
@@ -509,7 +556,7 @@ export default function WebsitePage() {
                       )}
                     </div>
                     <p className="text-xs text-gray-400 mb-2">
-                      Drag to reorder. The first photo is the one on the board page.
+                      Use ‹ › to reorder, ★ to set the board photo, × to delete. The first photo is the one on the board page.
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {m.photos.map((file, pi) => (
@@ -534,6 +581,24 @@ export default function WebsitePage() {
                               board
                             </span>
                           )}
+                          <div className="absolute top-1 left-1 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                            <button
+                              onClick={() => movePhoto(slug, file, -1)}
+                              disabled={pi === 0}
+                              aria-label="move photo earlier"
+                              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-black disabled:opacity-20"
+                            >
+                              ‹
+                            </button>
+                            <button
+                              onClick={() => movePhoto(slug, file, 1)}
+                              disabled={pi === m.photos.length - 1}
+                              aria-label="move photo later"
+                              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-black disabled:opacity-20"
+                            >
+                              ›
+                            </button>
+                          </div>
                           <div className="absolute top-1 right-1 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                             {pi !== 0 && (
                               <button

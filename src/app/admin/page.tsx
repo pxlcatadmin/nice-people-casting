@@ -361,7 +361,15 @@ export default function AdminDashboard() {
 
       <div className="max-w-5xl mx-auto px-6 py-8">
         <div className="flex items-center justify-between mb-6">
-          <h1 className="text-2xl font-semibold">Casting callouts</h1>
+          <div className="flex items-baseline gap-4">
+            <h1 className="text-2xl font-semibold">Casting callouts</h1>
+            <a
+              href="/admin/website"
+              className="text-sm text-gray-500 hover:text-black underline underline-offset-4"
+            >
+              Website
+            </a>
+          </div>
           {jobs.length > 1 && (
             <select
               value={sortBy}
