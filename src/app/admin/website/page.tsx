@@ -108,8 +108,6 @@ const WHEN: { label: string; value: () => string | null }[] = [
 
 export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<string | null>(null);
@@ -134,8 +132,24 @@ export default function WebsitePage() {
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/admin/website");
-    if (!res.ok) return;
+    let res: Response;
+    try {
+      res = await fetch("/api/admin/website");
+    } catch {
+      setError("Could not reach the server. Check your connection.");
+      return;
+    }
+    // Only a 401 means "log in". Anything else is a real fault and must say so,
+    // rather than showing a login box that makes a working password look wrong.
+    if (res.status === 401) {
+      window.location.href = "/admin";
+      return;
+    }
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setError(err.error || `Could not load the board (${res.status}).`);
+      return;
+    }
     const data = await res.json();
     setManifest(data.manifest);
     setUrls(data.urls || {});
@@ -196,15 +210,6 @@ export default function WebsitePage() {
     };
   }, [open]);
 
-  const handleLogin = async () => {
-    const res = await fetch("/api/admin", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-    if (res.ok) load();
-    else setAuthError("Wrong password.");
-  };
 
   const patch = async (body: Record<string, unknown>) => {
     setError("");
@@ -376,32 +381,36 @@ export default function WebsitePage() {
     }
   };
 
-  if (!authed) {
+
+  if (!manifest) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <div className="w-full max-w-sm space-y-4">
-          <h1 className="text-lg font-medium mb-6">Website</h1>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-            placeholder="Admin password"
-            className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400"
-          />
-          {authError && <p className="text-red-500 text-sm">{authError}</p>}
-          <button
-            onClick={handleLogin}
-            className="w-full py-3 rounded-full bg-nice-black text-white text-sm font-medium hover:bg-black transition-colors"
-          >
-            Enter
-          </button>
+      <div className="min-h-screen bg-white text-neutral-800">
+        <div className="border-b border-neutral-100">
+          <div className="max-w-4xl mx-auto px-5 sm:px-8 py-3">
+            <AdminNav current="/admin/website" />
+          </div>
+        </div>
+        <div className="max-w-4xl mx-auto px-5 sm:px-8 py-16 text-center">
+          {error ? (
+            <>
+              <p className="text-[13px] text-red-600 mb-3">{error}</p>
+              <button
+                onClick={() => {
+                  setError("");
+                  load();
+                }}
+                className="text-[13px] px-3 py-1.5 rounded-md bg-neutral-900 text-white hover:bg-neutral-700"
+              >
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="text-[13px] text-neutral-400">Loading…</p>
+          )}
         </div>
       </div>
     );
   }
-
-  if (!manifest) return <div className="min-h-screen bg-white p-8 text-sm text-gray-500">Loading…</div>;
 
   // a reload must not lose the fact that the live site is behind
   const dirty = dirtyLocal || manifest.version !== (manifest.published_version ?? -1);
