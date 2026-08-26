@@ -488,7 +488,7 @@ export default function WebsitePage() {
               <span className="text-neutral-800 font-medium">Website</span>
             </div>
             <p className="text-[12px] text-neutral-400 mt-0.5 truncate">
-              {manifest.board.length} on the site · {totalPhotos} photos
+              {manifest.board.length} live · {waiting.length} pending · {totalPhotos} photos
               {dirty && <span className="text-amber-600"> · not published yet</span>}
             </p>
           </div>
@@ -525,8 +525,8 @@ export default function WebsitePage() {
         {/* tabs read as quiet text, underlined when active */}
         <div className="flex items-center gap-5 border-b border-neutral-100 mb-5">
           {([
-            ["live", `On the site`, manifest.board.length],
-            ["waiting", `Not live yet`, waiting.length],
+            ["live", `Live`, manifest.board.length],
+            ["waiting", `Pending`, waiting.length],
           ] as const).map(([key, label, count]) => (
             <button
               key={key}
@@ -574,7 +574,7 @@ export default function WebsitePage() {
               {newSignings.length === 1 ? "agreement is" : "agreements are"} not set up here yet
             </p>
             <p className="text-[12px] text-neutral-400 mt-0.5 mb-2.5">
-              Adding them brings their photos and measurements across.
+              Adding them brings their photos and measurements across, into Pending.
             </p>
             <div className="flex flex-wrap gap-1.5">
               {newSignings.map((n) => (
@@ -610,12 +610,12 @@ export default function WebsitePage() {
         <p className="text-[12px] text-neutral-400 mb-2">
           {tab === "live"
             ? "Drag the handle, or use the arrows, to change the order on the site."
-            : "Signed but not on the site. Open someone to add photos."}
+            : "Not showing on the site. Newly signed models land here, as does anyone you move off the site. Nothing is deleted."}
         </p>
 
         {shown.length === 0 && (
           <p className="text-[13px] text-neutral-400 py-8 text-center">
-            {tab === "waiting" ? "Nobody waiting. Everyone signed is on the site." : "Nobody here yet."}
+            {tab === "waiting" ? "Nothing pending. Everyone signed is live." : "Nobody live yet."}
           </p>
         )}
 
@@ -716,14 +716,14 @@ export default function WebsitePage() {
                           onClick={() => {
                             if (
                               confirm(
-                                `Take ${m.full_name || slug} off the public site?\n\nTheir photos are kept, and you can put them back any time.`
+                                `Move ${m.full_name || slug} to Pending?\n\nThey come off the public site but keep their photos, and you can make them live again any time.`
                               )
                             )
                               setLive(slug, false);
                           }}
                           className="text-[12px] px-2.5 py-1 rounded-md text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors"
                         >
-                          Take off the site
+                          Move to Pending
                         </button>
                       ) : (
                         <button
@@ -732,7 +732,7 @@ export default function WebsitePage() {
                           title={m.photos.length === 0 ? "add at least one photo first" : undefined}
                           className="text-[12px] px-2.5 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
-                          Put on the site
+                          Make live
                         </button>
                       )}
                     </div>

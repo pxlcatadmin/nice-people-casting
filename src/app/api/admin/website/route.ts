@@ -41,7 +41,10 @@ export interface Manifest {
   published_version?: number;
   /** Live on nicepeople.au, in this exact order. */
   board: string[];
-  /** Signed, but not on the site yet. Same records, just not published. */
+  /**
+   * Pending: not showing on the site. Newly signed models land here, and so
+   * does anyone moved off the site. Nothing about them is deleted.
+   */
   waiting?: string[];
   /** Signings deliberately dismissed from the "not set up yet" prompt. */
   dismissed?: string[];
@@ -420,7 +423,7 @@ export async function PATCH(request: NextRequest) {
     if (!slug || !model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
     if (body.live && model.photos.length === 0) {
       return NextResponse.json(
-        { error: `${slug} has no photos yet, so they cannot go on the site.` },
+        { error: `${slug} has no photos yet, so they cannot go live.` },
         { status: 400 }
       );
     }
