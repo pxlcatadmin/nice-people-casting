@@ -3,18 +3,90 @@ import { cookies } from "next/headers";
 import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 
 /**
- * Publish: rebuild nicepeople.au from what is currently in Supabase Storage.
+ * Publish: rebuild nicepeople.au from the board in Supabase.
  *
- * Pings a Netlify build hook, which is just a secret URL. Netlify then pulls
- * the nice-people-talent repo, runs the sync script (download photos, generate
- * image variants, regenerate the pages) and deploys.
+ * The build runs in GitHub Actions (.github/workflows/publish.yml in
+ * pxlcatadmin/nice-people-talent). It compares website_settings.version to
+ * website_settings.published_version and rebuilds when they differ, and it
+ * also runs on a five-minute schedule as a safety net.
  *
- * No GitHub token and no Netlify API token live here: the hook URL is the only
- * secret, it is write-only, and it can be rotated in Netlify at any time.
+ * This endpoint used to return "Publishing..." without doing or checking
+ * anything at all, trusting the save to have moved the version. That made a
+ * broken pipeline look identical to a working one for a whole day, so now:
+ *
+ *   POST  triggers the build immediately when GITHUB_PUBLISH_TOKEN is set,
+ *         and otherwise says plainly that the scheduled run will pick it up.
+ *   GET   reports where the site actually is, so the page can show real
+ *         progress instead of a hopeful sentence.
  */
 
-function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer T> ? T : never) {
+const REPO = process.env.PUBLISH_REPO || "pxlcatadmin/nice-people-talent";
+const WORKFLOW = "publish.yml";
+
+function isAuthed(cookieStore: Awaited<ReturnType<typeof cookies>>) {
+  // An unset password must never authorise anyone: undefined === undefined.
+  if (!process.env.ADMIN_PASSWORD) return false;
   return cookieStore.get("admin_auth")?.value === process.env.ADMIN_PASSWORD;
+}
+
+/** Current board version and the version the live site was built from. */
+async function versions() {
+  const { data, error } = await supabase
+    .from("website_settings")
+    .select("version, published_version")
+    .eq("id", 1)
+    .single();
+  if (error) throw new Error(error.message);
+  return {
+    version: (data?.version as number) ?? 0,
+    published: (data?.published_version as number | null) ?? null,
+  };
+}
+
+/** Ask GitHub to run the workflow now. Returns null on success, else why not. */
+async function trigger(): Promise<string | null> {
+  const token = process.env.GITHUB_PUBLISH_TOKEN;
+  if (!token) return "no-token";
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ref: "main" }),
+      }
+    );
+  } catch (e) {
+    return `GitHub could not be reached: ${(e as Error).message}`;
+  }
+  // 204 No Content is success for this endpoint.
+  if (res.status === 204) return null;
+  const body = await res.text().catch(() => "");
+  return `GitHub refused the build (${res.status}). ${body.slice(0, 200)}`;
+}
+
+export async function GET() {
+  const cookieStore = await cookies();
+  if (!isAuthed(cookieStore)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  try {
+    const { version, published } = await versions();
+    return NextResponse.json({
+      version,
+      published,
+      upToDate: published !== null && published >= version,
+      instant: Boolean(process.env.GITHUB_PUBLISH_TOKEN),
+    });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+  }
 }
 
 export async function POST() {
@@ -23,15 +95,47 @@ export async function POST() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Publishing is a rebuild of nicepeople.au from what is in Supabase Storage.
-  // That runs in GitHub Actions, which checks every few minutes whether the
-  // board has changed since the last publish and rebuilds when it has.
-  //
-  // Nothing needs to be recorded here: the manifest version already moved when
-  // the edit was saved, which is exactly the signal the build watches for. So
-  // this endpoint only has to tell the person what is about to happen.
-  return NextResponse.json({
-    ok: true,
-    message: "Publishing. The site updates in a few minutes.",
-  });
+  let version: number;
+  let published: number | null;
+  try {
+    ({ version, published } = await versions());
+  } catch (e) {
+    return NextResponse.json(
+      { error: `Could not read the board: ${(e as Error).message}` },
+      { status: 503 }
+    );
+  }
+
+  const failed = await trigger();
+
+  if (failed === null) {
+    return NextResponse.json({
+      ok: true,
+      version,
+      started: true,
+      message: "Building the site now. This takes about ten minutes.",
+    });
+  }
+
+  // No token configured: the scheduled run is the only path, and it only
+  // builds when there is something to build. Say which of those is true.
+  if (failed === "no-token") {
+    if (published !== null && published >= version) {
+      return NextResponse.json({
+        ok: true,
+        version,
+        started: false,
+        upToDate: true,
+        message: "Everything on the board is already on the site.",
+      });
+    }
+    return NextResponse.json({
+      ok: true,
+      version,
+      started: false,
+      message: "Queued. The build starts within five minutes and takes about ten.",
+    });
+  }
+
+  return NextResponse.json({ error: failed }, { status: 502 });
 }

@@ -36,11 +36,12 @@ const MEASUREMENT_FIELDS: { key: keyof Measurements; label: string; hint: string
 ];
 
 /**
- * When something counts as overdue. These three numbers are the whole rule.
+ * When something counts as overdue. These two numbers are the whole rule:
+ * never shot with us, or shot longer ago than this. No grace period, and no
+ * score, because a score needs a legend and hides the reason.
  */
 const CHECK_IN_DAYS = 30;      // spoken to them this recently, or they have gone quiet
 const TEST_SHOOT_DAYS = 180;   // shot this recently, or they are due another
-const GRACE_AFTER_SIGNING = 30; // a new signing has this long before a test shoot is owed
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => {
@@ -68,6 +69,15 @@ interface Manifest {
   waiting?: string[];
   models: Record<string, Model>;
 }
+/** A photo chosen but not yet on the board. The file is kept so it can be retried. */
+interface PendingPhoto {
+  id: string;
+  slug: string;
+  file: File;
+  preview: string;
+  failed?: boolean;
+}
+
 interface NewSigning {
   id: string;
   name: string;
@@ -120,29 +130,46 @@ function withAgo(d?: string) {
 const MAX_EDGE = 1600;
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
+/** Thrown when the browser cannot decode a file at all, e.g. HEIC on Chrome. */
+class UnreadableImage extends Error {
+  constructor(readonly file: File) {
+    super(`${file.name} could not be read.`);
+  }
+}
+
+const isHeic = (f: File) => /heic|heif/i.test(f.type) || /\.(heic|heif)$/i.test(f.name);
+
 async function shrinkForUpload(file: File): Promise<File> {
-  if (!file.type.startsWith("image/")) return file;
+  let bitmap: ImageBitmap;
   try {
-    const bitmap = await createImageBitmap(file);
+    // "from-image" applies the EXIF rotation while decoding. Without it the
+    // canvas draws the raw sensor pixels and drops the orientation flag, so a
+    // photo held upright uploads on its side and the build has nothing left to
+    // correct it with. Portrait phone photos were going to the site sideways.
+    bitmap = await createImageBitmap(file, {
+      imageOrientation: "from-image",
+    } as unknown as ImageBitmapOptions);
+  } catch {
+    throw new UnreadableImage(file);
+  }
+  try {
     const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
     // already small enough, and small in bytes: leave it exactly as it is
-    if (scale === 1 && file.size <= MAX_UPLOAD_BYTES) {
-      bitmap.close?.();
-      return file;
-    }
+    // already small enough in both dimensions and bytes: send it untouched, so
+    // its EXIF survives and the build rotates it
+    if (scale === 1 && file.size <= MAX_UPLOAD_BYTES) return file;
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     const ctx = canvas.getContext("2d");
     if (!ctx) return file;
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close?.();
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.86));
     if (!blob) return file;
     const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
     return new File([blob], name, { type: "image/jpeg" });
-  } catch {
-    return file;   // could not decode it; let the upload try and report honestly
+  } finally {
+    bitmap.close?.();
   }
 }
 
@@ -160,7 +187,10 @@ export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
-  const [open, setOpen] = useState<string | null>(null);
+  // Several people can be open at once, and each stays open until it is
+  // closed deliberately. Opening one used to close the last, which made
+  // comparing two people or uploading to both impossible.
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
   const [dirtyLocal, setDirtyLocal] = useState(false);
   const [publishState, setPublishState] = useState<"idle" | "running" | "done" | "error">("idle");
@@ -180,9 +210,13 @@ export default function WebsitePage() {
   const [saving, setSaving] = useState(false);
   /** Photos currently uploading, shown straight away so the wait is visible. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [pendingPhotos, setPendingPhotos] = useState<
-    { id: string; slug: string; preview: string; failed?: boolean }[]
-  >([]);
+  const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
+  // Every upload on the page goes through one chain. Uploads used to be
+  // serialised per press, which was enough when only one person could be open;
+  // with several open it was easy to start two batches at once, and two
+  // concurrent writes then fight over the board version.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const poll = useRef<number | null>(null);
   const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
@@ -248,22 +282,27 @@ export default function WebsitePage() {
     };
   }, [authed, load]);
 
-  // clicking anywhere outside the open profile closes it, as does Escape
+  // Escape closes everything that is open. Nothing else does: clicking another
+  // person, or anywhere on the page, leaves open panels exactly as they were.
   useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const el = e.target as HTMLElement;
-      if (el.closest("[data-datemenu]")) return;   // the date dropdown is its own thing
-      if (!el.closest(`[data-model="${open}"]`)) setOpen(null);
+    if (open.size === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // let the date dropdown and the name editor take Escape for themselves
+      if (menu || editing) return;
+      setOpen(new Set());
     };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, menu, editing]);
+
+  const toggleOpen = (slug: string) =>
+    setOpen((cur) => {
+      const next = new Set(cur);
+      if (next.has(slug)) next.delete(slug);
+      else next.add(slug);
+      return next;
+    });
 
 
   const patch = async (body: Record<string, unknown>) => {
@@ -425,77 +464,215 @@ export default function WebsitePage() {
    * Uploads run independently, so more can be added while others are still
    * going, and one failing does not take the others with it.
    */
-  const upload = async (slug: string, files: FileList | File[] | null) => {
-    const list = Array.from(files || []).filter((f) => f.type.startsWith("image/"));
-    const rejected = Array.from(files || []).length - list.length;
+  /**
+   * Send one photo. Retries once, because a single dropped connection should
+   * not need a person to notice and redo it, but a refusal (too large, wrong
+   * type, not logged in) is reported immediately rather than retried.
+   *
+   * Returns null on success, or the reason it failed.
+   */
+  const sendOne = async (entry: PendingPhoto): Promise<string | null> => {
+    let ready: File;
+    try {
+      ready = await shrinkForUpload(entry.file);
+    } catch (e) {
+      if (e instanceof UnreadableImage && isHeic(entry.file)) {
+        return `${entry.file.name} is a HEIC photo this browser cannot open. On the iPhone, Settings › Camera › Formats › Most Compatible, or export it as a JPEG.`;
+      }
+      return `${entry.file.name} could not be read.`;
+    }
+    if (ready.size > MAX_UPLOAD_BYTES) {
+      return `${entry.file.name} is still ${(ready.size / 1024 / 1024).toFixed(1)}MB after shrinking. Export it as a JPEG and try again.`;
+    }
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, 800));
+      const fd = new FormData();
+      fd.append("slug", entry.slug);
+      fd.append("files", ready);
+      try {
+        const res = await fetch("/api/admin/website", { method: "POST", body: fd });
+        if (res.ok) return null;
+        if (res.status === 401) {
+          window.location.assign("/admin");
+          return "Signed out.";
+        }
+        const data = await res.json().catch(() => ({}));
+        // anything below 500 is a refusal: trying again would only repeat it
+        if (res.status < 500) return data.error || `${entry.file.name} was refused.`;
+        if (attempt) return data.error || `${entry.file.name} did not upload.`;
+      } catch {
+        if (attempt) return `${entry.file.name} did not upload. Check your connection.`;
+      }
+    }
+    return `${entry.file.name} did not upload.`;
+  };
+
+  /** Run a batch of already-queued tiles, one at a time. */
+  const runBatch = async (entries: PendingPhoto[]) => {
+    const failures: string[] = [];
+    let saved = 0;
+    for (const entry of entries) {
+      const failure = await sendOne(entry);
+      if (failure) {
+        failures.push(failure);
+        setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
+      } else {
+        saved++;
+        URL.revokeObjectURL(entry.preview);
+        setPendingPhotos((p) => p.filter((x) => x.id !== entry.id));
+      }
+    }
+    if (failures.length) {
+      // one specific reason is more useful than a count; several means the
+      // count matters more, and each faded tile can be tried again
+      setError(
+        failures.length === 1
+          ? failures[0]
+          : `${failures.length} photos did not upload. Tap a faded photo to try it again.`
+      );
+    }
+    // reload once for the whole batch, not once per photo
+    if (saved) {
+      setDirtyLocal(true);
+      await load();
+    }
+  };
+
+  const enqueue = (entries: PendingPhoto[]) => {
+    queue.current = queue.current.then(() => runBatch(entries)).catch(() => {});
+  };
+
+  /**
+   * Add photos to a model.
+   *
+   * Every file shows immediately as a faded tile, so nothing is ever silently
+   * in limbo, and more can be added while these are still going.
+   */
+  const upload = (slug: string, files: FileList | File[] | null) => {
+    const all = Array.from(files || []);
+    // HEIC often arrives with an empty type, so judge by name as well or real
+    // iPhone photos get discarded here as "not an image"
+    const list = all.filter(
+      (f) => f.type.startsWith("image/") || isHeic(f) || /\.(jpe?g|png|webp|avif|gif)$/i.test(f.name)
+    );
+    const rejected = all.length - list.length;
     if (rejected > 0) {
       setError(`${rejected} file${rejected === 1 ? "" : "s"} skipped: only images can be added.`);
     }
     if (!list.length) return;
 
-    const entries = list.map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    const entries: PendingPhoto[] = list.map((file, i) => ({
+      id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}`,
       slug,
       file,
       preview: URL.createObjectURL(file),
     }));
-    setPendingPhotos((p) => [...p, ...entries.map(({ id, slug, preview }) => ({ id, slug, preview }))]);
+    setPendingPhotos((p) => [...p, ...entries]);
+    enqueue(entries);
+  };
 
-    // Uploads are sent one at a time on purpose. Sending them together raced:
-    // the version bump and the row write are not one atomic step, so a second
-    // upload could read the board in between and drop the first one's photo.
-    // Every tile still appears immediately, and more can be added while these
-    // run, so queueing costs nothing that anyone can see.
-    for (const entry of entries) {
-      await (async () => {
-        const ready = await shrinkForUpload(entry.file);
-        if (ready.size > MAX_UPLOAD_BYTES) {
-          setError(
-            `${entry.file.name} is too large to upload (${Math.round(ready.size / 1024 / 1024)}MB). ` +
-              `Try exporting it as a JPEG.`
-          );
-          setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
-          return;
-        }
-        const fd = new FormData();
-        fd.append("slug", slug);
-        fd.append("files", ready);
-        try {
-          const res = await fetch("/api/admin/website", { method: "POST", body: fd });
-          if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            setError(data.error || `${entry.file.name} did not upload.`);
-            setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
-            return;
-          }
-          setDirtyLocal(true);
-        } catch {
-          setError(`${entry.file.name} did not upload. Check your connection.`);
-          setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
-          return;
-        }
-        // the real photo is in now, so drop the placeholder and free the preview
-        URL.revokeObjectURL(entry.preview);
-        setPendingPhotos((p) => p.filter((x) => x.id !== entry.id));
-        await load();
-      })();
-    }
+  /** Try a failed tile again, using the file that is still held in memory. */
+  const retryPending = (id: string) => {
+    const entry = pendingPhotos.find((x) => x.id === id);
+    if (!entry) return;
+    setError("");
+    setPendingPhotos((p) => p.map((x) => (x.id === id ? { ...x, failed: false } : x)));
+    enqueue([entry]);
+  };
+
+  /** Give up on a failed tile. */
+  const discardPending = (id: string) => {
+    setPendingPhotos((p) => {
+      const gone = p.find((x) => x.id === id);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return p.filter((x) => x.id !== id);
+    });
+  };
+
+  /**
+   * Watch a build through to the end.
+   *
+   * The build records the board version it published, so the site is known to
+   * be up to date the moment that number reaches the one we asked for. Saying
+   * "publishing…" and stopping there is what let a broken pipeline look
+   * healthy for a day.
+   */
+  const watchPublish = (target: number) => {
+    const startedAt = Date.now();
+    if (poll.current) window.clearInterval(poll.current);
+    const stop = () => {
+      if (poll.current) window.clearInterval(poll.current);
+      poll.current = null;
+    };
+    poll.current = window.setInterval(async () => {
+      let status: { published: number | null } | null = null;
+      try {
+        const res = await fetch("/api/admin/website/publish");
+        if (res.ok) status = await res.json();
+      } catch {
+        return;   // a blip mid-build is not a failure; keep waiting
+      }
+      if (status && typeof status.published === "number" && status.published >= target) {
+        stop();
+        setPublishState("done");
+        setPublishMsg("Published. The site is live.");
+        setDirtyLocal(false);
+        load();
+        return;
+      }
+      const mins = Math.floor((Date.now() - startedAt) / 60000);
+      if (mins >= 20) {
+        stop();
+        setPublishState("error");
+        setPublishMsg("The build has not finished after 20 minutes. Something is wrong with it.");
+        return;
+      }
+      setPublishMsg(mins < 1 ? "Building the site…" : `Building the site… ${mins} min`);
+    }, 10000);
   };
 
   const publish = async () => {
     setPublishState("running");
-    setPublishMsg("Rebuilding the site…");
-    const res = await fetch("/api/admin/website/publish", { method: "POST" });
+    setPublishMsg("Starting the build…");
+    let res: Response;
+    try {
+      res = await fetch("/api/admin/website/publish", { method: "POST" });
+    } catch {
+      setPublishState("error");
+      setPublishMsg("Could not reach the server. Check your connection.");
+      return;
+    }
     const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setPublishState("done");
-      setPublishMsg(data.message || "Publishing. The site updates in a few minutes.");
-      setDirtyLocal(false);
-    } else {
+    if (!res.ok) {
       setPublishState("error");
       setPublishMsg(data.error || "Could not publish. Please try again.");
+      return;
     }
+    if (data.upToDate) {
+      setPublishState("done");
+      setPublishMsg(data.message || "Everything is already on the site.");
+      setDirtyLocal(false);
+      return;
+    }
+    setPublishMsg(data.message || "Building the site…");
+    watchPublish(data.version);
   };
+
+  // never leave a build being watched, or an upload half sent, behind a closed tab
+  useEffect(() => {
+    return () => {
+      if (poll.current) window.clearInterval(poll.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const pending = pendingPhotos.filter((x) => !x.failed).length;
+    if (!pending) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pendingPhotos]);
 
 
   if (!manifest) {
@@ -699,7 +876,7 @@ export default function WebsitePage() {
               key={key}
               onClick={() => {
                 setTab(key);
-                setOpen(null);
+                setOpen(new Set());
               }}
               className={`pb-2.5 -mb-px text-[13px] border-b-2 transition-colors ${
                 tab === key
@@ -792,7 +969,7 @@ export default function WebsitePage() {
             const m = manifest.models[slug];
             if (!m) return null;
             const first = m.photos[0];
-            const isOpen = open === slug;
+            const isOpen = open.has(slug);
             const boardIndex = manifest.board.indexOf(slug);
             return (
               <div key={slug} data-model={slug} className="border-b border-neutral-100 last:border-0">
@@ -801,7 +978,7 @@ export default function WebsitePage() {
                   onDragStart={() => (dragModel.current = slug)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => dropModel(slug)}
-                  onClick={() => setOpen(isOpen ? null : slug)}
+                  onClick={() => toggleOpen(slug)}
                   className="group flex items-center gap-2 sm:gap-3 py-1.5 pr-1 rounded-md hover:bg-neutral-50 cursor-pointer select-none transition-colors"
                 >
                   {/* handle + arrows: invisible until hover on desktop, always there on touch */}
@@ -1084,13 +1261,26 @@ export default function WebsitePage() {
                             />
                             <div className="absolute inset-0 flex items-center justify-center">
                               {up.failed ? (
-                                <span className="text-[10px] text-red-600 bg-white/90 px-1.5 py-0.5 rounded">
-                                  failed
-                                </span>
+                                <button
+                                  onClick={() => retryPending(up.id)}
+                                  title={`${up.file.name} did not upload. Tap to try again.`}
+                                  className="text-[10px] text-red-600 bg-white/90 px-1.5 py-0.5 rounded hover:bg-white"
+                                >
+                                  try again
+                                </button>
                               ) : (
                                 <span className="w-5 h-5 rounded-full border-2 border-neutral-300 border-t-neutral-700 animate-spin" />
                               )}
                             </div>
+                            {up.failed && (
+                              <button
+                                onClick={() => discardPending(up.id)}
+                                title="Discard this photo"
+                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white border border-neutral-200 text-neutral-400 text-[11px] leading-none hover:text-neutral-800 hover:border-neutral-400"
+                              >
+                                ×
+                              </button>
+                            )}
                           </div>
                         ))}
 
