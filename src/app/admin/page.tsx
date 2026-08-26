@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
+import { AdminNav } from "@/components/AdminNav";
 
 interface FieldConfig {
   enabled: boolean;
@@ -361,14 +362,9 @@ export default function AdminDashboard() {
 
       <div className="max-w-5xl mx-auto px-6 py-8">
         <div className="flex items-center justify-between mb-6">
-          <div className="flex items-baseline gap-4">
-            <h1 className="text-2xl font-semibold">Casting callouts</h1>
-            <a
-              href="/admin/website"
-              className="text-sm text-gray-500 hover:text-black underline underline-offset-4"
-            >
-              Website
-            </a>
+          <div>
+            <AdminNav current="/admin" />
+            <h1 className="text-2xl font-semibold mt-2">Casting callouts</h1>
           </div>
           {jobs.length > 1 && (
             <select

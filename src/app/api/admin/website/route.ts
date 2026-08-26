@@ -329,6 +329,7 @@ export async function PATCH(request: NextRequest) {
     full_name?: string;
     last_check_in?: string | null;
     last_test_shoot?: string | null;
+    measurements?: Measurements;
   };
   let manifest: Manifest;
   try {
@@ -450,7 +451,17 @@ export async function PATCH(request: NextRequest) {
       for (const p of model.photos) if (!next.includes(p)) next.push(p);
       model.photos = next;
     }
-    if (typeof body.full_name === "string") model.full_name = body.full_name.slice(0, 120);
+    if (typeof body.full_name === "string") model.full_name = body.full_name.trim().slice(0, 120);
+    if (body.measurements && typeof body.measurements === "object") {
+      // only the seven fields the site shows, trimmed, blanks removed
+      const allowed = ["height", "chest", "waist", "hips", "shoe", "hair", "eyes"] as const;
+      const next: Measurements = {};
+      for (const k of allowed) {
+        const v = body.measurements[k];
+        if (typeof v === "string" && v.trim()) next[k] = v.trim().slice(0, 40);
+      }
+      model.measurements = next;
+    }
     // dates are stamped by a button, so only ever accept a plain YYYY-MM-DD
     const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
     if (body.last_check_in !== undefined) {

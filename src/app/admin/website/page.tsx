@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { AdminNav } from "@/components/AdminNav";
 
 /**
  * Website — the board exactly as it appears on nicepeople.au.
@@ -10,13 +11,29 @@ import { useState, useEffect, useCallback, useRef } from "react";
  * Nothing here touches the live site until Publish is pressed.
  */
 
+interface Measurements {
+  height?: string; chest?: string; waist?: string; hips?: string;
+  shoe?: string; hair?: string; eyes?: string;
+}
 interface Model {
   name: string;
   full_name: string;
   photos: string[];
+  measurements?: Measurements;
   last_check_in?: string;
   last_test_shoot?: string;
 }
+
+/** Exactly the fields the public profile shows, in the order it shows them. */
+const MEASUREMENT_FIELDS: { key: keyof Measurements; label: string; hint: string }[] = [
+  { key: "height", label: "Height", hint: "177cm" },
+  { key: "chest", label: "Chest", hint: "83cm" },
+  { key: "waist", label: "Waist", hint: "62cm" },
+  { key: "hips", label: "Hips", hint: "85cm" },
+  { key: "shoe", label: "Shoe", hint: "9" },
+  { key: "hair", label: "Hair", hint: "blonde" },
+  { key: "eyes", label: "Eyes", hint: "blue" },
+];
 
 /** How long before someone counts as neglected. Change these two numbers only. */
 const CHECK_IN_DAYS = 30;
@@ -106,6 +123,13 @@ export default function WebsitePage() {
   const [error, setError] = useState("");
   /** Which row's date dropdown is open, if any. */
   const [menu, setMenu] = useState<{ slug: string; field: "last_check_in" | "last_test_shoot" } | null>(null);
+  /** Which person's details are being edited, and the working copy. */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ full_name: string; measurements: Measurements }>({
+    full_name: "",
+    measurements: {},
+  });
+  const [saving, setSaving] = useState(false);
   const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
@@ -464,6 +488,25 @@ export default function WebsitePage() {
     );
   };
 
+  const startEditing = (slug: string, m: Model) => {
+    setEditing(slug);
+    setDraft({ full_name: m.full_name || "", measurements: { ...(m.measurements || {}) } });
+  };
+
+  const saveDetails = async (slug: string) => {
+    setSaving(true);
+    const ok = await patch({
+      slug,
+      full_name: draft.full_name,
+      measurements: draft.measurements,
+    });
+    setSaving(false);
+    if (ok) {
+      setEditing(null);
+      load();
+    }
+  };
+
   const waiting = manifest.waiting || [];
   const source = tab === "live" ? manifest.board : waiting;
   const shown = onlyOverdue
@@ -480,13 +523,7 @@ export default function WebsitePage() {
       <div className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-neutral-100">
         <div className="max-w-4xl mx-auto px-5 sm:px-8 py-3 flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-baseline gap-2 text-[13px] text-neutral-400">
-              <a href="/admin" className="hover:text-neutral-700 transition-colors">
-                Nice People
-              </a>
-              <span>/</span>
-              <span className="text-neutral-800 font-medium">Website</span>
-            </div>
+            <AdminNav current="/admin/website" />
             <p className="text-[12px] text-neutral-400 mt-0.5 truncate">
               {manifest.board.length} live · {waiting.length} pending · {totalPhotos} photos
               {dirty && <span className="text-amber-600"> · not published yet</span>}
@@ -709,6 +746,77 @@ export default function WebsitePage() {
 
                 {isOpen && (
                   <div className="pl-2 sm:pl-14 pr-1 pb-4">
+                    {/* the details exactly as the public profile shows them */}
+                    {editing === slug ? (
+                      <div className="mb-4 rounded-md border border-neutral-200 bg-neutral-50/70 p-3">
+                        <label className="block mb-3">
+                          <span className="block text-[11px] text-neutral-400 mb-1">
+                            Name on the site
+                          </span>
+                          <input
+                            value={draft.full_name}
+                            onChange={(e) => setDraft({ ...draft, full_name: e.target.value })}
+                            placeholder={slug}
+                            className="w-full sm:w-64 text-[13px] px-2 py-1.5 rounded border border-neutral-200 bg-white focus:outline-none focus:border-neutral-400"
+                          />
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                          {MEASUREMENT_FIELDS.map((f) => (
+                            <label key={f.key} className="block">
+                              <span className="block text-[11px] text-neutral-400 mb-1">{f.label}</span>
+                              <input
+                                value={draft.measurements[f.key] || ""}
+                                onChange={(e) =>
+                                  setDraft({
+                                    ...draft,
+                                    measurements: { ...draft.measurements, [f.key]: e.target.value },
+                                  })
+                                }
+                                placeholder={f.hint}
+                                className="w-full text-[13px] px-2 py-1.5 rounded border border-neutral-200 bg-white focus:outline-none focus:border-neutral-400"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-neutral-400 mb-2.5">
+                          Anything left blank is simply left off their profile.
+                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => saveDetails(slug)}
+                            disabled={saving}
+                            className="text-[12px] px-3 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-50"
+                          >
+                            {saving ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            onClick={() => setEditing(null)}
+                            className="text-[12px] px-3 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 transition-colors"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3 text-[12px]">
+                        {MEASUREMENT_FIELDS.filter((f) => m.measurements?.[f.key]).map((f) => (
+                          <span key={f.key} className="text-neutral-500">
+                            <span className="text-neutral-400">{f.label.toLowerCase()} </span>
+                            {m.measurements?.[f.key]}
+                          </span>
+                        ))}
+                        {!MEASUREMENT_FIELDS.some((f) => m.measurements?.[f.key]) && (
+                          <span className="text-neutral-400">No details yet</span>
+                        )}
+                        <button
+                          onClick={() => startEditing(slug, m)}
+                          className="text-[12px] text-neutral-400 hover:text-neutral-800 underline underline-offset-2"
+                        >
+                          Edit details
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-1.5 mb-3">
                       <span className="flex-1" />
                       {tab === "live" ? (
