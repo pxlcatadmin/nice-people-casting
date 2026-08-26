@@ -48,22 +48,44 @@ interface NewSigning {
   days: number;
 }
 
-/** The two status chips, shared between the desktop row and the mobile stack. */
+/**
+ * The two status chips.
+ *
+ * These flag differently on purpose. Never having shot someone IS the problem
+ * worth seeing: it is the signing who gets excited and then hears nothing.
+ * Never having LOGGED a check-in is just missing data, not neglect, so it stays
+ * quiet until there is a real date to go stale. Otherwise every row is amber on
+ * day one and the whole thing becomes wallpaper.
+ */
+function needsTestShoot(m: Model) {
+  return (daysSince(m.last_test_shoot) ?? Infinity) > TEST_SHOOT_DAYS;
+}
+function goneQuiet(m: Model) {
+  const n = daysSince(m.last_check_in);
+  return n !== null && n > CHECK_IN_DAYS;   // never logged is not "quiet"
+}
+
 function statusPills(m: Model) {
-  const chip = (label: string, date: string | undefined, limit: number) => (
+  const chip = (key: string, text: string, warn: boolean) => (
     <span
-      key={label}
+      key={key}
       className={`text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap ${
-        (daysSince(date) ?? 9999) > limit ? "bg-amber-100 text-amber-700" : "text-gray-400"
+        warn ? "bg-amber-100 text-amber-700" : "text-gray-400"
       }`}
     >
-      {label} {ago(date)}
+      {text}
     </span>
   );
   return (
     <>
-      {chip("spoke", m.last_check_in, CHECK_IN_DAYS)}
-      {chip("shot", m.last_test_shoot, TEST_SHOOT_DAYS)}
+      {m.last_check_in
+        ? chip("spoke", `spoke ${ago(m.last_check_in)}`, goneQuiet(m))
+        : null}
+      {chip(
+        "shot",
+        m.last_test_shoot ? `shot ${ago(m.last_test_shoot)}` : "no test shoot",
+        needsTestShoot(m)
+      )}
     </>
   );
 }
@@ -326,10 +348,7 @@ export default function WebsitePage() {
   const dirty = dirtyLocal || manifest.version !== (manifest.published_version ?? -1);
   const totalPhotos = manifest.board.reduce((n, s) => n + (manifest.models[s]?.photos.length || 0), 0);
 
-  const isOverdue = (m?: Model) =>
-    !!m &&
-    ((daysSince(m.last_check_in) ?? 9999) > CHECK_IN_DAYS ||
-      (daysSince(m.last_test_shoot) ?? 9999) > TEST_SHOOT_DAYS);
+  const isOverdue = (m?: Model) => !!m && (needsTestShoot(m) || goneQuiet(m));
   const overdue = [...manifest.board, ...(manifest.waiting || [])].filter((s) =>
     isOverdue(manifest.models[s])
   );
@@ -448,7 +467,7 @@ export default function WebsitePage() {
                 : "border-nice-border text-gray-400"
             }`}
           >
-            {onlyOverdue ? "show everyone" : `needs attention (${overdue.length})`}
+            {onlyOverdue ? "show everyone" : `needs a test shoot or a call (${overdue.length})`}
           </button>
         </div>
 
