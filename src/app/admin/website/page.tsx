@@ -138,6 +138,11 @@ export default function WebsitePage() {
     measurements: {},
   });
   const [saving, setSaving] = useState(false);
+  /** Photos currently uploading, shown straight away so the wait is visible. */
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [pendingPhotos, setPendingPhotos] = useState<
+    { id: string; slug: string; preview: string; failed?: boolean }[]
+  >([]);
   const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
@@ -354,26 +359,60 @@ export default function WebsitePage() {
     load();
   };
 
-  const upload = async (slug: string, files: FileList | null) => {
-    if (!files?.length) return;
-    setError("");
-    setBusy(slug);
-    const fd = new FormData();
-    fd.append("slug", slug);
-    Array.from(files).forEach((f) => fd.append("files", f));
-    try {
-      const res = await fetch("/api/admin/website", { method: "POST", body: fd });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "Those photos did not upload. Please try again.");
-      } else {
-        setDirtyLocal(true);
-      }
-    } catch {
-      setError("Those photos did not upload. Check your connection and try again.");
+  /**
+   * Upload photos.
+   *
+   * Each file shows as a faded tile the moment it is chosen, using a local
+   * preview, so there is never a stretch where nothing appears to be happening.
+   * Uploads run independently, so more can be added while others are still
+   * going, and one failing does not take the others with it.
+   */
+  const upload = async (slug: string, files: FileList | File[] | null) => {
+    const list = Array.from(files || []).filter((f) => f.type.startsWith("image/"));
+    const rejected = Array.from(files || []).length - list.length;
+    if (rejected > 0) {
+      setError(`${rejected} file${rejected === 1 ? "" : "s"} skipped: only images can be added.`);
     }
-    setBusy("");
-    load();
+    if (!list.length) return;
+
+    const entries = list.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      slug,
+      file,
+      preview: URL.createObjectURL(file),
+    }));
+    setPendingPhotos((p) => [...p, ...entries.map(({ id, slug, preview }) => ({ id, slug, preview }))]);
+
+    // Uploads are sent one at a time on purpose. Sending them together raced:
+    // the version bump and the row write are not one atomic step, so a second
+    // upload could read the board in between and drop the first one's photo.
+    // Every tile still appears immediately, and more can be added while these
+    // run, so queueing costs nothing that anyone can see.
+    for (const entry of entries) {
+      await (async () => {
+        const fd = new FormData();
+        fd.append("slug", slug);
+        fd.append("files", entry.file);
+        try {
+          const res = await fetch("/api/admin/website", { method: "POST", body: fd });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            setError(data.error || `${entry.file.name} did not upload.`);
+            setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
+            return;
+          }
+          setDirtyLocal(true);
+        } catch {
+          setError(`${entry.file.name} did not upload. Check your connection.`);
+          setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
+          return;
+        }
+        // the real photo is in now, so drop the placeholder and free the preview
+        URL.revokeObjectURL(entry.preview);
+        setPendingPhotos((p) => p.filter((x) => x.id !== entry.id));
+        await load();
+      })();
+    }
   };
 
   const publish = async () => {
@@ -763,10 +802,18 @@ export default function WebsitePage() {
                   <span className="hidden sm:flex items-center gap-4 shrink-0">{props(slug, m)}</span>
                   <span
                     className={`hidden sm:block text-[12px] w-20 text-right shrink-0 ${
-                      m.photos.length === 0 ? "text-amber-600" : "text-neutral-500"
+                      pendingPhotos.some((u) => u.slug === slug && !u.failed)
+                        ? "text-neutral-700"
+                        : m.photos.length === 0
+                        ? "text-amber-600"
+                        : "text-neutral-500"
                     }`}
                   >
-                    {m.photos.length === 0 ? "no photos" : `${m.photos.length} photos`}
+                    {pendingPhotos.some((u) => u.slug === slug && !u.failed)
+                      ? `adding ${pendingPhotos.filter((u) => u.slug === slug && !u.failed).length}…`
+                      : m.photos.length === 0
+                      ? "no photos"
+                      : `${m.photos.length} photos`}
                   </span>
                   <span className="text-[12px] text-neutral-300 shrink-0 w-4 text-center">
                     {isOpen ? "⌄" : "›"}
@@ -874,7 +921,27 @@ export default function WebsitePage() {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div
+                      onDragOver={(e) => {
+                        if (e.dataTransfer.types.includes("Files")) {
+                          e.preventDefault();
+                          setDropTarget(slug);
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropTarget(null);
+                      }}
+                      onDrop={(e) => {
+                        // photos dragged for reordering carry no files, so leave those alone
+                        if (!e.dataTransfer.files?.length) return;
+                        e.preventDefault();
+                        setDropTarget(null);
+                        upload(slug, e.dataTransfer.files);
+                      }}
+                      className={`flex flex-wrap gap-1.5 rounded-md transition-colors ${
+                        dropTarget === slug ? "outline outline-2 outline-dashed outline-neutral-400 bg-neutral-50" : ""
+                      }`}
+                    >
                       {m.photos.map((file, pi) => (
                         <div
                           key={file}
@@ -936,14 +1003,41 @@ export default function WebsitePage() {
                         </div>
                       ))}
 
-                      <label className="w-[72px] h-[100px] rounded-[4px] border border-dashed border-neutral-200 flex items-center justify-center text-[12px] text-neutral-300 cursor-pointer hover:border-neutral-400 hover:text-neutral-600 transition-colors">
-                        {busy === slug ? "…" : "+"}
+                      {pendingPhotos
+                        .filter((up) => up.slug === slug)
+                        .map((up) => (
+                          <div key={up.id} className="relative">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={up.preview}
+                              alt=""
+                              className={`w-[72px] h-[100px] object-cover rounded-[4px] bg-neutral-100 ${
+                                up.failed ? "opacity-30 grayscale" : "opacity-40"
+                              }`}
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              {up.failed ? (
+                                <span className="text-[10px] text-red-600 bg-white/90 px-1.5 py-0.5 rounded">
+                                  failed
+                                </span>
+                              ) : (
+                                <span className="w-5 h-5 rounded-full border-2 border-neutral-300 border-t-neutral-700 animate-spin" />
+                              )}
+                            </div>
+                          </div>
+                        ))}
+
+                      <label className="w-[72px] h-[100px] rounded-[4px] border border-dashed border-neutral-200 flex items-center justify-center text-[18px] text-neutral-300 cursor-pointer hover:border-neutral-400 hover:text-neutral-600 transition-colors">
+                        +
                         <input
                           type="file"
                           multiple
                           accept="image/*"
                           className="hidden"
-                          onChange={(e) => upload(slug, e.target.files)}
+                          onChange={(e) => {
+                            upload(slug, e.target.files);
+                            e.target.value = "";   // so the same file can be picked again
+                          }}
                         />
                       </label>
                     </div>

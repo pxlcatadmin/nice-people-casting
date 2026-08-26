@@ -316,29 +316,43 @@ export async function POST(request: NextRequest) {
   for (const file of files) {
     // keep names predictable and collision-free; the site renames on build anyway
     const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "");
-    let base = `${slug}-model-melbourne-${String(model.photos.length + added.length + 1).padStart(2, "0")}.${ext}`;
-    let n = 1;
-    while (model.photos.includes(base) || added.includes(base)) {
-      base = `${slug}-model-melbourne-${String(model.photos.length + added.length + 1 + n).padStart(2, "0")}.${ext}`;
-      n++;
-    }
+    // A second upload for this model can be in flight and have read the same
+    // photo count, so a number alone is not unique. These names are internal;
+    // the site renames from the manifest order at build time.
+    const seq = String(model.photos.length + added.length + 1).padStart(2, "0");
+    const base = `${slug}-model-melbourne-${seq}-${crypto.randomUUID().slice(0, 6)}.${ext}`;
     const { error } = await supabase.storage
       .from(BUCKET)
-      .upload(`models/${slug}/${base}`, file, { upsert: true, contentType: file.type || "image/jpeg" });
+      .upload(`models/${slug}/${base}`, file, { upsert: false, contentType: file.type || "image/jpeg" });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     added.push(base);
   }
 
-  model.photos = [...model.photos, ...added];
-  manifest.models[slug] = model;
-  // Adding a photo must never put someone on the public site. Going live is
-  // always a deliberate press of "put on the site".
-  if (!manifest.board.includes(slug) && !(manifest.waiting || []).includes(slug)) {
-    manifest.waiting = [...(manifest.waiting || []), slug];
+  // Several uploads can be in flight at once, deliberately: waiting for one
+  // photo before choosing the next is miserable. Each merges onto the freshest
+  // copy and retries if another landed in between, so they never fight.
+  let lastError = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const fresh = await readManifest();
+      const freshModel = fresh.models[slug] || model;
+      const merged = [...freshModel.photos];
+      for (const f of added) if (!merged.includes(f)) merged.push(f);
+      fresh.models[slug] = { ...freshModel, photos: merged };
+      // Adding a photo must never put someone on the public site. Going live is
+      // always a deliberate press of "make live".
+      if (!fresh.board.includes(slug) && !(fresh.waiting || []).includes(slug)) {
+        fresh.waiting = [...(fresh.waiting || []), slug];
+      }
+      await writeManifest(fresh);
+      return NextResponse.json({ ok: true, added });
+    } catch (e) {
+      lastError = (e as Error).message;
+      if (!lastError.includes("Someone else saved")) break;
+      await new Promise((r) => setTimeout(r, 60 + attempt * 90));
+    }
   }
-  await writeManifest(manifest);
-
-  return NextResponse.json({ ok: true, added });
+  return NextResponse.json({ error: lastError || "Could not save those photos." }, { status: 500 });
 }
 
 // ---- remove one photo, or a whole model ----
