@@ -35,9 +35,12 @@ const MEASUREMENT_FIELDS: { key: keyof Measurements; label: string; hint: string
   { key: "eyes", label: "Eyes", hint: "blue" },
 ];
 
-/** How long before someone counts as neglected. Change these two numbers only. */
-const CHECK_IN_DAYS = 30;
-const TEST_SHOOT_DAYS = 120;
+/**
+ * When something counts as overdue. These three numbers are the whole rule.
+ */
+const CHECK_IN_DAYS = 30;      // spoken to them this recently, or they have gone quiet
+const TEST_SHOOT_DAYS = 180;   // shot this recently, or they are due another
+const GRACE_AFTER_SIGNING = 30; // a new signing has this long before a test shoot is owed
 
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => {
@@ -82,9 +85,16 @@ interface NewSigning {
  * quiet until there is a real date to go stale. Otherwise every row is amber on
  * day one and the whole thing becomes wallpaper.
  */
+/**
+ * Two states, straight out of how Joel actually describes people: they have
+ * either never shot with us, or they shot a while back and are due another.
+ * No score, no grace period, no signing date needed.
+ */
 function needsTestShoot(m: Model) {
-  return (daysSince(m.last_test_shoot) ?? Infinity) > TEST_SHOOT_DAYS;
+  const since = daysSince(m.last_test_shoot);
+  return since === null || since > TEST_SHOOT_DAYS;
 }
+
 function goneQuiet(m: Model) {
   const n = daysSince(m.last_check_in);
   return n !== null && n > CHECK_IN_DAYS;   // never logged is not "quiet"
@@ -488,11 +498,13 @@ export default function WebsitePage() {
           m.last_check_in ? `spoke ${withAgo(m.last_check_in)}` : "not contacted yet",
           goneQuiet(m)
         )}
-        {cell(
-          "last_test_shoot",
-          m.last_test_shoot ? `shot ${withAgo(m.last_test_shoot)}` : "no shoot yet",
-          needsTestShoot(m)
-        )}
+        {needsTestShoot(m)
+          ? onlyOverdue
+            ? cell("last_test_shoot", "book a test", true)
+            : null
+          : m.last_test_shoot
+          ? cell("last_test_shoot", `shot ${withAgo(m.last_test_shoot)}`, false)
+          : null}
       </>
     );
   };
@@ -518,12 +530,15 @@ export default function WebsitePage() {
 
   const waiting = manifest.waiting || [];
   const source = tab === "live" ? manifest.board : waiting;
+  // longest without a shoot first, so you start at the top and work down
   const shown = onlyOverdue
-    ? [...overdue].sort(
-        (a, b) =>
-          (daysSince(manifest.models[b].last_check_in) ?? 9999) -
-          (daysSince(manifest.models[a].last_check_in) ?? 9999)
-      ).filter((s) => source.includes(s))
+    ? [...overdue]
+        .filter((s) => source.includes(s))
+        .sort(
+          (a, b) =>
+            (daysSince(manifest.models[b].last_test_shoot) ?? 99999) -
+            (daysSince(manifest.models[a].last_test_shoot) ?? 99999)
+        )
     : source;
 
   return (
@@ -599,7 +614,7 @@ export default function WebsitePage() {
                   : "border-transparent text-neutral-400 hover:text-neutral-700"
               }`}
             >
-              Needs attention <span className="text-neutral-300">{overdue.length}</span>
+              Book a test <span className="text-neutral-300">{overdue.length}</span>
             </button>
           )}
         </div>
@@ -653,11 +668,12 @@ export default function WebsitePage() {
           </div>
         )}
 
-        <p className="text-[12px] text-neutral-400 mb-2">
-          {tab === "live"
-            ? "Drag the handle, or use the arrows, to change the order on the site."
-            : "Not showing on the site. Newly signed models land here, as does anyone you move off the site. Nothing is deleted."}
-        </p>
+        {tab === "waiting" && (
+          <p className="text-[12px] text-neutral-400 mb-2">
+            Not showing on the site. Newly signed models land here, as does anyone you move off
+            the site. Nothing is deleted.
+          </p>
+        )}
 
         {shown.length === 0 && (
           <p className="text-[13px] text-neutral-400 py-8 text-center">
@@ -745,8 +761,12 @@ export default function WebsitePage() {
                   </div>
 
                   <span className="hidden sm:flex items-center gap-4 shrink-0">{props(slug, m)}</span>
-                  <span className="hidden sm:block text-[12px] text-neutral-300 w-16 text-right shrink-0">
-                    {m.photos.length === 0 ? "no photos" : `${m.photos.length}`}
+                  <span
+                    className={`hidden sm:block text-[12px] w-20 text-right shrink-0 ${
+                      m.photos.length === 0 ? "text-amber-600" : "text-neutral-500"
+                    }`}
+                  >
+                    {m.photos.length === 0 ? "no photos" : `${m.photos.length} photos`}
                   </span>
                   <span className="text-[12px] text-neutral-300 shrink-0 w-4 text-center">
                     {isOpen ? "⌄" : "›"}
