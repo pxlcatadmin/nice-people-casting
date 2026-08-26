@@ -23,6 +23,11 @@ const CHECK_IN_DAYS = 30;
 const TEST_SHOOT_DAYS = 120;
 
 const today = () => new Date().toISOString().slice(0, 10);
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return d.toISOString().slice(0, 10);
+};
 const daysSince = (d?: string) =>
   d ? Math.floor((Date.now() - new Date(d + "T00:00:00").getTime()) / 86400000) : null;
 
@@ -31,6 +36,7 @@ function ago(d?: string) {
   const n = daysSince(d);
   if (n === null) return "never";
   if (n === 0) return "today";
+  if (n === 1) return "yesterday";
   if (n < 31) return `${n}d`;
   if (n < 365) return `${Math.round(n / 30)}mo`;
   return `${Math.floor(n / 365)}y`;
@@ -67,26 +73,21 @@ function goneQuiet(m: Model) {
   return n !== null && n > CHECK_IN_DAYS;   // never logged is not "quiet"
 }
 
-function statusPills(m: Model) {
-  const prop = (key: string, text: string, warn: boolean) => (
-    <span
-      key={key}
-      className={`text-[12px] whitespace-nowrap ${warn ? "text-amber-600" : "text-neutral-400"}`}
-    >
-      {text}
-    </span>
-  );
-  return (
-    <>
-      {m.last_check_in ? prop("spoke", `spoke ${ago(m.last_check_in)}`, goneQuiet(m)) : null}
-      {prop(
-        "shot",
-        m.last_test_shoot ? `shot ${ago(m.last_test_shoot)}` : "no test shoot",
-        needsTestShoot(m)
-      )}
-    </>
-  );
+/** "today" and "yesterday" already read as time, the rest need "ago". */
+function withAgo(d?: string) {
+  const t = ago(d);
+  return t === "today" || t === "yesterday" || t === "never" ? t : `${t} ago`;
 }
+
+/** The quick options offered when setting a date from the row. */
+const WHEN: { label: string; value: () => string | null }[] = [
+  { label: "Today", value: () => today() },
+  { label: "Yesterday", value: () => daysAgo(1) },
+  { label: "A few days ago", value: () => daysAgo(3) },
+  { label: "About a week ago", value: () => daysAgo(7) },
+  { label: "About a month ago", value: () => daysAgo(30) },
+  { label: "Clear", value: () => null },
+];
 
 export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
@@ -103,6 +104,8 @@ export default function WebsitePage() {
   const [tab, setTab] = useState<"live" | "waiting">("live");
   const [newSignings, setNewSignings] = useState<NewSigning[]>([]);
   const [error, setError] = useState("");
+  /** Which row's date dropdown is open, if any. */
+  const [menu, setMenu] = useState<{ slug: string; field: "last_check_in" | "last_test_shoot" } | null>(null);
   const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
@@ -119,6 +122,25 @@ export default function WebsitePage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // the date dropdown closes when you click anywhere else, or press Escape
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest("[data-datemenu]")) setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
+    // a frame's delay, or the click that opened it would close it again
+    const t = setTimeout(() => {
+      document.addEventListener("mousedown", onDown);
+      document.addEventListener("keydown", onKey);
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
 
   // the photo links are signed and expire after an hour, so a tab left open
   // would fill with broken images. refresh on return, and on a slow timer.
@@ -138,6 +160,7 @@ export default function WebsitePage() {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       const el = e.target as HTMLElement;
+      if (el.closest("[data-datemenu]")) return;   // the date dropdown is its own thing
       if (!el.closest(`[data-model="${open}"]`)) setOpen(null);
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(null);
@@ -237,11 +260,18 @@ export default function WebsitePage() {
     await patch({ slug, photos });
   };
 
-  const stamp = async (slug: string, field: "last_check_in" | "last_test_shoot") => {
+  const setDate = async (
+    slug: string,
+    field: "last_check_in" | "last_test_shoot",
+    value: string | null
+  ) => {
     if (!manifest) return;
-    const models = { ...manifest.models, [slug]: { ...manifest.models[slug], [field]: today() } };
-    setManifest({ ...manifest, models });
-    await patch({ slug, [field]: today() });
+    setMenu(null);
+    const next = { ...manifest.models[slug] };
+    if (value) next[field] = value;
+    else delete next[field];
+    setManifest({ ...manifest, models: { ...manifest.models, [slug]: next } });
+    await patch({ slug, [field]: value });
   };
 
   /** Nudge a photo one place earlier. Dragging does not work on a phone. */
@@ -358,6 +388,82 @@ export default function WebsitePage() {
     isOverdue(manifest.models[s])
   );
   // longest-neglected first, so the list itself does the remembering
+  /**
+   * The two dates, shown inline and editable from the row itself.
+   * Opening someone just to say "spoke to them" was too much friction, and
+   * friction is what stops this kind of tracking being kept up.
+   */
+  const props = (slug: string, m: Model) => {
+    const cell = (
+      field: "last_check_in" | "last_test_shoot",
+      text: string,
+      warn: boolean
+    ) => {
+      const isOpen = menu?.slug === slug && menu?.field === field;
+      return (
+        <span key={field} className="relative">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenu(isOpen ? null : { slug, field });
+            }}
+            className={`text-[12px] whitespace-nowrap rounded px-1 -mx-1 py-0.5 transition-colors hover:bg-neutral-200/70 ${
+              warn ? "text-amber-600" : "text-neutral-400"
+            } ${isOpen ? "bg-neutral-200/70" : ""}`}
+          >
+            {text}
+          </button>
+          {isOpen && (
+            <div
+              data-datemenu
+              onClick={(e) => e.stopPropagation()}
+              className="absolute right-0 top-full mt-1 z-30 w-48 rounded-md border border-neutral-200 bg-white shadow-lg py-1"
+            >
+              <p className="px-3 py-1 text-[11px] text-neutral-400">
+                {field === "last_check_in" ? "When did we last speak?" : "When did they last shoot?"}
+              </p>
+              {WHEN.map((w) => (
+                <button
+                  key={w.label}
+                  onClick={() => setDate(slug, field, w.value())}
+                  className={`w-full text-left px-3 py-1.5 text-[13px] hover:bg-neutral-100 transition-colors ${
+                    w.label === "Clear" ? "text-neutral-400" : "text-neutral-700"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+              <label className="flex items-center gap-2 px-3 py-1.5 text-[13px] text-neutral-700 hover:bg-neutral-100 cursor-pointer">
+                <span className="shrink-0">On</span>
+                <input
+                  type="date"
+                  max={today()}
+                  defaultValue={m[field] || today()}
+                  onChange={(e) => e.target.value && setDate(slug, field, e.target.value)}
+                  className="flex-1 min-w-0 text-[12px] border border-neutral-200 rounded px-1 py-0.5"
+                />
+              </label>
+            </div>
+          )}
+        </span>
+      );
+    };
+    return (
+      <>
+        {cell(
+          "last_check_in",
+          m.last_check_in ? `spoke ${withAgo(m.last_check_in)}` : "not contacted yet",
+          goneQuiet(m)
+        )}
+        {cell(
+          "last_test_shoot",
+          m.last_test_shoot ? `shot ${withAgo(m.last_test_shoot)}` : "no shoot yet",
+          needsTestShoot(m)
+        )}
+      </>
+    );
+  };
+
   const waiting = manifest.waiting || [];
   const source = tab === "live" ? manifest.board : waiting;
   const shown = onlyOverdue
@@ -589,10 +695,10 @@ export default function WebsitePage() {
                       <span className="text-[14px] text-neutral-800 truncate">{m.full_name || slug}</span>
                       <span className="hidden sm:inline text-[12px] text-neutral-300 truncate">{slug}</span>
                     </div>
-                    <div className="flex gap-2.5 sm:hidden mt-0.5">{statusPills(m)}</div>
+                    <div className="flex gap-3 sm:hidden mt-0.5">{props(slug, m)}</div>
                   </div>
 
-                  <span className="hidden sm:flex items-center gap-3 shrink-0">{statusPills(m)}</span>
+                  <span className="hidden sm:flex items-center gap-4 shrink-0">{props(slug, m)}</span>
                   <span className="hidden sm:block text-[12px] text-neutral-300 w-16 text-right shrink-0">
                     {m.photos.length === 0 ? "no photos" : `${m.photos.length}`}
                   </span>
@@ -604,18 +710,6 @@ export default function WebsitePage() {
                 {isOpen && (
                   <div className="pl-2 sm:pl-14 pr-1 pb-4">
                     <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                      <button
-                        onClick={() => stamp(slug, "last_check_in")}
-                        className="text-[12px] px-2.5 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 border border-neutral-200 transition-colors"
-                      >
-                        Spoke today
-                      </button>
-                      <button
-                        onClick={() => stamp(slug, "last_test_shoot")}
-                        className="text-[12px] px-2.5 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 border border-neutral-200 transition-colors"
-                      >
-                        Test shoot today
-                      </button>
                       <span className="flex-1" />
                       {tab === "live" ? (
                         <button
