@@ -67,11 +67,19 @@ function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer 
  * Fetching the object directly with a cache-busting param and no-store is the
  * only reliable way to always see our own writes.
  */
-async function readManifest(): Promise<Manifest> {
+/**
+ * The board lives in two tables, website_models and website_settings.
+ *
+ * It used to be a JSON file in Storage, which sits behind a CDN and was served
+ * stale, so a saved change could look like it had not saved. Rows have no CDN.
+ *
+ * Until the migration is applied, this falls back to the old file so nothing
+ * breaks in between. Once the tables exist they win, and the fallback can go.
+ */
+async function readFromStorage(): Promise<Manifest> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Storage is not configured.");
-
   let res: Response;
   try {
     res = await fetch(`${url}/storage/v1/object/${BUCKET}/${MANIFEST}?t=${Date.now()}`, {
@@ -81,43 +89,117 @@ async function readManifest(): Promise<Manifest> {
   } catch (e) {
     throw new Error(`Could not read the board: ${(e as Error).message}. Nothing was saved.`);
   }
-
-  // The ONLY legitimate empty board is a bucket that has no manifest yet.
-  // Every other failure must throw, or a one-second outage would be treated as
-  // "the board is empty" and the next save would write that over everything.
   if (res.status === 404) return { version: 1, board: [], models: {} };
   if (!res.ok) throw new Error(`Could not read the board (${res.status}). Nothing was saved.`);
-
-  let m: Manifest;
-  try {
-    m = (await res.json()) as Manifest;
-  } catch {
-    throw new Error("The board file could not be read. Nothing was saved.");
-  }
+  const m = (await res.json()) as Manifest;
   if (!Array.isArray(m.board) || typeof m.models !== "object" || m.models === null) {
     throw new Error("The board file looks wrong. Nothing was saved.");
   }
   return m;
 }
 
-async function writeManifest(m: Manifest) {
-  // Last line of defence: whatever went wrong upstream, refuse to persist a
-  // manifest that has lost everyone.
+/** True once the migration has been applied. */
+async function tablesExist(): Promise<boolean> {
+  const { error } = await supabase.from("website_settings").select("id").limit(1);
+  return !error;
+}
+
+async function readManifest(): Promise<Manifest> {
+  if (!(await tablesExist())) return readFromStorage();
+
+  const [{ data: rows, error: e1 }, { data: settings, error: e2 }] = await Promise.all([
+    supabase.from("website_models").select("*"),
+    supabase.from("website_settings").select("*").eq("id", 1).single(),
+  ]);
+  if (e1) throw new Error(`Could not read the board: ${e1.message}. Nothing was saved.`);
+  if (e2) throw new Error(`Could not read the board: ${e2.message}. Nothing was saved.`);
+
+  const models: Record<string, WebsiteModel> = {};
+  const live: { slug: string; position: number }[] = [];
+  const pending: string[] = [];
+
+  for (const r of rows || []) {
+    models[r.slug] = {
+      name: r.slug,
+      full_name: r.full_name || r.slug,
+      photos: (r.photos as string[]) || [],
+      measurements: (r.measurements as Measurements) || {},
+      ...(r.last_check_in ? { last_check_in: r.last_check_in as string } : {}),
+      ...(r.last_test_shoot ? { last_test_shoot: r.last_test_shoot as string } : {}),
+    };
+    if (r.position === null || r.position === undefined) pending.push(r.slug);
+    else live.push({ slug: r.slug, position: r.position as number });
+  }
+  live.sort((a, b) => a.position - b.position || a.slug.localeCompare(b.slug));
+  pending.sort();
+
+  return {
+    version: settings.version,
+    published_version: settings.published_version,
+    board: live.map((x) => x.slug),
+    waiting: pending,
+    dismissed: (settings.dismissed as string[]) || [],
+    models,
+  };
+}
+
+/**
+ * Write the whole board back.
+ *
+ * `basedOn` is the version the caller read. If someone else has saved since,
+ * the write is refused rather than silently overwriting their change.
+ */
+async function writeManifest(m: Manifest, basedOn?: number) {
   if (m.board.length === 0 && (m.waiting || []).length === 0 && Object.keys(m.models).length === 0) {
     throw new Error("Refusing to save an empty board.");
   }
-  m.version = (m.version || 0) + 1;
-  const { error } = await supabase.storage
-    .from(BUCKET)
-    .upload(MANIFEST, new Blob([JSON.stringify(m, null, 1)], { type: "application/json" }), {
-      upsert: true,
-      contentType: "application/json",
-      // Storage sits behind a CDN that caches for an hour by default, which
-      // served a stale manifest straight after every save. The manifest is tiny
-      // and must always be fresh, so it is never cached.
-      cacheControl: "no-store",
-    });
-  if (error) throw new Error(`Could not save the board: ${error.message}`);
+
+  if (!(await tablesExist())) {
+    m.version = (m.version || 0) + 1;
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(MANIFEST, new Blob([JSON.stringify(m, null, 1)], { type: "application/json" }), {
+        upsert: true,
+        contentType: "application/json",
+        cacheControl: "no-store",
+      });
+    if (error) throw new Error(`Could not save the board: ${error.message}`);
+    return m;
+  }
+
+  const expected = basedOn ?? m.version ?? 0;
+  const { data: bumped, error: vErr } = await supabase
+    .from("website_settings")
+    .update({ version: expected + 1, dismissed: m.dismissed || [] })
+    .eq("id", 1)
+    .eq("version", expected)          // compare-and-swap: only one writer wins
+    .select("version");
+  if (vErr) throw new Error(`Could not save the board: ${vErr.message}`);
+  if (!bumped?.length) {
+    throw new Error("Someone else saved a change first. Your screen has been refreshed.");
+  }
+
+  const rows = Object.entries(m.models).map(([slug, model]) => {
+    const pos = m.board.indexOf(slug);
+    return {
+      slug,
+      full_name: model.full_name || slug,
+      position: pos === -1 ? null : pos,
+      photos: model.photos || [],
+      measurements: model.measurements || {},
+      last_check_in: model.last_check_in || null,
+      last_test_shoot: model.last_test_shoot || null,
+    };
+  });
+  const { error: uErr } = await supabase.from("website_models").upsert(rows, { onConflict: "slug" });
+  if (uErr) throw new Error(`Could not save the board: ${uErr.message}`);
+
+  const keep = new Set(Object.keys(m.models));
+  const { data: all } = await supabase.from("website_models").select("slug");
+  const gone = (all || []).map((r) => r.slug).filter((s) => !keep.has(s));
+  if (gone.length) await supabase.from("website_models").delete().in("slug", gone);
+
+  m.version = expected + 1;
   return m;
 }
 
