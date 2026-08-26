@@ -113,7 +113,7 @@ export async function POST() {
       ok: true,
       version,
       started: true,
-      message: "Building the site now. This takes about ten minutes.",
+      message: "Building the site now. This takes about four minutes.",
     });
   }
 
@@ -129,11 +129,13 @@ export async function POST() {
         message: "Everything on the board is already on the site.",
       });
     }
+    // The workflow's schedule says every 5 minutes; GitHub actually honours it
+    // every 29 to 53 minutes. Promise what happens, not what the cron says.
     return NextResponse.json({
       ok: true,
       version,
       started: false,
-      message: "Queued. The build starts within five minutes and takes about ten.",
+      message: "Queued. GitHub usually starts this within the hour, then it takes a few minutes.",
     });
   }
 

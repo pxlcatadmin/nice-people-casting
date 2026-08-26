@@ -618,8 +618,13 @@ export default function WebsitePage() {
    * "publishing…" and stopping there is what let a broken pipeline look
    * healthy for a day.
    */
-  const watchPublish = (target: number) => {
+  const watchPublish = (target: number, startedNow: boolean) => {
     const startedAt = Date.now();
+    // Without a GitHub token nothing starts the build: it waits for GitHub's
+    // scheduled check, which is set to every 5 minutes but measured at 29 to 53
+    // minutes apart. So a long wait here is normal and must not be reported as
+    // a fault. With a token the build starts at once and only needs minutes.
+    const limit = startedNow ? 20 : 75;
     if (poll.current) window.clearInterval(poll.current);
     const stop = () => {
       if (poll.current) window.clearInterval(poll.current);
@@ -642,13 +647,19 @@ export default function WebsitePage() {
         return;
       }
       const mins = Math.floor((Date.now() - startedAt) / 60000);
-      if (mins >= 20) {
+      if (mins >= limit) {
         stop();
-        setPublishState("error");
-        setPublishMsg("The build has not finished after 20 minutes. Something is wrong with it.");
+        // still not a fault: it publishes on its own once GitHub runs
+        setPublishState(startedNow ? "error" : "idle");
+        setPublishMsg(
+          startedNow
+            ? "The build has not finished after 20 minutes. Something is wrong with it."
+            : "Still waiting on GitHub. It will publish on its own; check back later."
+        );
         return;
       }
-      setPublishMsg(mins < 1 ? "Building the site…" : `Building the site… ${mins} min`);
+      const waiting = startedNow ? "Building the site" : "Waiting for GitHub to start the build";
+      setPublishMsg(mins < 1 ? `${waiting}…` : `${waiting}… ${mins} min`);
     }, 10000);
   };
 
@@ -676,7 +687,7 @@ export default function WebsitePage() {
       return;
     }
     setPublishMsg(data.message || "Building the site…");
-    watchPublish(data.version);
+    watchPublish(data.version, Boolean(data.started));
   };
 
   // never leave a build being watched, or an upload half sent, behind a closed tab
