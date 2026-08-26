@@ -338,8 +338,26 @@ export default function WebsitePage() {
   };
 
   const setLive = async (slug: string, live: boolean) => {
+    if (!manifest) return;
+    // Move them across on screen straight away. This used to wait for the
+    // save AND the full board reload that follows it, which is a few seconds
+    // of a button doing visibly nothing, and that reads as broken. The server
+    // does exactly this: out of both lists, then onto the end of one.
+    const before = manifest;
+    setBusy(slug);
+    setManifest({
+      ...manifest,
+      board: live
+        ? [...manifest.board.filter((x) => x !== slug), slug]
+        : manifest.board.filter((x) => x !== slug),
+      waiting: live
+        ? (manifest.waiting || []).filter((x) => x !== slug)
+        : [...(manifest.waiting || []).filter((x) => x !== slug), slug],
+    });
     const ok = await patch({ slug, live });
+    setBusy("");
     if (ok) load();
+    else setManifest(before);   // patch() has already said why
   };
 
   const addPerson = async (n: NewSigning) => {
@@ -355,8 +373,10 @@ export default function WebsitePage() {
   const dismissSigning = async (n: NewSigning) => {
     if (!confirm(`Stop showing ${n.name} here?\n\nUse this if they are already on the site under another name, or are not going ahead.`))
       return;
+    setNewSignings((cur) => cur.filter((x) => x.id !== n.id));   // gone immediately
     const ok = await patch({ dismiss: n.name });
     if (ok) load();
+    else setNewSignings((cur) => [n, ...cur]);
   };
 
   // ---- board order ----
@@ -1149,18 +1169,19 @@ export default function WebsitePage() {
                             )
                               setLive(slug, false);
                           }}
-                          className="text-[12px] px-2.5 py-1 rounded-md text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors"
+                          disabled={busy === slug}
+                          className="text-[12px] px-2.5 py-1 rounded-md text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors disabled:opacity-50"
                         >
-                          Move to Pending
+                          {busy === slug ? "moving…" : "Move to Pending"}
                         </button>
                       ) : (
                         <button
                           onClick={() => setLive(slug, true)}
-                          disabled={m.photos.length === 0}
+                          disabled={m.photos.length === 0 || busy === slug}
                           title={m.photos.length === 0 ? "add at least one photo first" : undefined}
                           className="text-[12px] px-2.5 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
-                          Make live
+                          {busy === slug ? "making live…" : "Make live"}
                         </button>
                       )}
                     </div>
