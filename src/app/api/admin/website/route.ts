@@ -20,10 +20,16 @@ import { cookies } from "next/headers";
 const BUCKET = "website";
 const MANIFEST = "manifest.json";
 
+export interface Measurements {
+  height?: string; chest?: string; waist?: string; hips?: string;
+  shoe?: string; hair?: string; eyes?: string;
+}
 export interface WebsiteModel {
   name: string;
   full_name: string;
   photos: string[];
+  /** Carried across from their registration, so nothing is retyped. */
+  measurements?: Measurements;
   /** Date (YYYY-MM-DD) we last spoke to them. Stamped by a button, never guessed. */
   last_check_in?: string;
   /** Date (YYYY-MM-DD) of their last test shoot. */
@@ -37,6 +43,8 @@ export interface Manifest {
   board: string[];
   /** Signed, but not on the site yet. Same records, just not published. */
   waiting?: string[];
+  /** Signings deliberately dismissed from the "not set up yet" prompt. */
+  dismissed?: string[];
   models: Record<string, WebsiteModel>;
 }
 
@@ -145,30 +153,56 @@ export async function GET() {
     }
   }
 
-  // Anyone who registered through onboarding but has never been added here.
-  // This is what stops a new signing quietly falling through the cracks.
-  const known = new Set(Object.keys(manifest.models).map((s) => s.toLowerCase()));
-  const knownNames = new Set(
-    Object.values(manifest.models).map((m) => (m.full_name || "").trim().toLowerCase())
-  );
-  let newSignings: { name: string; signed_on: string; days: number }[] = [];
-  const { data: regs } = await supabase
-    .from("jobs")
-    .select("title, created_at")
-    .eq("type", "registration")
-    .order("created_at", { ascending: false })
-    .limit(100);
-  for (const r of regs || []) {
-    const name = (r.title || "").trim();
-    const key = name.toLowerCase();
-    if (!name || known.has(key) || knownNames.has(key)) continue;
-    if (key === "test test") continue;
-    const days = Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000);
-    newSignings.push({ name, signed_on: (r.created_at || "").slice(0, 10), days });
+  // Who has actually signed a talent agreement but is not set up here yet.
+  //
+  // Sourced from submissions with registration_data.agreement_signed, NOT from
+  // job titles: a job is created when the contract is SENT, so titles include
+  // people who never signed. The submission also carries the real name (the job
+  // said "Alice Miculan", the person is Li Miculan) plus their photos and
+  // measurements.
+  const dismissed = new Set((manifest.dismissed || []).map((d) => d.toLowerCase()));
+  const knownKeys = new Set<string>();
+  for (const [slug, m] of Object.entries(manifest.models)) {
+    knownKeys.add(slug.toLowerCase());
+    const full = (m.full_name || "").trim().toLowerCase();
+    if (full) {
+      knownKeys.add(full);
+      for (const part of full.split(/\s+/)) if (part.length > 2) knownKeys.add(part);
+    }
   }
-  newSignings = newSignings.filter(
-    (v, i, a) => a.findIndex((x) => x.name.toLowerCase() === v.name.toLowerCase()) === i
-  );
+
+  const { data: signed } = await supabase
+    .from("submissions")
+    .select("id, first_name, last_name, digis, portfolio, photos, created_at, registration_data")
+    .eq("registration_data->>agreement_signed", "true")
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  const seen = new Set<string>();
+  const newSignings: {
+    id: string; name: string; signed_on: string; days: number; photos: number;
+  }[] = [];
+
+  for (const r of signed || []) {
+    const name = `${(r.first_name || "").trim()} ${(r.last_name || "").trim()}`.replace(/\s+/g, " ").trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key) || dismissed.has(key)) continue;
+    if (!/[a-z]{2}/i.test(name.replace(/\s/g, "")) || /^\d/.test(name)) continue;  // "1a 1a" and friends
+
+    // already on the site under any of: slug, full name, first name, surname
+    const parts = key.split(" ").filter((x) => x.length > 2);
+    if (knownKeys.has(key) || parts.some((x) => knownKeys.has(x))) continue;
+
+    seen.add(key);
+    const photos = (r.digis || []).length + (r.portfolio || []).length + (r.photos || []).length;
+    newSignings.push({
+      id: r.id,
+      name,
+      signed_on: (r.created_at || "").slice(0, 10),
+      days: Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000),
+      photos,
+    });
+  }
 
   return NextResponse.json({ manifest, urls, newSignings });
 }
@@ -238,7 +272,21 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ error: (e as Error).message }, { status: 503 });
   }
   const model = manifest.models[slug];
-  if (!model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
+  if (!model) {
+    // The person is already gone, but a stale entry may still be pointing at
+    // them. Clean the lists rather than refusing and leaving a phantom row.
+    const wasListed =
+      manifest.board.includes(slug) || (manifest.waiting || []).includes(slug);
+    if (!wasListed) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
+    manifest.board = manifest.board.filter((x) => x !== slug);
+    manifest.waiting = (manifest.waiting || []).filter((x) => x !== slug);
+    try {
+      await writeManifest(manifest);
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, cleaned: true });
+  }
 
   if (file) {
     await supabase.storage.from(BUCKET).remove([`models/${slug}/${file}`]);
@@ -249,6 +297,9 @@ export async function DELETE(request: NextRequest) {
     }
     delete manifest.models[slug];
     manifest.board = manifest.board.filter((s) => s !== slug);
+    // must clear the not-live list too, or a phantom entry is left pointing at
+    // a person who no longer exists
+    manifest.waiting = (manifest.waiting || []).filter((s) => s !== slug);
   }
 
   try {
@@ -267,7 +318,9 @@ export async function PATCH(request: NextRequest) {
   const body = (await request.json()) as {
     board?: string[];
     live?: boolean;
-    create?: { slug: string; full_name: string };
+    /** Pull a signed registration across: photos, measurements and all. */
+    createFromSubmission?: string;
+    dismiss?: string;
     slug?: string;
     photos?: string[];
     full_name?: string;
@@ -281,14 +334,82 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: (e as Error).message }, { status: 503 });
   }
 
-  // add a brand new person, straight from a signing, with no photos yet
-  if (body.create) {
-    const slug = cleanSlug(body.create.slug.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""));
+  // Stop offering someone who should not be here (already on the site under a
+  // different name, or not going ahead).
+  if (body.dismiss) {
+    manifest.dismissed = [...new Set([...(manifest.dismissed || []), body.dismiss.trim()])];
+  }
+
+  // Bring a signed registration across whole: their uploaded photos and the
+  // measurements they filled in, so nothing is retyped and nothing is lost.
+  if (body.createFromSubmission) {
+    const { data: sub, error } = await supabase
+      .from("submissions")
+      .select("first_name, last_name, digis, portfolio, photos, height_cm, bust_cm, waist_cm, hips_cm, shoe_size, hair_color, eye_color")
+      .eq("id", body.createFromSubmission)
+      .single();
+    if (error || !sub) return NextResponse.json({ error: "Could not find that registration." }, { status: 404 });
+
+    const fullName = `${(sub.first_name || "").trim()} ${(sub.last_name || "").trim()}`.replace(/\s+/g, " ").trim();
+    const base = (sub.first_name || fullName).toLowerCase().replace(/[^a-z0-9]/g, "");
+    let slug = cleanSlug(base) || "";
     if (!slug) return NextResponse.json({ error: "Bad name" }, { status: 400 });
-    if (!manifest.models[slug]) {
-      manifest.models[slug] = { name: slug, full_name: body.create.full_name || slug, photos: [] };
+    let n = 2;
+    while (manifest.models[slug] && manifest.models[slug].full_name !== fullName) slug = `${base}${n++}`;
+
+    // digis first: they are the plain, straight-on shots that suit a board photo
+    const sourceUrls: string[] = [
+      ...((sub.digis as string[]) || []),
+      ...((sub.portfolio as string[]) || []),
+      ...((sub.photos as string[]) || []),
+    ].filter((u, i, a) => a.indexOf(u) === i);
+
+    const copied: string[] = [];
+    for (const [i, url] of sourceUrls.slice(0, 40).entries()) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const buf = await res.arrayBuffer();
+        const name = `${slug}-model-melbourne-${String(i + 1).padStart(2, "0")}.jpg`;
+        const { error: upErr } = await supabase.storage
+          .from(BUCKET)
+          .upload(`models/${slug}/${name}`, buf, {
+            upsert: true,
+            contentType: res.headers.get("content-type") || "image/jpeg",
+          });
+        if (!upErr) copied.push(name);
+      } catch {
+        // one unreachable photo must not stop the rest coming across
+      }
+    }
+
+    const cm = (v: unknown) => (v === null || v === undefined || v === "" ? undefined : `${v}cm`);
+    const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined);
+    const measurements: Measurements = {
+      height: cm(sub.height_cm),
+      chest: cm(sub.bust_cm),
+      waist: cm(sub.waist_cm),
+      hips: cm(sub.hips_cm),
+      shoe: txt(sub.shoe_size),
+      hair: txt(sub.hair_color),
+      eyes: txt(sub.eye_color),
+    };
+
+    const existing = manifest.models[slug];
+    manifest.models[slug] = {
+      name: slug,
+      full_name: fullName || slug,
+      photos: [...(existing?.photos || []), ...copied],
+      measurements,
+      ...(existing?.last_check_in ? { last_check_in: existing.last_check_in } : {}),
+      ...(existing?.last_test_shoot ? { last_test_shoot: existing.last_test_shoot } : {}),
+    };
+    if (!manifest.board.includes(slug) && !(manifest.waiting || []).includes(slug)) {
       manifest.waiting = [...(manifest.waiting || []), slug];
     }
+    manifest.dismissed = (manifest.dismissed || []).filter(
+      (d) => d.toLowerCase() !== fullName.toLowerCase()
+    );
   }
 
   // move between live and not-live. a person with no photos can never go live,

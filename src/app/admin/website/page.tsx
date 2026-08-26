@@ -43,9 +43,11 @@ interface Manifest {
   models: Record<string, Model>;
 }
 interface NewSigning {
+  id: string;
   name: string;
   signed_on: string;
   days: number;
+  photos: number;
 }
 
 /**
@@ -198,14 +200,21 @@ export default function WebsitePage() {
     if (ok) load();
   };
 
-  const addPerson = async (fullName: string) => {
-    const slug = fullName.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (!slug) return;
-    const ok = await patch({ create: { slug, full_name: fullName.trim() } });
+  const addPerson = async (n: NewSigning) => {
+    setBusy(n.id);
+    const ok = await patch({ createFromSubmission: n.id });
+    setBusy("");
     if (ok) {
       setTab("waiting");
       load();
     }
+  };
+
+  const dismissSigning = async (n: NewSigning) => {
+    if (!confirm(`Stop showing ${n.name} here?\n\nUse this if they are already on the site under another name, or are not going ahead.`))
+      return;
+    const ok = await patch({ dismiss: n.name });
+    if (ok) load();
   };
 
   // ---- board order ----
@@ -431,21 +440,39 @@ export default function WebsitePage() {
 
         {newSignings.length > 0 && (
           <div className="mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200">
-            <p className="text-sm text-amber-800 mb-2">
-              {newSignings.length} {newSignings.length === 1 ? "person has" : "people have"} signed but
-              {" "}{newSignings.length === 1 ? "is" : "are"} not set up here yet.
+            <p className="text-sm text-amber-800 mb-1">
+              {newSignings.length} {newSignings.length === 1 ? "person has" : "people have"} signed their
+              agreement but {newSignings.length === 1 ? "is" : "are"} not set up here yet.
+            </p>
+            <p className="text-xs text-amber-700/70 mb-3">
+              Adding them brings their photos and measurements across from what they filled in.
             </p>
             <div className="flex flex-wrap gap-2">
               {newSignings.map((n) => (
-                <button
-                  key={n.name}
-                  onClick={() => addPerson(n.name)}
-                  className="text-xs px-3 py-1.5 rounded-full bg-white border border-amber-300 hover:bg-amber-100 transition-colors"
-                  title={`signed ${n.signed_on}`}
+                <span
+                  key={n.id}
+                  className="inline-flex items-center rounded-full bg-white border border-amber-300 overflow-hidden"
                 >
-                  + {n.name}
-                  <span className="text-amber-600 ml-1.5">{n.days}d ago</span>
-                </button>
+                  <button
+                    onClick={() => addPerson(n)}
+                    disabled={busy === n.id}
+                    className="text-xs pl-3 pr-2 py-1.5 hover:bg-amber-100 transition-colors disabled:opacity-50"
+                    title={`signed ${n.signed_on}`}
+                  >
+                    {busy === n.id ? "adding…" : `+ ${n.name}`}
+                    <span className="text-amber-600 ml-1.5">
+                      {n.days}d{n.photos > 0 ? ` · ${n.photos} photos` : " · no photos"}
+                    </span>
+                  </button>
+                  <button
+                    onClick={() => dismissSigning(n)}
+                    aria-label={`stop showing ${n.name}`}
+                    title="already on the site, or not going ahead"
+                    className="text-amber-400 hover:text-amber-800 hover:bg-amber-100 px-2 py-1.5 border-l border-amber-200"
+                  >
+                    ×
+                  </button>
+                </span>
               ))}
             </div>
           </div>
