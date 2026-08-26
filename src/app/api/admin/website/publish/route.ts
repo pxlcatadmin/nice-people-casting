@@ -23,48 +23,15 @@ export async function POST() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const hook = process.env.NETLIFY_BUILD_HOOK;
-  if (!hook) {
-    return NextResponse.json(
-      { error: "Publishing is not switched on yet. Everything you changed is saved." },
-      { status: 503 }
-    );
-  }
-
-  const res = await fetch(hook, { method: "POST", body: "{}" });
-  if (!res.ok) {
-    return NextResponse.json(
-      { error: `Netlify refused the build (${res.status}). Try again in a minute.` },
-      { status: 502 }
-    );
-  }
-
-  // Record what was published, so "unpublished changes" is a fact about the
-  // site rather than something a page reload forgets.
-  try {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
-    const r = await fetch(`${url}/storage/v1/object/website/manifest.json?t=${Date.now()}`, {
-      headers: { Authorization: `Bearer ${key}`, apikey: key },
-      cache: "no-store",
-    });
-    if (r.ok) {
-      const m = await r.json();
-      m.published_version = m.version;
-      await supabase.storage
-        .from("website")
-        .upload("manifest.json", new Blob([JSON.stringify(m, null, 1)], { type: "application/json" }), {
-          upsert: true,
-          contentType: "application/json",
-          cacheControl: "no-store",
-        });
-    }
-  } catch {
-    // the build was already triggered; failing to stamp it is not worth an error
-  }
-
+  // Publishing is a rebuild of nicepeople.au from what is in Supabase Storage.
+  // That runs in GitHub Actions, which checks every few minutes whether the
+  // board has changed since the last publish and rebuilds when it has.
+  //
+  // Nothing needs to be recorded here: the manifest version already moved when
+  // the edit was saved, which is exactly the signal the build watches for. So
+  // this endpoint only has to tell the person what is about to happen.
   return NextResponse.json({
     ok: true,
-    message: "Publishing. The site updates in about a minute.",
+    message: "Publishing. The site updates in a few minutes.",
   });
 }

@@ -344,7 +344,7 @@ export default function WebsitePage() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       setPublishState("done");
-      setPublishMsg(data.message || "Published. The site updates in about a minute.");
+      setPublishMsg(data.message || "Publishing. The site updates in a few minutes.");
       setDirtyLocal(false);
     } else {
       setPublishState("error");
