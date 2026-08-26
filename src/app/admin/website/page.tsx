@@ -106,6 +106,46 @@ function withAgo(d?: string) {
   return t === "today" || t === "yesterday" || t === "never" ? t : `${t} ago`;
 }
 
+/**
+ * Shrink a photo before it is uploaded.
+ *
+ * The server rejects anything over about 4.5MB, and photos straight off a
+ * camera are routinely bigger, so they failed before reaching it. The site caps
+ * images at 1600px when it builds anyway, so nothing is lost by doing it here,
+ * and uploads become far quicker.
+ *
+ * Anything the browser cannot decode (some HEIC files) is passed through
+ * untouched rather than lost, and the caller reports it if it is too big.
+ */
+const MAX_EDGE = 1600;
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+async function shrinkForUpload(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    // already small enough, and small in bytes: leave it exactly as it is
+    if (scale === 1 && file.size <= MAX_UPLOAD_BYTES) {
+      bitmap.close?.();
+      return file;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.86));
+    if (!blob) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], name, { type: "image/jpeg" });
+  } catch {
+    return file;   // could not decode it; let the upload try and report honestly
+  }
+}
+
 /** The quick options offered when setting a date from the row. */
 const WHEN: { label: string; value: () => string | null }[] = [
   { label: "Today", value: () => today() },
@@ -339,24 +379,42 @@ export default function WebsitePage() {
     await patch({ slug, photos });
   };
 
+  /**
+   * Remove a photo.
+   *
+   * It disappears at once and the others close the gap, because waiting on a
+   * round trip to see whether a click worked makes tidying up a set of photos
+   * feel broken. If the server refuses, it comes back and says why.
+   */
   const removePhoto = async (slug: string, file: string) => {
-    const who = manifest?.models[slug]?.full_name || slug;
-    if (!confirm(`Delete this photo of ${who}?\n\nIt will be gone for good.`)) return;
+    if (!manifest) return;
     setError("");
-    setBusy(`${slug}/${file}`);
+    const before = manifest.models[slug].photos;
+    const models = {
+      ...manifest.models,
+      [slug]: { ...manifest.models[slug], photos: before.filter((p) => p !== file) },
+    };
+    setManifest({ ...manifest, models });
+
     try {
-      const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, { method: "DELETE" });
+      const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, {
+        method: "DELETE",
+      });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setError(data.error || "That photo could not be removed.");
-      } else {
-        setDirtyLocal(true);
+        setManifest((m) =>
+          m ? { ...m, models: { ...m.models, [slug]: { ...m.models[slug], photos: before } } } : m
+        );
+        return;
       }
+      setDirtyLocal(true);
     } catch {
       setError("That photo could not be removed. Check your connection.");
+      setManifest((m) =>
+        m ? { ...m, models: { ...m.models, [slug]: { ...m.models[slug], photos: before } } } : m
+      );
     }
-    setBusy("");
-    load();
   };
 
   /**
@@ -390,9 +448,18 @@ export default function WebsitePage() {
     // run, so queueing costs nothing that anyone can see.
     for (const entry of entries) {
       await (async () => {
+        const ready = await shrinkForUpload(entry.file);
+        if (ready.size > MAX_UPLOAD_BYTES) {
+          setError(
+            `${entry.file.name} is too large to upload (${Math.round(ready.size / 1024 / 1024)}MB). ` +
+              `Try exporting it as a JPEG.`
+          );
+          setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
+          return;
+        }
         const fd = new FormData();
         fd.append("slug", slug);
-        fd.append("files", entry.file);
+        fd.append("files", ready);
         try {
           const res = await fetch("/api/admin/website", { method: "POST", body: fd });
           if (!res.ok) {
