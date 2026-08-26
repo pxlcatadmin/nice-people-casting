@@ -68,22 +68,18 @@ function goneQuiet(m: Model) {
 }
 
 function statusPills(m: Model) {
-  const chip = (key: string, text: string, warn: boolean) => (
+  const prop = (key: string, text: string, warn: boolean) => (
     <span
       key={key}
-      className={`text-[11px] px-1.5 py-0.5 rounded whitespace-nowrap ${
-        warn ? "bg-amber-100 text-amber-700" : "text-gray-400"
-      }`}
+      className={`text-[12px] whitespace-nowrap ${warn ? "text-amber-600" : "text-neutral-400"}`}
     >
       {text}
     </span>
   );
   return (
     <>
-      {m.last_check_in
-        ? chip("spoke", `spoke ${ago(m.last_check_in)}`, goneQuiet(m))
-        : null}
-      {chip(
+      {m.last_check_in ? prop("spoke", `spoke ${ago(m.last_check_in)}`, goneQuiet(m)) : null}
+      {prop(
         "shot",
         m.last_test_shoot ? `shot ${ago(m.last_test_shoot)}` : "no test shoot",
         needsTestShoot(m)
@@ -373,26 +369,32 @@ export default function WebsitePage() {
     : source;
 
   return (
-    <div className="min-h-screen bg-white">
-      <div className="border-b border-nice-border sticky top-0 bg-white z-20">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
-          <div>
-            <div className="flex items-baseline gap-3">
-              <h1 className="text-base font-medium">Website</h1>
-              <a href="/admin" className="text-xs text-gray-400 hover:text-black underline underline-offset-4">
-                castings
+    <div className="min-h-screen bg-white text-neutral-800">
+      {/* quiet header: title, breadcrumb, one primary action */}
+      <div className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-neutral-100">
+        <div className="max-w-4xl mx-auto px-5 sm:px-8 py-3 flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2 text-[13px] text-neutral-400">
+              <a href="/admin" className="hover:text-neutral-700 transition-colors">
+                Nice People
               </a>
+              <span>/</span>
+              <span className="text-neutral-800 font-medium">Website</span>
             </div>
-            <p className="text-xs text-gray-500 mt-0.5">
-              {manifest.board.length} on the board · {totalPhotos} photos
-              {dirty && <span className="text-amber-600"> · unpublished changes</span>}
+            <p className="text-[12px] text-neutral-400 mt-0.5 truncate">
+              {manifest.board.length} on the site · {totalPhotos} photos
+              {dirty && <span className="text-amber-600"> · not published yet</span>}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 shrink-0">
             {publishMsg && (
               <span
-                className={`text-xs ${
-                  publishState === "error" ? "text-red-500" : publishState === "done" ? "text-green-600" : "text-gray-500"
+                className={`hidden sm:block text-[12px] ${
+                  publishState === "error"
+                    ? "text-red-500"
+                    : publishState === "done"
+                    ? "text-emerald-600"
+                    : "text-neutral-400"
                 }`}
               >
                 {publishMsg}
@@ -401,9 +403,11 @@ export default function WebsitePage() {
             <button
               onClick={publish}
               disabled={publishState === "running"}
-              className={`px-5 py-2.5 rounded-full text-sm font-medium transition-colors ${
-                dirty ? "bg-nice-black text-white hover:bg-black" : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-              } disabled:opacity-50`}
+              className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors disabled:opacity-50 ${
+                dirty
+                  ? "bg-neutral-900 text-white hover:bg-neutral-700"
+                  : "text-neutral-400 hover:bg-neutral-100"
+              }`}
             >
               {publishState === "running" ? "Publishing…" : "Publish"}
             </button>
@@ -411,64 +415,83 @@ export default function WebsitePage() {
         </div>
       </div>
 
-      <div className="max-w-5xl mx-auto px-6 py-6">
-        <div className="flex items-center gap-2 mb-4">
-          <button
-            onClick={() => { setTab("live"); setOpen(null); }}
-            className={`px-4 py-2 rounded-full text-sm transition-colors ${
-              tab === "live" ? "bg-nice-black text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            On the site ({manifest.board.length})
-          </button>
-          <button
-            onClick={() => { setTab("waiting"); setOpen(null); }}
-            className={`px-4 py-2 rounded-full text-sm transition-colors ${
-              tab === "waiting" ? "bg-nice-black text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            Not live yet ({waiting.length})
-          </button>
+      <div className="max-w-4xl mx-auto px-5 sm:px-8 py-6">
+        {/* tabs read as quiet text, underlined when active */}
+        <div className="flex items-center gap-5 border-b border-neutral-100 mb-5">
+          {([
+            ["live", `On the site`, manifest.board.length],
+            ["waiting", `Not live yet`, waiting.length],
+          ] as const).map(([key, label, count]) => (
+            <button
+              key={key}
+              onClick={() => {
+                setTab(key);
+                setOpen(null);
+              }}
+              className={`pb-2.5 -mb-px text-[13px] border-b-2 transition-colors ${
+                tab === key
+                  ? "border-neutral-800 text-neutral-800 font-medium"
+                  : "border-transparent text-neutral-400 hover:text-neutral-700"
+              }`}
+            >
+              {label} <span className="text-neutral-300">{count}</span>
+            </button>
+          ))}
+          <span className="flex-1" />
+          {overdue.length > 0 && (
+            <button
+              onClick={() => setOnlyOverdue(!onlyOverdue)}
+              className={`pb-2.5 -mb-px text-[13px] border-b-2 transition-colors ${
+                onlyOverdue
+                  ? "border-amber-500 text-amber-600 font-medium"
+                  : "border-transparent text-neutral-400 hover:text-neutral-700"
+              }`}
+            >
+              Needs attention <span className="text-neutral-300">{overdue.length}</span>
+            </button>
+          )}
         </div>
 
         {error && (
-          <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700 flex items-center justify-between gap-3">
+          <div className="mb-4 px-3 py-2.5 rounded-md bg-red-50 text-[13px] text-red-700 flex items-center justify-between gap-3">
             <span>{error}</span>
-            <button onClick={() => setError("")} className="text-red-400 hover:text-red-700">dismiss</button>
+            <button onClick={() => setError("")} className="text-red-400 hover:text-red-700 shrink-0">
+              ×
+            </button>
           </div>
         )}
 
         {newSignings.length > 0 && (
-          <div className="mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200">
-            <p className="text-sm text-amber-800 mb-1">
-              {newSignings.length} {newSignings.length === 1 ? "person has" : "people have"} signed their
-              agreement but {newSignings.length === 1 ? "is" : "are"} not set up here yet.
+          <div className="mb-5 rounded-md border border-neutral-150 bg-neutral-50 px-3.5 py-3">
+            <p className="text-[13px] text-neutral-700">
+              {newSignings.length} signed{" "}
+              {newSignings.length === 1 ? "agreement is" : "agreements are"} not set up here yet
             </p>
-            <p className="text-xs text-amber-700/70 mb-3">
-              Adding them brings their photos and measurements across from what they filled in.
+            <p className="text-[12px] text-neutral-400 mt-0.5 mb-2.5">
+              Adding them brings their photos and measurements across.
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {newSignings.map((n) => (
                 <span
                   key={n.id}
-                  className="inline-flex items-center rounded-full bg-white border border-amber-300 overflow-hidden"
+                  className="group/chip inline-flex items-center rounded-md border border-neutral-200 bg-white text-[12px] overflow-hidden"
                 >
                   <button
                     onClick={() => addPerson(n)}
                     disabled={busy === n.id}
-                    className="text-xs pl-3 pr-2 py-1.5 hover:bg-amber-100 transition-colors disabled:opacity-50"
+                    className="pl-2.5 pr-2 py-1 hover:bg-neutral-100 transition-colors disabled:opacity-50"
                     title={`signed ${n.signed_on}`}
                   >
-                    {busy === n.id ? "adding…" : `+ ${n.name}`}
-                    <span className="text-amber-600 ml-1.5">
-                      {n.days}d{n.photos > 0 ? ` · ${n.photos} photos` : " · no photos"}
+                    {busy === n.id ? "adding…" : n.name}
+                    <span className="text-neutral-400 ml-1.5">
+                      {n.photos > 0 ? `${n.photos} photos` : "no photos"}
                     </span>
                   </button>
                   <button
                     onClick={() => dismissSigning(n)}
                     aria-label={`stop showing ${n.name}`}
                     title="already on the site, or not going ahead"
-                    className="text-amber-400 hover:text-amber-800 hover:bg-amber-100 px-2 py-1.5 border-l border-amber-200"
+                    className="px-1.5 py-1 text-neutral-300 hover:text-neutral-700 hover:bg-neutral-100"
                   >
                     ×
                   </button>
@@ -478,133 +501,149 @@ export default function WebsitePage() {
           </div>
         )}
 
-        <div className="flex items-center justify-between mb-4 gap-4">
-          <p className="text-xs text-gray-400">
-            {tab === "live"
-              ? "Use the arrows to change the order on the site. Tap a name to open their photos."
-              : "These people are set up but not on the site. Tap a name to add photos."}
-          </p>
-          <button
-            onClick={() => setOnlyOverdue(!onlyOverdue)}
-            className={`text-xs px-3 py-1.5 rounded-full border whitespace-nowrap transition-colors ${
-              onlyOverdue
-                ? "bg-nice-black text-white border-nice-black"
-                : overdue.length
-                ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                : "border-nice-border text-gray-400"
-            }`}
-          >
-            {onlyOverdue ? "show everyone" : `needs a test shoot or a call (${overdue.length})`}
-          </button>
-        </div>
+        <p className="text-[12px] text-neutral-400 mb-2">
+          {tab === "live"
+            ? "Drag the handle, or use the arrows, to change the order on the site."
+            : "Signed but not on the site. Open someone to add photos."}
+        </p>
 
-        <div className="border border-nice-border rounded-lg overflow-hidden">
+        {shown.length === 0 && (
+          <p className="text-[13px] text-neutral-400 py-8 text-center">
+            {tab === "waiting" ? "Nobody waiting. Everyone signed is on the site." : "Nobody here yet."}
+          </p>
+        )}
+
+        <div>
           {shown.map((slug, i) => {
             const m = manifest.models[slug];
             if (!m) return null;
             const first = m.photos[0];
             const isOpen = open === slug;
+            const boardIndex = manifest.board.indexOf(slug);
             return (
-              <div key={slug} data-model={slug} className={i > 0 ? "border-t border-nice-border" : ""}>
+              <div key={slug} data-model={slug} className="border-b border-neutral-100 last:border-0">
                 <div
-                  draggable={tab === "live"}
+                  draggable={tab === "live" && !onlyOverdue}
                   onDragStart={() => (dragModel.current = slug)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => dropModel(slug)}
                   onClick={() => setOpen(isOpen ? null : slug)}
-                  className="flex items-center gap-3 px-3 py-2 hover:bg-gray-50 cursor-pointer select-none"
+                  className="group flex items-center gap-2 sm:gap-3 py-1.5 pr-1 rounded-md hover:bg-neutral-50 cursor-pointer select-none transition-colors"
                 >
-                  <span className="text-xs text-gray-400 w-6 shrink-0 tabular-nums">{String(i + 1).padStart(2, "0")}</span>
+                  {/* handle + arrows: invisible until hover on desktop, always there on touch */}
+                  <span className="flex items-center shrink-0 w-11 sm:w-12">
+                    {tab === "live" && !onlyOverdue ? (
+                      <>
+                        <span
+                          aria-hidden
+                          className="hidden sm:block text-neutral-300 opacity-0 group-hover:opacity-100 transition-opacity cursor-grab leading-none select-none px-0.5"
+                          title="drag to reorder"
+                        >
+                          ⠿
+                        </span>
+                        <span className="flex flex-col sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              move(slug, -1);
+                            }}
+                            disabled={boardIndex === 0}
+                            aria-label="move up"
+                            className="w-6 h-4 text-[9px] text-neutral-400 hover:text-neutral-800 disabled:opacity-20 leading-none"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              move(slug, 1);
+                            }}
+                            disabled={boardIndex === manifest.board.length - 1}
+                            aria-label="move down"
+                            className="w-6 h-4 text-[9px] text-neutral-400 hover:text-neutral-800 disabled:opacity-20 leading-none"
+                          >
+                            ▼
+                          </button>
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[12px] text-neutral-300 tabular-nums pl-1">
+                        {String(i + 1).padStart(2, "0")}
+                      </span>
+                    )}
+                  </span>
+
                   {first && urls[`models/${slug}/${first}`] ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={urls[`models/${slug}/${first}`]}
                       alt=""
-                      className="w-9 h-12 shrink-0 object-cover rounded bg-gray-100"
+                      className="w-6 h-8 shrink-0 object-cover rounded-[3px] bg-neutral-100"
                     />
                   ) : (
-                    <div className="w-9 h-12 shrink-0 rounded bg-gray-100" />
+                    <div className="w-6 h-8 shrink-0 rounded-[3px] bg-neutral-100" />
                   )}
+
                   <div className="flex-1 min-w-0 overflow-hidden">
-                    <p className="text-sm truncate">{slug}</p>
-                    <p className="text-xs text-gray-400 truncate">{m.full_name}</p>
-                    {/* on a narrow screen the status sits under the name instead of squashing it */}
-                    <div className="flex flex-wrap gap-1 mt-1 sm:hidden">{statusPills(m)}</div>
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <span className="text-[14px] text-neutral-800 truncate">{m.full_name || slug}</span>
+                      <span className="hidden sm:inline text-[12px] text-neutral-300 truncate">{slug}</span>
+                    </div>
+                    <div className="flex gap-2.5 sm:hidden mt-0.5">{statusPills(m)}</div>
                   </div>
-                  {tab === "live" && !onlyOverdue && (
-                    <span className="flex flex-col shrink-0 mr-2 border border-nice-border rounded-md overflow-hidden bg-white">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); move(slug, -1); }}
-                        disabled={manifest.board.indexOf(slug) === 0}
-                        aria-label="move up"
-                        className="w-7 h-6 text-gray-400 hover:text-black disabled:opacity-20 leading-none"
-                      >
-                        ▲
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); move(slug, 1); }}
-                        disabled={manifest.board.indexOf(slug) === manifest.board.length - 1}
-                        aria-label="move down"
-                        className="w-7 h-6 text-gray-400 hover:text-black disabled:opacity-20 leading-none"
-                      >
-                        ▼
-                      </button>
-                    </span>
-                  )}
-                  <span className="hidden sm:flex items-center gap-2 shrink-0">{statusPills(m)}</span>
-                  <span className={`hidden sm:block text-xs w-20 shrink-0 text-right ${m.photos.length === 0 ? "text-amber-600" : "text-gray-400"}`}>
-                    {m.photos.length === 0 ? "no photos" : `${m.photos.length} photos`}
+
+                  <span className="hidden sm:flex items-center gap-3 shrink-0">{statusPills(m)}</span>
+                  <span className="hidden sm:block text-[12px] text-neutral-300 w-16 text-right shrink-0">
+                    {m.photos.length === 0 ? "no photos" : `${m.photos.length}`}
                   </span>
-                  <span className="text-xs text-gray-400 shrink-0 w-10 text-right">
-                    {isOpen ? "close" : "open"}
+                  <span className="text-[12px] text-neutral-300 shrink-0 w-4 text-center">
+                    {isOpen ? "⌄" : "›"}
                   </span>
                 </div>
 
                 {isOpen && (
-                  <div className="px-3 pb-4 pt-1 bg-gray-50/60">
-                    <div className="flex flex-wrap items-center gap-2 mb-3">
+                  <div className="pl-2 sm:pl-14 pr-1 pb-4">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-3">
                       <button
                         onClick={() => stamp(slug, "last_check_in")}
-                        className="text-xs px-3 py-1.5 rounded-full border border-nice-border bg-white hover:bg-nice-black hover:text-white transition-colors"
+                        className="text-[12px] px-2.5 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 border border-neutral-200 transition-colors"
                       >
-                        checked in today
+                        Spoke today
                       </button>
                       <button
                         onClick={() => stamp(slug, "last_test_shoot")}
-                        className="text-xs px-3 py-1.5 rounded-full border border-nice-border bg-white hover:bg-nice-black hover:text-white transition-colors"
+                        className="text-[12px] px-2.5 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 border border-neutral-200 transition-colors"
                       >
-                        test shoot today
+                        Test shoot today
                       </button>
-                      <span className="text-[11px] text-gray-400">
-                        last spoke {m.last_check_in || "never"} · last test shoot {m.last_test_shoot || "never"}
-                      </span>
                       <span className="flex-1" />
                       {tab === "live" ? (
                         <button
                           onClick={() => {
-                            if (confirm(`Take ${m.full_name || slug} off the public site?\n\nTheir photos are kept, and you can put them back any time.`))
+                            if (
+                              confirm(
+                                `Take ${m.full_name || slug} off the public site?\n\nTheir photos are kept, and you can put them back any time.`
+                              )
+                            )
                               setLive(slug, false);
                           }}
-                          className="text-xs px-3 py-1.5 rounded-full border border-nice-border bg-white hover:bg-gray-100 transition-colors"
-                          title="keep their photos, just take them off the public site"
+                          className="text-[12px] px-2.5 py-1 rounded-md text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors"
                         >
-                          take off the site
+                          Take off the site
                         </button>
                       ) : (
                         <button
                           onClick={() => setLive(slug, true)}
                           disabled={m.photos.length === 0}
-                          className="text-xs px-3 py-1.5 rounded-full bg-nice-black text-white hover:bg-black transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={m.photos.length === 0 ? "add at least one photo first" : "put them on the public site"}
+                          title={m.photos.length === 0 ? "add at least one photo first" : undefined}
+                          className="text-[12px] px-2.5 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
-                          put on the site
+                          Put on the site
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-gray-400 mb-2">
-                      Use ‹ › to reorder, ★ to set the board photo, × to delete. The first photo is the one on the board page.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
+
+                    <div className="flex flex-wrap gap-1.5">
                       {m.photos.map((file, pi) => (
                         <div
                           key={file}
@@ -612,27 +651,27 @@ export default function WebsitePage() {
                           onDragStart={() => (dragPhoto.current = { slug, file })}
                           onDragOver={(e) => e.preventDefault()}
                           onDrop={() => dropPhoto(slug, file)}
-                          className="relative group"
+                          className="relative group/photo"
                         >
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={urls[`models/${slug}/${file}`]}
                             alt=""
-                            className={`w-20 h-28 object-cover rounded bg-gray-100 cursor-move ${
-                              pi === 0 ? "ring-2 ring-nice-black" : ""
+                            className={`w-[72px] h-[100px] object-cover rounded-[4px] bg-neutral-100 cursor-move ${
+                              pi === 0 ? "ring-2 ring-neutral-800 ring-offset-1" : ""
                             } ${busy === `${slug}/${file}` ? "opacity-40" : ""}`}
                           />
                           {pi === 0 && (
-                            <span className="absolute top-1 left-1 bg-nice-black text-white text-[10px] px-1.5 py-0.5 rounded">
+                            <span className="absolute bottom-1 left-1 bg-neutral-900/80 text-white text-[9px] px-1.5 py-0.5 rounded">
                               board
                             </span>
                           )}
-                          <div className="absolute top-1 left-1 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          <div className="absolute top-1 left-1 flex gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/photo:opacity-100 transition-opacity">
                             <button
                               onClick={() => movePhoto(slug, file, -1)}
                               disabled={pi === 0}
                               aria-label="move photo earlier"
-                              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-black disabled:opacity-20"
+                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900 disabled:opacity-20"
                             >
                               ‹
                             </button>
@@ -640,17 +679,17 @@ export default function WebsitePage() {
                               onClick={() => movePhoto(slug, file, 1)}
                               disabled={pi === m.photos.length - 1}
                               aria-label="move photo later"
-                              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-black disabled:opacity-20"
+                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900 disabled:opacity-20"
                             >
                               ›
                             </button>
                           </div>
-                          <div className="absolute top-1 right-1 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          <div className="absolute top-1 right-1 flex gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/photo:opacity-100 transition-opacity">
                             {pi !== 0 && (
                               <button
                                 onClick={() => makeFirst(slug, file)}
                                 title="use as board photo"
-                                className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-black"
+                                className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900"
                               >
                                 ★
                               </button>
@@ -658,7 +697,7 @@ export default function WebsitePage() {
                             <button
                               onClick={() => removePhoto(slug, file)}
                               title="remove photo"
-                              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full bg-black/70 text-white text-[12px] leading-none flex items-center justify-center hover:bg-red-600"
+                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-red-600"
                             >
                               ×
                             </button>
@@ -666,8 +705,8 @@ export default function WebsitePage() {
                         </div>
                       ))}
 
-                      <label className="w-20 h-28 rounded border border-dashed border-gray-300 flex items-center justify-center text-xs text-gray-400 cursor-pointer hover:border-gray-400 hover:text-gray-600">
-                        {busy === slug ? "…" : "+ add"}
+                      <label className="w-[72px] h-[100px] rounded-[4px] border border-dashed border-neutral-200 flex items-center justify-center text-[12px] text-neutral-300 cursor-pointer hover:border-neutral-400 hover:text-neutral-600 transition-colors">
+                        {busy === slug ? "…" : "+"}
                         <input
                           type="file"
                           multiple
