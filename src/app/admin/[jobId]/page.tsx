@@ -26,6 +26,10 @@ interface Submission {
   digis: string[];
   portfolio: string[];
   photos: string[];
+  // Curated order shown to clients. null = never curated, fall back to
+  // digis + portfolio. Hiding removes from here only; digis/portfolio and the
+  // storage files are never touched, so anything hidden can be restored.
+  display_photos: string[] | null;
   self_tape_url: string;
   previous_work: string;
   status: string;
@@ -51,7 +55,6 @@ interface Job {
 }
 
 type ViewMode = "slideshow" | "grid" | "table";
-type PhotoTab = "digis" | "portfolio" | "all";
 
 // Pulls the role out of admin_notes (the ingest script writes "Role: <name>")
 // and collapses Supporting and Hero/Supporting into "Hero" so the talent pool
@@ -89,7 +92,10 @@ export default function JobReview() {
   const [filtered, setFiltered] = useState<Submission[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [currentPhoto, setCurrentPhoto] = useState(0);
-  const [photoTab, setPhotoTab] = useState<PhotoTab>("digis");
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [photoError, setPhotoError] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
+  const addPhotoInputRef = useRef<HTMLInputElement>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("slideshow");
   const [filterStatus, setFilterStatus] = useState("all");
   const [filterRole, setFilterRole] = useState("all");
@@ -239,16 +245,90 @@ export default function JobReview() {
     setTimeout(() => setCopiedLinkId(null), 2000);
   };
 
-  // Get photos for the current tab.
-  // If the selected tab is empty for this submission but the other type has
-  // photos, fall back so the user never lands on an empty photo view when
-  // the submission does actually have images.
-  const getPhotosForTab = (s: Submission): string[] => {
-    const digis = s.digis || [];
-    const portfolio = s.portfolio || [];
-    if (photoTab === "digis") return digis.length ? digis : portfolio;
-    if (photoTab === "portfolio") return portfolio.length ? portfolio : digis;
-    return [...digis, ...portfolio];
+  // ---- Photo curation -------------------------------------------------
+  // Everything the applicant ever gave us, plus anything an admin added.
+  const allPhotos = (s: Submission): string[] => [
+    ...(s.digis || []),
+    ...(s.portfolio || []),
+  ];
+
+  // What the client actually sees, in order.
+  const shownPhotos = (s: Submission): string[] =>
+    s.display_photos ?? allPhotos(s);
+
+  // Submitted but currently hidden from the client. Always restorable.
+  const hiddenPhotos = (s: Submission): string[] => {
+    const shown = new Set(shownPhotos(s));
+    return allPhotos(s).filter((p) => !shown.has(p));
+  };
+
+  const savePhotoOrder = async (id: string, next: string[]) => {
+    // Optimistic — the strip should respond instantly to an arrow press.
+    setSubmissions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, display_photos: next } : s))
+    );
+    const res = await fetch("/api/admin/submissions", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, display_photos: next }),
+    });
+    if (!res.ok) {
+      setPhotoError("Couldn't save photo order. Refresh and try again.");
+      fetchSubmissions();
+    }
+  };
+
+  const movePhoto = (s: Submission, index: number, dir: -1 | 1) => {
+    const list = [...shownPhotos(s)];
+    const target = index + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    savePhotoOrder(s.id, list);
+  };
+
+  const hidePhoto = (s: Submission, url: string) =>
+    savePhotoOrder(s.id, shownPhotos(s).filter((p) => p !== url));
+
+  const restorePhoto = (s: Submission, url: string) =>
+    savePhotoOrder(s.id, [...shownPhotos(s), url]);
+
+  const uploadPhotos = async (s: Submission, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setUploadingPhotos(true);
+    setPhotoError("");
+    try {
+      const fd = new FormData();
+      fd.append("submission_id", s.id);
+      Array.from(files).forEach((f) => fd.append("photos", f));
+
+      const res = await fetch("/api/admin/submissions/photos", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setPhotoError(data.error || "Upload failed.");
+      } else {
+        if (data.failed?.length) {
+          setPhotoError(
+            `${data.failed.length} file(s) skipped: ${data.failed
+              .map((f: { name: string; reason: string }) => `${f.name} (${f.reason})`)
+              .join(", ")}`
+          );
+        }
+        setSubmissions((prev) =>
+          prev.map((x) =>
+            x.id === s.id
+              ? { ...x, display_photos: data.display_photos, portfolio: data.portfolio }
+              : x
+          )
+        );
+      }
+    } catch {
+      setPhotoError("Network error while uploading.");
+    }
+    setUploadingPhotos(false);
   };
 
   // Preload next submission's photos
@@ -282,15 +362,6 @@ export default function JobReview() {
           const cur = filtered[currentIndex];
           updateStatus(cur.id, cur.status === "shortlisted" ? "new" : "shortlisted");
         }
-      } else if (e.key === "1") {
-        setPhotoTab("digis");
-        setCurrentPhoto(0);
-      } else if (e.key === "2") {
-        setPhotoTab("portfolio");
-        setCurrentPhoto(0);
-      } else if (e.key === "3") {
-        setPhotoTab("all");
-        setCurrentPhoto(0);
       }
     };
 
@@ -373,7 +444,8 @@ export default function JobReview() {
   }
 
   const current = filtered[currentIndex];
-  const currentPhotos = current ? getPhotosForTab(current) : [];
+  // Same curated order the strip shows and the client receives.
+  const currentPhotos = current ? shownPhotos(current) : [];
 
   return (
     <div className="min-h-screen bg-white">
@@ -547,57 +619,125 @@ export default function JobReview() {
                 </div>
               )}
 
-              {/* Photo thumbnail strip */}
-              {currentPhotos.length > 0 && (
-                <div className="flex-shrink-0">
-                  {/* Compact photo tab switcher — only show if there are multiple types */}
-                  {((current?.digis?.length || 0) > 0 && (current?.portfolio?.length || 0) > 0) && (
-                    <div className="flex gap-1 mb-2">
-                      {(["digis", "portfolio", "all"] as PhotoTab[]).map((tab) => {
-                        const count =
-                          tab === "digis"
-                            ? (current?.digis || []).length
-                            : tab === "portfolio"
-                            ? (current?.portfolio || []).length
-                            : [...(current?.digis || []), ...(current?.portfolio || [])].length;
-                        return (
+              {/* Photo manager — this order is what the client sees */}
+              {current && (() => {
+                const shown = shownPhotos(current);
+                const hidden = hiddenPhotos(current);
+                return (
+                  <div className="flex-shrink-0">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] text-gray-400">
+                        Client sees {shown.length} photo{shown.length === 1 ? "" : "s"}, in this order
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {hidden.length > 0 && (
                           <button
-                            key={tab}
-                            onClick={() => {
-                              setPhotoTab(tab);
-                              setCurrentPhoto(0);
-                            }}
-                            className={`px-2 py-1 rounded-md text-[11px] font-medium capitalize transition-colors ${
-                              photoTab === tab
-                                ? "bg-nice-black text-white"
-                                : "text-gray-500 hover:bg-gray-50 border border-nice-border"
-                            }`}
+                            onClick={() => setShowHidden((v) => !v)}
+                            className="text-[11px] text-gray-500 hover:text-black underline"
                           >
-                            {tab === "all" ? "All" : tab} ({count})
+                            {showHidden ? "Hide" : `Hidden (${hidden.length})`}
                           </button>
-                        );
-                      })}
+                        )}
+                        <button
+                          onClick={() => addPhotoInputRef.current?.click()}
+                          disabled={uploadingPhotos}
+                          className="text-[11px] font-medium text-black hover:underline disabled:opacity-50"
+                        >
+                          {uploadingPhotos ? "Uploading…" : "+ Add photos"}
+                        </button>
+                      </div>
                     </div>
-                  )}
-                  <div className="flex gap-2 overflow-x-auto hide-scrollbar">
-                    {currentPhotos.map((photo, i) => (
-                      <a
-                        key={i}
-                        href={photo}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="h-24 rounded-lg overflow-hidden flex-shrink-0 bg-nice-gray hover:opacity-80 transition-opacity"
-                      >
-                        <img
-                          src={photo}
-                          alt=""
-                          className="h-full w-auto object-contain"
-                        />
-                      </a>
-                    ))}
+
+                    {photoError && (
+                      <p className="text-[11px] text-red-500 mb-1.5">{photoError}</p>
+                    )}
+
+                    {shown.length === 0 ? (
+                      <div className="h-24 rounded-lg border border-dashed border-nice-border flex items-center justify-center text-[11px] text-gray-400">
+                        No photos shown to the client
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
+                        {shown.map((photo, i) => (
+                          <div
+                            key={photo}
+                            className="relative h-24 rounded-lg overflow-hidden flex-shrink-0 bg-nice-gray group"
+                          >
+                            <a href={photo} target="_blank" rel="noopener noreferrer">
+                              <img src={photo} alt="" className="h-24 w-auto object-contain" />
+                            </a>
+                            <span className="absolute top-1 left-1 bg-black/60 text-white text-[10px] px-1.5 rounded">
+                              {i + 1}
+                            </span>
+                            {/* Controls: always visible on touch, on hover for pointer devices */}
+                            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between px-1 py-1 bg-black/55 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                              <button
+                                onClick={() => movePhoto(current, i, -1)}
+                                disabled={i === 0}
+                                title="Move earlier"
+                                className="text-white text-xs px-1 disabled:opacity-30"
+                              >
+                                ←
+                              </button>
+                              <button
+                                onClick={() => hidePhoto(current, photo)}
+                                title="Hide from client"
+                                className="text-white text-[10px] px-1 hover:text-red-300"
+                              >
+                                Hide
+                              </button>
+                              <button
+                                onClick={() => movePhoto(current, i, 1)}
+                                disabled={i === shown.length - 1}
+                                title="Move later"
+                                className="text-white text-xs px-1 disabled:opacity-30"
+                              >
+                                →
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {showHidden && hidden.length > 0 && (
+                      <div className="mt-2">
+                        <p className="text-[11px] text-gray-400 mb-1.5">
+                          Hidden from the client. Originals are kept, nothing is deleted.
+                        </p>
+                        <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
+                          {hidden.map((photo) => (
+                            <div
+                              key={photo}
+                              className="relative h-20 rounded-lg overflow-hidden flex-shrink-0 bg-nice-gray group"
+                            >
+                              <img src={photo} alt="" className="h-20 w-auto object-contain opacity-40" />
+                              <button
+                                onClick={() => restorePhoto(current, photo)}
+                                className="absolute inset-0 flex items-center justify-center bg-black/40 text-white text-[10px] font-medium"
+                              >
+                                Restore
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <input
+                      ref={addPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={(e) => {
+                        uploadPhotos(current, e.target.files);
+                        e.target.value = "";
+                      }}
+                      className="hidden"
+                    />
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
 
             {/* Details Panel */}

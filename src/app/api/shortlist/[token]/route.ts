@@ -79,7 +79,10 @@ export async function GET(
     eye_color: s.eye_color,
     experience_level: s.experience_level,
     experience_notes: s.experience_notes,
-    photos: [...(s.digis || []), ...(s.portfolio || [])],
+    // Curated order when an admin has set one, otherwise the original
+    // digis-then-portfolio order. Hidden photos are simply absent from
+    // display_photos; the originals are untouched on the submission.
+    photos: s.display_photos ?? [...(s.digis || []), ...(s.portfolio || [])],
     self_tape_url: s.self_tape_url || "",
     role: parseRoleFromNotes(s.admin_notes),
     selected: selectionMap.get(s.id)?.selected || false,
