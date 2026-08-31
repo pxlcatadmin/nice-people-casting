@@ -118,6 +118,55 @@ export default function SubmissionForm() {
     fetchJob();
   }, [slug]);
 
+  // A "back" link, but only when we actually know where the visitor came from.
+  //
+  // This page is reached three ways: from nicepeople.au, from our own casting
+  // board, and from the Instagram bio. Only the first two have somewhere
+  // meaningful to go back to, and document.referrer tells them apart because
+  // the main site and the casting app are on different subdomains.
+  //
+  // Referrer is not guaranteed — private browsing, privacy extensions and some
+  // in-app browsers strip it. When that happens no link renders, which is the
+  // same as the previous behaviour. Nobody ever sees a wrong destination.
+  const [backLink, setBackLink] = useState<{ href: string; label: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    // 1. Arrived from our own casting board.
+    //
+    // This is checked via sessionStorage, not document.referrer: the board
+    // links are Next.js <Link>s, so clicking one is a client-side navigation
+    // that never loads a new document and never sets a referrer. The board
+    // records its own path on visit instead (see BoardVisitMarker).
+    //
+    // The exact path is used so someone who came from the unlisted private
+    // board is not dropped onto the public one.
+    try {
+      const board = sessionStorage.getItem("np_board_path");
+      if (board && board.startsWith("/castings")) {
+        setBackLink({ href: board, label: "Back to castings" });
+        return;
+      }
+    } catch {
+      // Private browsing can throw. Fall through to the referrer check.
+    }
+
+    // 2. Arrived from the main website. That is a genuine cross-site
+    //    navigation, so the referrer is set — the browser sends the origin
+    //    even under the default strict-origin-when-cross-origin policy.
+    if (!document.referrer) return;
+    let ref: URL;
+    try {
+      ref = new URL(document.referrer);
+    } catch {
+      return;
+    }
+    if (ref.hostname.replace(/^www\./, "") === "nicepeople.au") {
+      setBackLink({ href: "https://nicepeople.au", label: "Back to nicepeople.au" });
+    }
+  }, []);
+
   const [digiFiles, setDigiFiles] = useState<File[]>([]);
   const [digiPreviews, setDigiPreviews] = useState<string[]>([]);
   const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
@@ -764,6 +813,15 @@ export default function SubmissionForm() {
         {/* Welcome Screen */}
         {currentStepName === "welcome" && job && (
           <div className="space-y-6">
+            {backLink && (
+              <a
+                href={backLink.href}
+                className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-black transition-colors -mt-2"
+              >
+                <span aria-hidden="true">←</span>
+                {backLink.label}
+              </a>
+            )}
             <div>
               <h1 className="text-2xl font-semibold">{job.title}</h1>
               {job.description && (

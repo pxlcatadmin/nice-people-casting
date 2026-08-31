@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import BoardVisitMarker from "@/components/BoardVisitMarker";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export const revalidate = 60;
@@ -41,6 +42,7 @@ export default async function CastingsPage() {
 
   return (
     <div className="min-h-screen bg-white">
+      <BoardVisitMarker path="/castings" />
       {/* Header */}
       <header className="border-b border-nice-border">
         <div className="max-w-2xl mx-auto px-5 py-3 flex items-center justify-between">
