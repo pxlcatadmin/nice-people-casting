@@ -293,6 +293,32 @@ export async function GET() {
 }
 
 // ---- add photos to a model ----
+/**
+ * Undo uploads whose record never got written.
+ *
+ * Both photo paths have the same hazard: a durable side effect on storage and
+ * a separate write to the record. Whichever happens first, a failure in the
+ * second leaves the two disagreeing. Delete is ordered so the record goes
+ * first; upload cannot be, since the file has to exist before it can be named,
+ * so it rolls back instead.
+ *
+ * Never throws — it runs on a path that is already failing, and the caller's
+ * error is the one worth reporting.
+ */
+async function rollbackUploads(slug: string, files: string[]) {
+  if (!files.length) return;
+  try {
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .remove(files.map((f) => `models/${slug}/${f}`));
+    if (error) {
+      console.error("[website] upload rollback failed, orphans left:", files, error.message);
+    }
+  } catch (e) {
+    console.error("[website] upload rollback threw, orphans left:", files, (e as Error).message);
+  }
+}
+
 export async function POST(request: NextRequest) {
   const cookieStore = await cookies();
   if (!isAuthed(cookieStore)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -324,7 +350,13 @@ export async function POST(request: NextRequest) {
     const { error } = await supabase.storage
       .from(BUCKET)
       .upload(`models/${slug}/${base}`, file, { upsert: false, contentType: file.type || "image/jpeg" });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      // Earlier files in this batch are already uploaded. Nothing references
+      // them yet, so leaving them makes orphans Joel is billed for while the
+      // UI tells him the upload failed. Roll them back.
+      await rollbackUploads(slug, added);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     added.push(base);
   }
 
@@ -352,6 +384,12 @@ export async function POST(request: NextRequest) {
       await new Promise((r) => setTimeout(r, 60 + attempt * 90));
     }
   }
+  // Every attempt to record these photos failed, but the bytes are already in
+  // storage. Left alone they are orphans: files nothing references, while the
+  // dashboard told Joel the upload failed. Four of them were found this way
+  // (isla x2, orlando, shakya). Roll back so a failed upload is actually a
+  // failed upload.
+  await rollbackUploads(slug, added);
   return NextResponse.json({ error: lastError || "Could not save those photos." }, { status: 500 });
 }
 
@@ -387,13 +425,25 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ ok: true, cleaned: true });
   }
 
+  // Collect what to delete, but do not touch storage yet.
+  //
+  // This used to delete the file first and write the record second. When the
+  // write then failed — most often losing the version compare-and-swap to a
+  // concurrent save — the file was gone and the row still named it. That
+  // dangling reference is invisible in the dashboard but corrupts the site:
+  // the sync skips photos it cannot download and renames the rest positionally,
+  // so every later photo silently shifts up one place. It happened twice, to
+  // clara and josephine.
+  //
+  // Doing it in this order, a failed write destroys nothing, and a failed
+  // delete leaves an orphaned file — invisible, harmless and reclaimable.
+  let toDelete: string[] = [];
+
   if (file) {
-    await supabase.storage.from(BUCKET).remove([`models/${slug}/${file}`]);
+    toDelete = [`models/${slug}/${file}`];
     model.photos = model.photos.filter((p) => p !== file);
   } else {
-    if (model.photos.length) {
-      await supabase.storage.from(BUCKET).remove(model.photos.map((p) => `models/${slug}/${p}`));
-    }
+    toDelete = model.photos.map((p) => `models/${slug}/${p}`);
     delete manifest.models[slug];
     manifest.board = manifest.board.filter((s) => s !== slug);
     // must clear the not-live list too, or a phantom entry is left pointing at
@@ -404,7 +454,18 @@ export async function DELETE(request: NextRequest) {
   try {
     await writeManifest(manifest);
   } catch (e) {
+    // Nothing has been deleted, so the photo is still there and the record
+    // still describes it accurately. A safe failure.
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+  }
+
+  if (toDelete.length) {
+    const { error: rmErr } = await supabase.storage.from(BUCKET).remove(toDelete);
+    // The record is already correct, so this is not worth failing the request
+    // over. Log it so the orphan can be swept later.
+    if (rmErr) {
+      console.error("[website] record saved but storage delete failed, orphans left:", toDelete, rmErr.message);
+    }
   }
   return NextResponse.json({ ok: true });
 }
