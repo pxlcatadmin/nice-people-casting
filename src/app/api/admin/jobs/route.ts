@@ -4,7 +4,11 @@ import { cookies } from "next/headers";
 import { v4 as uuidv4 } from "uuid";
 
 function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer T> ? T : never) {
-  return cookieStore.get("admin_auth")?.value === process.env.ADMIN_PASSWORD;
+  const expected = process.env.ADMIN_PASSWORD;
+  // Fail closed. Without this, a deploy missing ADMIN_PASSWORD compares
+  // undefined to undefined and authorises every request, cookie or not.
+  if (!expected) return false;
+  return cookieStore.get("admin_auth")?.value === expected;
 }
 
 export async function GET() {
