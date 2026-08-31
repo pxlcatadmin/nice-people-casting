@@ -580,7 +580,11 @@ export default function JobReview() {
               ) : currentPhotos.length > 0 ? (
                 // No video — fall back to large photo display
                 <div
-                  className="relative rounded-xl overflow-hidden bg-nice-gray flex-1 min-h-0"
+                  // Fixed 3:4 box on mobile. Without it the container height is
+                  // driven by each photo's aspect ratio, so the arrows — centred
+                  // with top-1/2 — jump up and down between shots. Desktop has a
+                  // fixed height from the parent, so it can flex there.
+                  className="relative rounded-xl overflow-hidden bg-nice-gray aspect-[3/4] lg:aspect-auto lg:flex-1 lg:min-h-0"
                   onTouchStart={handleTouchStart}
                   onTouchEnd={handleTouchEnd}
                 >
