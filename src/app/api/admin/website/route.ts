@@ -293,6 +293,59 @@ export async function GET() {
 }
 
 // ---- add photos to a model ----
+/**
+ * Read the board, apply a change to it, and save — retrying if someone else
+ * saved in between.
+ *
+ * The version is global to the whole board, so ANY concurrent save invalidates
+ * ours, even one to a completely unrelated model. Before this, PATCH and DELETE
+ * did a single write and gave up on the first collision, which is how one
+ * person editing Ailsa while another edited someone else produced "Someone else
+ * saved a change first" and silently discarded the edit.
+ *
+ * Retrying is safe because `apply` runs against a freshly read board every
+ * time, so the other person's change is kept and ours goes on top. `apply` must
+ * therefore be pure — any storage write or fetch has to happen before the loop,
+ * or it will be repeated.
+ */
+async function saveWithRetry(
+  apply: (m: Manifest) => NextResponse | null,
+  ok: (m: Manifest) => NextResponse | Promise<NextResponse> = (m) =>
+    NextResponse.json({ ok: true, manifest: m }),
+) {
+  let lastError = "";
+  for (let attempt = 0; attempt < RETRY_ATTEMPTS; attempt++) {
+    let manifest: Manifest;
+    try {
+      manifest = await readManifest();
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+    }
+
+    const bail = apply(manifest);
+    if (bail) return bail;
+
+    try {
+      await writeManifest(manifest);
+      return await ok(manifest);
+    } catch (e) {
+      lastError = (e as Error).message;
+      if (!isConflict(lastError)) {
+        return NextResponse.json({ error: lastError }, { status: 500 });
+      }
+      await new Promise((r) => setTimeout(r, backoffMs(attempt)));
+    }
+  }
+
+  // Someone has been saving continuously for the whole retry window. Nothing
+  // was written and nothing was lost except this change, so say that plainly
+  // rather than claiming the screen was refreshed.
+  return NextResponse.json(
+    { error: "Someone else is editing the board right now, so this change was not saved. Try again in a moment." },
+    { status: 409 },
+  );
+}
+
 /** A save that lost the compare-and-swap, as opposed to a real failure. */
 function isConflict(message: string) {
   return message.includes("Someone else saved");
@@ -435,75 +488,70 @@ export async function DELETE(request: NextRequest) {
   const file = cleanFile(request.nextUrl.searchParams.get("file"));
   if (!slug) return NextResponse.json({ error: "Bad slug" }, { status: 400 });
 
-  let manifest: Manifest;
-  try {
-    manifest = await readManifest();
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
-  }
-  const model = manifest.models[slug];
-  if (!model) {
-    // The person is already gone, but a stale entry may still be pointing at
-    // them. Clean the lists rather than refusing and leaving a phantom row.
-    const wasListed =
-      manifest.board.includes(slug) || (manifest.waiting || []).includes(slug);
-    if (!wasListed) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
-    manifest.board = manifest.board.filter((x) => x !== slug);
-    manifest.waiting = (manifest.waiting || []).filter((x) => x !== slug);
-    try {
-      await writeManifest(manifest);
-    } catch (e) {
-      return NextResponse.json({ error: (e as Error).message }, { status: 500 });
-    }
-    return NextResponse.json({ ok: true, cleaned: true });
-  }
-
-  // Collect what to delete, but do not touch storage yet.
-  //
-  // This used to delete the file first and write the record second. When the
-  // write then failed — most often losing the version compare-and-swap to a
-  // concurrent save — the file was gone and the row still named it. That
-  // dangling reference is invisible in the dashboard but corrupts the site:
-  // the sync skips photos it cannot download and renames the rest positionally,
-  // so every later photo silently shifts up one place. It happened twice, to
-  // clara and josephine.
-  //
-  // Doing it in this order, a failed write destroys nothing, and a failed
-  // delete leaves an orphaned file — invisible, harmless and reclaimable.
+  // Files to remove once the record is safely saved. Recomputed on every retry,
+  // since a fresh board may list different photos.
   let toDelete: string[] = [];
+  let cleanedPhantom = false;
 
-  if (file) {
-    toDelete = [`models/${slug}/${file}`];
-    model.photos = model.photos.filter((p) => p !== file);
-  } else {
-    toDelete = model.photos.map((p) => `models/${slug}/${p}`);
-    delete manifest.models[slug];
-    manifest.board = manifest.board.filter((s) => s !== slug);
-    // must clear the not-live list too, or a phantom entry is left pointing at
-    // a person who no longer exists
-    manifest.waiting = (manifest.waiting || []).filter((s) => s !== slug);
-  }
+  const apply = (manifest: Manifest): NextResponse | null => {
+    toDelete = [];
+    cleanedPhantom = false;
 
-  try {
-    await writeManifest(manifest);
-  } catch (e) {
-    // Nothing has been deleted, so the photo is still there and the record
-    // still describes it accurately. A safe failure.
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
-  }
-
-  if (toDelete.length) {
-    const { error: rmErr } = await supabase.storage.from(BUCKET).remove(toDelete);
-    // The record is already correct, so this is not worth failing the request
-    // over. Log it so the orphan can be swept later.
-    if (rmErr) {
-      console.error("[website] record saved but storage delete failed, orphans left:", toDelete, rmErr.message);
+    const model = manifest.models[slug];
+    if (!model) {
+      // The person is already gone, but a stale entry may still be pointing at
+      // them. Clean the lists rather than refusing and leaving a phantom row.
+      const wasListed =
+        manifest.board.includes(slug) || (manifest.waiting || []).includes(slug);
+      if (!wasListed) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
+      manifest.board = manifest.board.filter((x) => x !== slug);
+      manifest.waiting = (manifest.waiting || []).filter((x) => x !== slug);
+      cleanedPhantom = true;
+      return null;
     }
-  }
-  return NextResponse.json({ ok: true });
+
+    // Collect what to delete, but do not touch storage yet.
+    //
+    // This used to delete the file first and write the record second. When the
+    // write then failed — most often losing the version compare-and-swap to a
+    // concurrent save — the file was gone and the row still named it. That
+    // dangling reference is invisible in the dashboard but corrupts the site:
+    // the sync skips photos it cannot download and renames the rest
+    // positionally, so every later photo silently shifts up one place. It
+    // happened twice, to clara and josephine.
+    //
+    // Doing it in this order, a failed write destroys nothing, and a failed
+    // delete leaves an orphaned file — invisible, harmless and reclaimable.
+    if (file) {
+      // Already gone from a previous attempt or another editor: nothing to do.
+      if (!model.photos.includes(file)) return null;
+      toDelete = [`models/${slug}/${file}`];
+      model.photos = model.photos.filter((p) => p !== file);
+    } else {
+      toDelete = model.photos.map((p) => `models/${slug}/${p}`);
+      delete manifest.models[slug];
+      manifest.board = manifest.board.filter((s) => s !== slug);
+      // must clear the not-live list too, or a phantom entry is left pointing at
+      // a person who no longer exists
+      manifest.waiting = (manifest.waiting || []).filter((s) => s !== slug);
+    }
+    return null;
+  };
+
+  // The storage delete runs only after the record is committed, and only once.
+  return saveWithRetry(apply, async () => {
+    if (toDelete.length) {
+      const { error: rmErr } = await supabase.storage.from(BUCKET).remove(toDelete);
+      // The record is already correct, so this is not worth failing the request
+      // over. Log it so the orphan can be swept later.
+      if (rmErr) {
+        console.error("[website] record saved but storage delete failed, orphans left:", toDelete, rmErr.message);
+      }
+    }
+    return NextResponse.json(cleanedPhantom ? { ok: true, cleaned: true } : { ok: true });
+  });
 }
 
-// ---- reorder the board, reorder a model's photos, or rename ----
 export async function PATCH(request: NextRequest) {
   const cookieStore = await cookies();
   if (!isAuthed(cookieStore)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -521,22 +569,25 @@ export async function PATCH(request: NextRequest) {
     last_test_shoot?: string | null;
     measurements?: Measurements;
   };
-  let manifest: Manifest;
-  try {
-    manifest = await readManifest();
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 503 });
-  }
 
-  // Stop offering someone who should not be here (already on the site under a
-  // different name, or not going ahead).
-  if (body.dismiss) {
-    manifest.dismissed = [...new Set([...(manifest.dismissed || []), body.dismiss.trim()])];
-  }
+  // Importing a registration copies files into storage. That side effect must
+  // happen exactly once, so it runs here, BEFORE the retry loop, and the loop
+  // below only re-applies its result to whatever the board looks like by then.
+  let imported: {
+    slug: string;
+    fullName: string;
+    copied: string[];
+    measurements: Measurements;
+  } | null = null;
 
-  // Bring a signed registration across whole: their uploaded photos and the
-  // measurements they filled in, so nothing is retyped and nothing is lost.
   if (body.createFromSubmission) {
+    let seed: Manifest;
+    try {
+      seed = await readManifest();
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 503 });
+    }
+
     const { data: sub, error } = await supabase
       .from("submissions")
       .select("first_name, last_name, digis, portfolio, photos, height_cm, bust_cm, waist_cm, hips_cm, shoe_size, hair_color, eye_color")
@@ -549,7 +600,7 @@ export async function PATCH(request: NextRequest) {
     let slug = cleanSlug(base) || "";
     if (!slug) return NextResponse.json({ error: "Bad name" }, { status: 400 });
     let n = 2;
-    while (manifest.models[slug] && manifest.models[slug].full_name !== fullName) slug = `${base}${n++}`;
+    while (seed.models[slug] && seed.models[slug].full_name !== fullName) slug = `${base}${n++}`;
 
     // digis first: they are the plain, straight-on shots that suit a board photo
     const sourceUrls: string[] = [
@@ -579,95 +630,115 @@ export async function PATCH(request: NextRequest) {
 
     const cm = (v: unknown) => (v === null || v === undefined || v === "" ? undefined : `${v}cm`);
     const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined);
-    const measurements: Measurements = {
-      height: cm(sub.height_cm),
-      chest: cm(sub.bust_cm),
-      waist: cm(sub.waist_cm),
-      hips: cm(sub.hips_cm),
-      shoe: txt(sub.shoe_size),
-      hair: txt(sub.hair_color),
-      eyes: txt(sub.eye_color),
+    imported = {
+      slug,
+      fullName,
+      copied,
+      measurements: {
+        height: cm(sub.height_cm),
+        chest: cm(sub.bust_cm),
+        waist: cm(sub.waist_cm),
+        hips: cm(sub.hips_cm),
+        shoe: txt(sub.shoe_size),
+        hair: txt(sub.hair_color),
+        eyes: txt(sub.eye_color),
+      },
     };
-
-    const existing = manifest.models[slug];
-    manifest.models[slug] = {
-      name: slug,
-      full_name: fullName || slug,
-      photos: [...(existing?.photos || []), ...copied],
-      measurements,
-      ...(existing?.last_check_in ? { last_check_in: existing.last_check_in } : {}),
-      ...(existing?.last_test_shoot ? { last_test_shoot: existing.last_test_shoot } : {}),
-    };
-    if (!manifest.board.includes(slug) && !(manifest.waiting || []).includes(slug)) {
-      manifest.waiting = [...(manifest.waiting || []), slug];
-    }
-    manifest.dismissed = (manifest.dismissed || []).filter(
-      (d) => d.toLowerCase() !== fullName.toLowerCase()
-    );
   }
 
-  // move between live and not-live. a person with no photos can never go live,
-  // because the site would render a profile with nothing on it.
-  if (body.slug && typeof body.live === "boolean") {
-    const slug = cleanSlug(body.slug);
-    const model = slug ? manifest.models[slug] : null;
-    if (!slug || !model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
-    if (body.live && model.photos.length === 0) {
-      return NextResponse.json(
-        { error: `${slug} has no photos yet, so they cannot go live.` },
-        { status: 400 }
+  /**
+   * Apply this request to a manifest. Pure: no storage writes, no fetches, so
+   * it is safe to run again on a freshly read board after losing a race.
+   * Returns a response to send instead of saving, or null to carry on.
+   */
+  const apply = (manifest: Manifest): NextResponse | null => {
+    // Stop offering someone who should not be here (already on the site under a
+    // different name, or not going ahead).
+    if (body.dismiss) {
+      manifest.dismissed = [...new Set([...(manifest.dismissed || []), body.dismiss.trim()])];
+    }
+
+    if (imported) {
+      const { slug, fullName, copied, measurements } = imported;
+      const existing = manifest.models[slug];
+      manifest.models[slug] = {
+        name: slug,
+        full_name: fullName || slug,
+        // Re-applied against a fresh board, so filter what is already listed:
+        // a retry must not add the same imported photo twice.
+        photos: [...(existing?.photos || []), ...copied.filter((c) => !(existing?.photos || []).includes(c))],
+        measurements,
+        ...(existing?.last_check_in ? { last_check_in: existing.last_check_in } : {}),
+        ...(existing?.last_test_shoot ? { last_test_shoot: existing.last_test_shoot } : {}),
+      };
+      if (!manifest.board.includes(slug) && !(manifest.waiting || []).includes(slug)) {
+        manifest.waiting = [...(manifest.waiting || []), slug];
+      }
+      manifest.dismissed = (manifest.dismissed || []).filter(
+        (d) => d.toLowerCase() !== fullName.toLowerCase()
       );
     }
-    manifest.board = manifest.board.filter((s) => s !== slug);
-    manifest.waiting = (manifest.waiting || []).filter((s) => s !== slug);
-    if (body.live) manifest.board.push(slug);
-    else manifest.waiting.push(slug);
-  }
 
-  if (body.board) {
-    // only accept a permutation of what already exists, never a new list
-    const live = new Set(manifest.board);
-    const next = body.board.filter((s) => live.has(s));
-    for (const s of manifest.board) if (!next.includes(s)) next.push(s);
-    manifest.board = next;
-  }
-
-  if (body.slug) {
-    const model = manifest.models[body.slug];
-    if (!model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
-    if (body.photos) {
-      const known = new Set(model.photos);
-      const next = body.photos.filter((p) => known.has(p));
-      for (const p of model.photos) if (!next.includes(p)) next.push(p);
-      model.photos = next;
-    }
-    if (typeof body.full_name === "string") model.full_name = body.full_name.trim().slice(0, 120);
-    if (body.measurements && typeof body.measurements === "object") {
-      // only the seven fields the site shows, trimmed, blanks removed
-      const allowed = ["height", "chest", "waist", "hips", "shoe", "hair", "eyes"] as const;
-      const next: Measurements = {};
-      for (const k of allowed) {
-        const v = body.measurements[k];
-        if (typeof v === "string" && v.trim()) next[k] = v.trim().slice(0, 40);
+    // move between live and not-live. a person with no photos can never go live,
+    // because the site would render a profile with nothing on it.
+    if (body.slug && typeof body.live === "boolean") {
+      const slug = cleanSlug(body.slug);
+      const model = slug ? manifest.models[slug] : null;
+      if (!slug || !model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
+      if (body.live && model.photos.length === 0) {
+        return NextResponse.json(
+          { error: `${slug} has no photos yet, so they cannot go live.` },
+          { status: 400 }
+        );
       }
-      model.measurements = next;
+      manifest.board = manifest.board.filter((s) => s !== slug);
+      manifest.waiting = (manifest.waiting || []).filter((s) => s !== slug);
+      if (body.live) manifest.board.push(slug);
+      else manifest.waiting.push(slug);
     }
-    // dates are stamped by a button, so only ever accept a plain YYYY-MM-DD
-    const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
-    if (body.last_check_in !== undefined) {
-      if (body.last_check_in === null) delete model.last_check_in;
-      else if (isDate(body.last_check_in)) model.last_check_in = body.last_check_in;
-    }
-    if (body.last_test_shoot !== undefined) {
-      if (body.last_test_shoot === null) delete model.last_test_shoot;
-      else if (isDate(body.last_test_shoot)) model.last_test_shoot = body.last_test_shoot;
-    }
-  }
 
-  try {
-    await writeManifest(manifest);
-  } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
-  }
-  return NextResponse.json({ ok: true, manifest });
+    if (body.board) {
+      // only accept a permutation of what already exists, never a new list
+      const live = new Set(manifest.board);
+      const next = body.board.filter((s) => live.has(s));
+      for (const s of manifest.board) if (!next.includes(s)) next.push(s);
+      manifest.board = next;
+    }
+
+    if (body.slug) {
+      const model = manifest.models[body.slug];
+      if (!model) return NextResponse.json({ error: "Unknown model" }, { status: 404 });
+      if (body.photos) {
+        const known = new Set(model.photos);
+        const next = body.photos.filter((p) => known.has(p));
+        for (const p of model.photos) if (!next.includes(p)) next.push(p);
+        model.photos = next;
+      }
+      if (typeof body.full_name === "string") model.full_name = body.full_name.trim().slice(0, 120);
+      if (body.measurements && typeof body.measurements === "object") {
+        // only the seven fields the site shows, trimmed, blanks removed
+        const allowed = ["height", "chest", "waist", "hips", "shoe", "hair", "eyes"] as const;
+        const next: Measurements = {};
+        for (const k of allowed) {
+          const v = body.measurements[k];
+          if (typeof v === "string" && v.trim()) next[k] = v.trim().slice(0, 40);
+        }
+        model.measurements = next;
+      }
+      // dates are stamped by a button, so only ever accept a plain YYYY-MM-DD
+      const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+      if (body.last_check_in !== undefined) {
+        if (body.last_check_in === null) delete model.last_check_in;
+        else if (isDate(body.last_check_in)) model.last_check_in = body.last_check_in;
+      }
+      if (body.last_test_shoot !== undefined) {
+        if (body.last_test_shoot === null) delete model.last_test_shoot;
+        else if (isDate(body.last_test_shoot)) model.last_test_shoot = body.last_test_shoot;
+      }
+    }
+
+    return null;
+  };
+
+  return saveWithRetry(apply);
 }
