@@ -293,6 +293,23 @@ export async function GET() {
 }
 
 // ---- add photos to a model ----
+/** A save that lost the compare-and-swap, as opposed to a real failure. */
+function isConflict(message: string) {
+  return message.includes("Someone else saved");
+}
+
+/**
+ * Retry pacing for a lost compare-and-swap.
+ *
+ * The old pacing gave up after 5 tries inside about 1.2 seconds, which two
+ * people editing at once exhaust easily. Exponential with jitter, so retries
+ * from separate requests spread out instead of colliding again in lockstep.
+ */
+const RETRY_ATTEMPTS = 12;
+function backoffMs(attempt: number) {
+  return Math.min(80 * 2 ** attempt, 1200) + Math.floor(Math.random() * 120);
+}
+
 /**
  * Undo uploads whose record never got written.
  *
@@ -364,7 +381,8 @@ export async function POST(request: NextRequest) {
   // photo before choosing the next is miserable. Each merges onto the freshest
   // copy and retries if another landed in between, so they never fight.
   let lastError = "";
-  for (let attempt = 0; attempt < 5; attempt++) {
+  let lostRace = false;
+  for (let attempt = 0; attempt < RETRY_ATTEMPTS; attempt++) {
     try {
       const fresh = await readManifest();
       const freshModel = fresh.models[slug] || model;
@@ -380,17 +398,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, added });
     } catch (e) {
       lastError = (e as Error).message;
-      if (!lastError.includes("Someone else saved")) break;
-      await new Promise((r) => setTimeout(r, 60 + attempt * 90));
+      lostRace = isConflict(lastError);
+      if (!lostRace) break;
+      await new Promise((r) => setTimeout(r, backoffMs(attempt)));
     }
   }
-  // Every attempt to record these photos failed, but the bytes are already in
-  // storage. Left alone they are orphans: files nothing references, while the
-  // dashboard told Joel the upload failed. Four of them were found this way
-  // (isla x2, orlando, shakya). Roll back so a failed upload is actually a
-  // failed upload.
-  await rollbackUploads(slug, added);
-  return NextResponse.json({ error: lastError || "Could not save those photos." }, { status: 500 });
+
+  // Roll back ONLY a genuine failure — a storage error, a bad row, something
+  // that means these photos were never going to be recorded.
+  //
+  // Losing the race is NOT that. The bytes uploaded perfectly; another editor
+  // simply saved first. Deleting them here destroyed real photos: two people
+  // working the board at once was enough to exhaust the retries, and the
+  // uploads went in the bin while the dashboard said "upload failed". Keeping
+  // them costs a little unreferenced storage and nothing else, and a later
+  // save can adopt them. That is strictly better than losing someone's work.
+  if (!lostRace) await rollbackUploads(slug, added);
+
+  return NextResponse.json(
+    {
+      error: lostRace
+        ? "Someone else was saving at the same time, so these photos were not added. Your photos are safe — try adding them again in a moment."
+        : lastError || "Could not save those photos.",
+      photosKept: lostRace,
+    },
+    { status: lostRace ? 409 : 500 },
+  );
 }
 
 // ---- remove one photo, or a whole model ----
