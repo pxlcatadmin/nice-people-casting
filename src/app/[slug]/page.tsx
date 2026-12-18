@@ -310,7 +310,13 @@ export default function SubmissionForm() {
   // shown under the grid so they can be added back.
   const [spareSavedDigis, setSpareSavedDigis] = useState<string[]>([]);
   // How updating the saved profile went after sending, for the thank-you page.
-  const [profileUpdate, setProfileUpdate] = useState<"saved" | "failed" | null>(null);
+  // After sending while signed in with Google: whether their saved profile was
+  // saved, and whether it was there before ("existing") or new to us ("new";
+  // "unknown" when we couldn't look it up).
+  const [profileUpdate, setProfileUpdate] = useState<{
+    outcome: "saved" | "failed";
+    profile: "new" | "existing" | "unknown";
+  } | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [reg, setReg] = useState<RegState>(EMPTY_REG);
   const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
@@ -976,7 +982,7 @@ export default function SubmissionForm() {
             body: JSON.stringify({ email: form.email, first_name: form.first_name }),
           }).catch(() => {});
         }
-        setProfileUpdate(outcome);
+        setProfileUpdate({ outcome, profile: !lookedUp ? "unknown" : existingProfile ? "existing" : "new" });
         forgetProfileSession();
         void signOutHere(supabase.auth);
       }
@@ -1387,9 +1393,13 @@ export default function SubmissionForm() {
 
   const profileUpdateLine = profileUpdate && (
     <p className="mx-auto mt-4 max-w-xs sm:max-w-sm">
-      {profileUpdate === "saved"
-        ? "Your saved profile was updated too."
-        : `We couldn't update your saved profile this time. Your ${isRegistration ? "registration" : "application"} was still sent.`}
+      {profileUpdate.outcome === "saved"
+        ? profileUpdate.profile === "new"
+          ? "Your profile is saved too. Next time, sign in with Google and the form fills itself in."
+          : "Your saved profile was updated too."
+        : profileUpdate.profile === "existing"
+          ? `We couldn't update your saved profile this time. Your ${isRegistration ? "registration" : "application"} was still sent.`
+          : `We couldn't save your profile this time. Your ${isRegistration ? "registration" : "application"} was still sent.`}
     </p>
   );
 
