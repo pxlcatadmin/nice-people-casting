@@ -118,6 +118,24 @@ function ClientLookbook() {
 
   const toast = useToast();
   const selectionsOffShown = useRef(false);
+
+  // "Your picks" filter on the grid, and the picks review sheet.
+  const [onlyPicks, setOnlyPicks] = useState(false);
+  const [picksOpen, setPicksOpen] = useState(false);
+  // Who the sheet lists: the picks when it opened (un-hearting in it keeps the row).
+  const [sheetIds, setSheetIds] = useState<string[]>([]);
+  // Picks that didn't save, shown next to the heart or Select button that
+  // was tapped: what the client asked for, and where they asked.
+  const [pickErrors, setPickErrors] = useState<Record<string, { selected: boolean; from: PickSource }>>({});
+  const clearPickError = useCallback((id: string) => {
+    setPickErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
+
   const { write, flushNow } = useShortlistWrites(token);
 
   // What's on screen right now, for save results that arrive later: a
@@ -181,7 +199,12 @@ function ClientLookbook() {
         selectionsOffShown.current = true;
         notify("Picks have been switched off for this link.");
       }
+      // View only from now on: show everyone again (the filter goes with the
+      // hearts), close the picks sheet and drop any pick messages.
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
+      setOnlyPicks(false);
+      setPicksOpen(false);
+      setPickErrors({});
     }
   }, [notify]);
 
@@ -254,17 +277,6 @@ function ClientLookbook() {
   const pickTaps = useRef(new Map<string, number>());
   // The heart that should do its little bounce.
   const [bounceId, setBounceId] = useState<string | null>(null);
-  // Picks that didn't save, shown next to the heart or Select button that
-  // was tapped: what the client asked for, and where they asked.
-  const [pickErrors, setPickErrors] = useState<Record<string, { selected: boolean; from: PickSource }>>({});
-  const clearPickError = useCallback((id: string) => {
-    setPickErrors((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }, []);
 
   const resetNotes = notes.reset;
   useEffect(() => {
@@ -292,11 +304,6 @@ function ClientLookbook() {
     setLoadKey((k) => k + 1);
   }, []);
 
-  // "Your picks" filter on the grid, and the picks review sheet.
-  const [onlyPicks, setOnlyPicks] = useState(false);
-  const [picksOpen, setPicksOpen] = useState(false);
-  // Who the sheet lists: the picks when it opened (un-hearting in it keeps the row).
-  const [sheetIds, setSheetIds] = useState<string[]>([]);
 
   const groups = useMemo(() => (data ? groupByRole(data.submissions) : []), [data]);
   const everyone = useMemo(() => groups.flatMap((g) => g.people), [groups]);
@@ -470,13 +477,18 @@ function ClientLookbook() {
         return;
       }
       if (undoToast !== null) toast.dismiss(undoToast);
-      if (result.dead || result.selectionsOff) {
+      if (result.dead) {
         handleWriteResult(result);
         return;
       }
       // A newer tap on this person is in charge of what the heart shows.
+      if (pickTaps.current.get(id) === tap) applyPick(id, savedPicks.current.get(id) ?? !selected);
+      if (result.selectionsOff) {
+        // The agency switched picks off: the heart shows what was saved before.
+        handleWriteResult(result);
+        return;
+      }
       if (pickTaps.current.get(id) !== tap) return;
-      applyPick(id, savedPicks.current.get(id) ?? !selected);
       // One message for both: this one's Try again saves their note as well.
       pickFailed.current.add(id);
       dismissNoteToast(id);
