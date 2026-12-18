@@ -1,3 +1,5 @@
+import { instagramHandle as handleFrom } from "@/components/job/model";
+
 /** One person on a client's shortlist, as /api/shortlist/[token] returns them. */
 export interface ShortlistPerson {
   id: string;
@@ -30,7 +32,11 @@ export function fullName(p: Pick<ShortlistPerson, "first_name" | "last_name">) {
   return `${p.first_name} ${p.last_name}`.trim();
 }
 
+/**
+ * "@rowan.k" from "@rowan.k", "rowan.k" or an instagram.com link, the same
+ * handle the admin pages show. Empty when there's no usable handle.
+ */
 export function instagramHandle(raw: string) {
-  const handle = raw.trim().replace(/^@/, "");
+  const handle = handleFrom(raw);
   return handle ? `@${handle}` : "";
 }
