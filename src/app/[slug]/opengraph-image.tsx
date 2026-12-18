@@ -1,8 +1,8 @@
-import { ImageResponse } from "next/og";
+import { ogCard, OG_SIZE } from "../_meta/og-card";
+import { clip, formatShootDate, lookupJob } from "../_meta/lookups";
 
-export const runtime = "edge";
-export const alt = "Nice People Casting";
-export const size = { width: 1200, height: 630 };
+export const alt = "Casting at Nice People";
+export const size = OG_SIZE;
 export const contentType = "image/png";
 
 export default async function OGImage({
@@ -11,66 +11,43 @@ export default async function OGImage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  const result = await lookupJob(slug);
 
-  const title = slug
-    .split("-")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
+  // Registration links are personal: never put the person's name in the card.
+  if (
+    (result.kind === "found" && result.job.type === "registration") ||
+    (result.kind !== "found" && slug.startsWith("registration-"))
+  ) {
+    return ogCard({
+      title: "Talent registration",
+      pill: { label: "Complete your registration", tone: "dark" },
+    });
+  }
 
-  return new ImageResponse(
-    (
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          width: "100%",
-          height: "100%",
-          backgroundColor: "#ffffff",
-          fontFamily: "system-ui, sans-serif",
-        }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="https://casting.nicepeople.au/nice-people-logo.png"
-          alt="Nice People"
-          width={180}
-          height={80}
-          style={{ marginBottom: 24 }}
-        />
-        <div
-          style={{
-            fontSize: 48,
-            fontWeight: 700,
-            color: "#111111",
-            marginBottom: 12,
-          }}
-        >
-          {title}
-        </div>
-        <div
-          style={{
-            fontSize: 24,
-            color: "#999999",
-          }}
-        >
-          Nice People Casting
-        </div>
-        <div
-          style={{
-            fontSize: 20,
-            color: "#666666",
-            marginTop: 24,
-            padding: "12px 32px",
-            borderRadius: 100,
-            backgroundColor: "#f5f5f5",
-          }}
-        >
-          Apply Now
-        </div>
-      </div>
-    ),
-    { ...size }
-  );
+  if (result.kind === "missing") {
+    return ogCard({ subtitle: "Talent & casting agency" });
+  }
+
+  if (result.kind === "error") {
+    // Couldn't check the casting: show its name from the link, with no call to action.
+    const fromSlug = slug.replace(/-+/g, " ").trim();
+    return ogCard({
+      title: clip(fromSlug.charAt(0).toUpperCase() + fromSlug.slice(1), 56),
+    });
+  }
+
+  const { job } = result;
+  if (job.status === "closed") {
+    return ogCard({
+      title: clip(job.title, 56),
+      pill: { label: "Applications closed", tone: "soft" },
+    });
+  }
+
+  const shoot = formatShootDate(job.shoot_date);
+  return ogCard({
+    title: clip(job.title, 56),
+    subtitle: shoot ? `Shoot ${shoot}` : undefined,
+    pill: { label: "Apply now", tone: "dark" },
+  });
 }
