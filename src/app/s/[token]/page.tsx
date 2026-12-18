@@ -170,6 +170,11 @@ function ClientLookbook() {
     }
     if (then) afterPicksEntry.current.push(then);
   }, []);
+  /** Runs `fn` now, or once a step back off the sheet's entry (just closed) is done. */
+  const afterPicksStep = useCallback((fn: () => void) => {
+    if (afterPicksEntry.current) afterPicksEntry.current.push(fn);
+    else fn();
+  }, []);
 
   /** A save came back saying the link is gone or picks are off: show that. */
   const handleWriteResult = useCallback((result: WriteResult) => {
@@ -341,10 +346,12 @@ function ClientLookbook() {
   // closing it (from wherever: a click, Back then Forward, a reload) steps
   // back to the grid entry before it. A shared ?p= link has no grid entry
   // behind it, so closing that one swaps the person for the grid in place.
-  const openPerson = useCallback((id: string) => {
+  // A tap straight after closing the picks sheet waits for its step back, or
+  // that step would land on the new entry and undo the tap.
+  const openPerson = useCallback((id: string) => afterPicksStep(() => {
     gridScroll.current = window.scrollY;
     window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
-  }, [pathname]);
+  }), [pathname, afterPicksStep]);
 
   /** Previous / next person: replaces the entry, so one Back returns to the grid. */
   const showPerson = useCallback((id: string) => {
@@ -407,12 +414,12 @@ function ClientLookbook() {
     setPicksOpen(true);
   }, [everyone]);
   /** The picks sheet gets its own history entry, so Back or swiping back closes it first. */
-  const openPicks = useCallback(() => {
+  const openPicks = useCallback(() => afterPicksStep(() => {
     showPicks();
     if (!window.history.state?.[PICKS_ENTRY]) {
       window.history.pushState({ [PERSON_ENTRY]: Boolean(window.history.state?.[PERSON_ENTRY]), [PICKS_ENTRY]: true }, "");
     }
-  }, [showPicks]);
+  }), [showPicks, afterPicksStep]);
   /** X, Escape, a tap outside, Done...: `then` runs once its history entry is gone too. */
   const closePicks = useCallback((then?: () => void) => {
     // Closing removes the note fields without a blur: save what was typed.
