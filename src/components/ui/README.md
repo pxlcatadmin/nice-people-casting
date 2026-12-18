@@ -203,6 +203,16 @@ Never clipped by a card, flips up near the bottom of the screen, arrow keys move
 between items, Escape and outside clicks close it. A `hint` (grey text on the right) is
 hidden from screen readers; for a real shortcut also pass `keyshortcuts: "E"`.
 
+A menu of choices (Open / Closed, a sort order) gives every item a `checked`: the chosen
+one gets a tick, and screen readers hear it as the selected option. Don't draw your own tick.
+
+```tsx
+items={[
+  { label: "Open", checked: open, hint: "Taking applications", onSelect: () => setStatus("open") },
+  { label: "Closed", checked: !open, hint: "Not taking any", onSelect: () => setStatus("closed") },
+]}
+```
+
 ### Loading and errors
 
 - `<Skeleton className="..." />`: grey blocks shaped like the content. Render the real header straight away and skeletons under it.

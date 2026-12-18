@@ -22,6 +22,9 @@ export type MenuItem =
        *  for a real shortcut also pass keyshortcuts, e.g. "E" or "Shift+D". */
       hint?: ReactNode;
       keyshortcuts?: string;
+      /** Makes it one of a set of choices (Open / Closed): a tick shows on the chosen
+       *  one, and screen readers hear which is chosen. Give every choice a checked. */
+      checked?: boolean;
     }
   | "divider";
 
@@ -51,6 +54,14 @@ type MenuProps = {
 const GAP = 4;
 const EDGE = 8;
 
+function CheckIcon() {
+  return (
+    <svg className="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+    </svg>
+  );
+}
+
 /**
  * A dropdown of actions. Opens on click, closes on Escape, a click outside,
  * choosing an item, or scrolling. Arrow keys move between items.
@@ -75,7 +86,7 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
 
   const enabledItems = () =>
     menuRef.current
-      ? [...menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')]
+      ? [...menuRef.current.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')]
       : [];
 
   // Position next to the trigger, flip up near the bottom, keep inside the screen,
@@ -207,7 +218,8 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
                 <button
                   key={idx}
                   type="button"
-                  role="menuitem"
+                  role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+                  aria-checked={item.checked}
                   tabIndex={-1}
                   aria-disabled={item.disabled || undefined}
                   aria-keyshortcuts={item.keyshortcuts}
@@ -220,7 +232,18 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
                         : "text-nice-black hover:bg-neutral-100 focus-visible:bg-neutral-100"
                   }`}
                 >
-                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {item.checked === undefined ? (
+                      item.label
+                    ) : (
+                      <span className="flex items-center gap-2">
+                        <span aria-hidden="true" className="flex w-3.5 shrink-0 justify-center">
+                          {item.checked && <CheckIcon />}
+                        </span>
+                        {item.label}
+                      </span>
+                    )}
+                  </span>
                   {item.hint && (
                     <span aria-hidden="true" className="shrink-0 text-xs text-neutral-500">
                       {item.hint}

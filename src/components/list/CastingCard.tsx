@@ -45,17 +45,6 @@ function LinkIcon() {
   );
 }
 
-/** A menu row with a tick on the current choice. */
-function choice(label: string, current: boolean): ReactNode {
-  return (
-    <span className="flex items-center gap-2">
-      <span className="flex w-3.5 justify-center">{current && <CheckIcon />}</span>
-      {label}
-      {current && <span className="sr-only">(current)</span>}
-    </span>
-  );
-}
-
 /**
  * A small button that shows a setting (dot + word) and opens a menu to change it.
  * Looks like a button, not a badge, because it is one.
@@ -269,8 +258,8 @@ export function CastingCard({
           align="start"
           label={`${isReg ? "Signing" : "Applications"} for ${job.title}`}
           items={[
-            { label: choice("Open", open), hint: words.openHint, onSelect: () => !open && onSetStatus("open") },
-            { label: choice("Closed", !open), hint: words.closedHint, onSelect: () => open && onSetStatus("closed") },
+            { label: "Open", checked: open, hint: words.openHint, onSelect: () => !open && onSetStatus("open") },
+            { label: "Closed", checked: !open, hint: words.closedHint, onSelect: () => open && onSetStatus("closed") },
           ]}
           trigger={(props) => (
             <SettingButton
@@ -288,12 +277,14 @@ export function CastingCard({
             label={`Who can see ${job.title}`}
             items={[
               {
-                label: choice("Public", visibility === "public"),
+                label: "Public",
+                checked: visibility === "public",
                 hint: "On /castings",
                 onSelect: () => visibility !== "public" && onSetVisibility("public"),
               },
               {
-                label: choice("Private", visibility === "private"),
+                label: "Private",
+                checked: visibility === "private",
                 hint: "Link only",
                 onSelect: () => visibility !== "private" && onSetVisibility("private"),
               },
