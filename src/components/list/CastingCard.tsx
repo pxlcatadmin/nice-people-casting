@@ -153,8 +153,9 @@ export function CastingCard({
     { label: "Delete…", onSelect: onDelete, danger: true },
   ];
 
-  // Closed castings step back a little; their controls stay full strength.
-  const quiet = open ? "" : "opacity-60";
+  // Closed castings step back a little (lighter text, still readable); their controls
+  // stay full strength. Colour, not opacity: opacity would lift these rows above the
+  // card's link and stop clicks on them from opening the casting.
 
   return (
     <article
@@ -164,7 +165,9 @@ export function CastingCard({
       }`}
     >
       <h2
-        className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black ${quiet}`}
+        className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 ${
+          open ? "text-nice-black" : "text-neutral-600"
+        }`}
       >
         <Link
           href={`/admin/${job.id}`}
@@ -183,7 +186,7 @@ export function CastingCard({
         )}
       </h2>
 
-      <div className={`[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500 ${quiet}`}>
+      <div className="[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500">
         <span className="min-w-0 max-w-full truncate" title={`/${job.slug}`}>
           /{job.slug}
         </span>
@@ -207,7 +210,11 @@ export function CastingCard({
         )}
       </div>
 
-      <p className={`[grid-area:stats] mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-600 ${quiet}`}>
+      <p
+        className={`[grid-area:stats] mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] ${
+          open ? "text-neutral-600" : "text-neutral-500"
+        }`}
+      >
         {isReg ? (
           count > 0 ? (
             <span className="badge badge-green">Signed</span>
@@ -217,7 +224,7 @@ export function CastingCard({
         ) : (
           <>
             <span className="whitespace-nowrap">
-              <span className="font-medium tabular-nums text-nice-black">{count}</span> submission{count !== 1 ? "s" : ""}
+              <span className={`font-medium tabular-nums ${open ? "text-nice-black" : "text-neutral-600"}`}>{count}</span> submission{count !== 1 ? "s" : ""}
             </span>
             {stats && count > 0 && (
               <>
