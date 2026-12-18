@@ -427,8 +427,10 @@ export function EditCastingModal({
       formData.append("shoot_date", shootDate || "");
       if (briefFile) formData.append("brief", briefFile);
       if (removeBrief) formData.append("remove_brief", "true");
-      // A registration's form is fixed, so its form settings are left alone.
-      if (!isReg) formData.append("asset_config", JSON.stringify(config));
+      // A registration's form is fixed, but its settings are saved in the
+      // standard shape, the same as the live site always has (skipped only if
+      // they're somehow invalid, since they can't be changed here).
+      if (!isReg || !assetConfigError(config)) formData.append("asset_config", JSON.stringify(config));
       const res = await fetch("/api/admin/jobs", { method: "PATCH", body: formData });
       if (res.status === 401) {
         onSignedOut();
