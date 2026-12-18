@@ -19,6 +19,7 @@ import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
+import { ReadingBox } from "@/components/form/ReadingBox";
 import {
   type Issues,
   format,
@@ -2181,7 +2182,7 @@ export default function SubmissionForm() {
               </p>
             </div>
 
-            <div className="space-y-5 text-sm text-neutral-600 leading-relaxed max-h-[50vh] overflow-y-auto pr-2">
+            <ReadingBox label="Code of Conduct" maxHeightClass="sm:max-h-[50vh]" className="space-y-5 text-sm text-neutral-600 leading-relaxed sm:pr-2 pb-2">
               <div>
                 <h3 className="font-semibold text-nice-black mb-1">1. Punctuality & Reliability</h3>
                 <p>Arrive on time to all bookings, call times, castings, and meetings. If unforeseen circumstances arise, communicate with Nice People Management as soon as possible. Repeated tardiness or no-shows may affect future booking opportunities and could result in termination of representation.</p>
@@ -2206,7 +2207,7 @@ export default function SubmissionForm() {
                 <h3 className="font-semibold text-nice-black mb-1">6. Your Wellbeing is the Priority</h3>
                 <p>You should never feel pressured into anything that makes you uncomfortable. If at any point during a job you feel unsafe or unsure, contact your booker immediately. Your safety comes first, always.</p>
               </div>
-            </div>
+            </ReadingBox>
 
             <div className="pt-2">
               <Checkbox
@@ -2248,7 +2249,7 @@ export default function SubmissionForm() {
               </div>
 
               {/* Document body */}
-              <div className="px-5 py-5 max-h-[45vh] overflow-y-auto space-y-5 text-sm text-neutral-600 leading-relaxed">
+              <ReadingBox label="Talent Agreement" maxHeightClass="sm:max-h-[45vh]" className="px-5 py-5 space-y-5 text-sm text-neutral-600 leading-relaxed">
                 <div className="text-sm text-neutral-700">
                   <p>This agreement is made between:</p>
                   <div className="mt-2 grid grid-cols-2 gap-4">
@@ -2284,7 +2285,7 @@ export default function SubmissionForm() {
                     )}
                   </div>
                 ))}
-              </div>
+              </ReadingBox>
             </div>
 
             {/* Signing area - DocuSign style */}
