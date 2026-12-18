@@ -14,6 +14,7 @@ import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
 import { PersonCard } from "@/components/client/PersonCard";
 import { HeartIcon } from "@/components/client/icons";
+import { PicksSheet } from "@/components/client/PicksSheet";
 import {
   ShortlistHeader,
   ShortlistSkeleton,
@@ -164,8 +165,20 @@ function ClientLookbook() {
     setLoadKey((k) => k + 1);
   }, []);
 
+  // "Your picks" filter on the grid, and the picks review sheet.
+  const [onlyPicks, setOnlyPicks] = useState(false);
+  const [picksOpen, setPicksOpen] = useState(false);
+  // Who the sheet lists: the picks when it opened (un-hearting in it keeps the row).
+  const [sheetIds, setSheetIds] = useState<string[]>([]);
+
   const groups = useMemo(() => (data ? groupByRole(data.submissions) : []), [data]);
-  const ordered = useMemo(() => groups.flatMap((g) => g.people), [groups]);
+  const everyone = useMemo(() => groups.flatMap((g) => g.people), [groups]);
+  // Who next/previous steps through: the grid as shown. With "Your picks" on,
+  // the open person stays in the list even if just un-hearted.
+  const ordered = useMemo(
+    () => (onlyPicks ? everyone.filter((s) => s.selected || s.id === activeParam) : everyone),
+    [everyone, onlyPicks, activeParam],
+  );
   const activeIndex = activeParam ? ordered.findIndex((s) => s.id === activeParam) : -1;
   const active = activeIndex >= 0 ? ordered[activeIndex] : null;
   const activeId = active?.id ?? null;
@@ -208,8 +221,21 @@ function ClientLookbook() {
 
   // A ?p= for someone who isn't on this shortlist: just show the grid.
   useEffect(() => {
-    if (data && activeParam && activeIndex === -1) window.history.replaceState(null, "", pathname);
-  }, [data, activeParam, activeIndex, pathname]);
+    if (data && activeParam && !everyone.some((s) => s.id === activeParam)) {
+      window.history.replaceState(null, "", pathname);
+    }
+  }, [data, activeParam, everyone, pathname]);
+
+  const commitAllNotes = notes.commitAll;
+  const openPicks = useCallback(() => {
+    setSheetIds(everyone.filter((s) => s.selected).map((s) => s.id));
+    setPicksOpen(true);
+  }, [everyone]);
+  const closePicks = useCallback(() => {
+    // Closing removes the note fields without a blur: save what was typed.
+    commitAllNotes();
+    setPicksOpen(false);
+  }, [commitAllNotes]);
 
   // Keyboard navigation in detail view
   useEffect(() => {
@@ -372,10 +398,34 @@ function ClientLookbook() {
 
   const selectedCount = data.submissions.filter((s) => s.selected).length;
 
+  const picksSheet = (
+    <PicksSheet
+      open={picksOpen}
+      onClose={closePicks}
+      people={sheetIds
+        .map((id) => everyone.find((s) => s.id === id))
+        .filter((s): s is ShortlistPerson => Boolean(s))}
+      pickedCount={selectedCount}
+      notes={notes}
+      onTogglePick={toggleSelection}
+      onOpenPerson={(id) => {
+        closePicks();
+        if (active) showPerson(id);
+        else openPerson(id);
+      }}
+      onlyPicks={onlyPicks}
+      onShowOnlyPicks={() => {
+        setOnlyPicks(true);
+        closePicks();
+      }}
+    />
+  );
+
   // ========== DETAIL VIEW ==========
   if (active) {
     return (
       <div className="min-h-screen bg-white">
+        {picksSheet}
         {/* Header */}
         <div className="sticky top-0 bg-white/90 backdrop-blur-sm border-b border-nice-border z-20">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
@@ -386,7 +436,19 @@ function ClientLookbook() {
               Back
             </button>
             <span className="text-xs text-gray-400">{activeIndex + 1} of {ordered.length}</span>
-            <div className="flex gap-1">
+            <div className="flex items-center gap-1">
+              {data.allow_selections && (
+                <button
+                  type="button"
+                  onClick={openPicks}
+                  aria-haspopup="dialog"
+                  aria-label={`Your picks: ${selectedCount}`}
+                  className="btn btn-ghost btn-sm mr-1 gap-1.5 tabular-nums"
+                >
+                  <HeartIcon filled={selectedCount > 0} className={`size-4 ${selectedCount > 0 ? "text-red-400" : ""}`} />
+                  {selectedCount}
+                </button>
+              )}
               <button
                 onClick={() => activeIndex > 0 && showPerson(ordered[activeIndex - 1].id)}
                 disabled={activeIndex === 0}
@@ -557,12 +619,16 @@ function ClientLookbook() {
   }
 
   // ========== GRID VIEW ==========
+  const visibleGroups = onlyPicks
+    ? groups.map((g) => ({ ...g, people: g.people.filter((s) => s.selected) })).filter((g) => g.people.length > 0)
+    : groups;
   // Role headings only when people are split into roles.
   const showRoleHeadings = groups.length > 1 || groups[0]?.role !== null;
   const peopleCount = data.submissions.length;
 
   return (
     <div className="min-h-dvh bg-white">
+      {picksSheet}
       <ShortlistHeader />
 
       <main
@@ -589,7 +655,27 @@ function ClientLookbook() {
           </p>
         </div>
 
-        {groups.map((group) => (
+        {data.allow_selections && (selectedCount > 0 || onlyPicks) && (
+          <div className="segmented mb-6" role="group" aria-label="Show">
+            <button type="button" aria-pressed={!onlyPicks} onClick={() => setOnlyPicks(false)}>
+              Everyone <span className="ml-1 tabular-nums opacity-70">{peopleCount}</span>
+            </button>
+            <button type="button" aria-pressed={onlyPicks} onClick={() => setOnlyPicks(true)}>
+              Your picks <span className="ml-1 tabular-nums opacity-70">{selectedCount}</span>
+            </button>
+          </div>
+        )}
+
+        {onlyPicks && visibleGroups.length === 0 && (
+          <div className="rounded-xl border border-nice-border px-6 py-10 text-center">
+            <p className="text-sm text-neutral-600">No picks yet.</p>
+            <button type="button" className="btn btn-secondary btn-sm mt-3" onClick={() => setOnlyPicks(false)}>
+              Show everyone
+            </button>
+          </div>
+        )}
+
+        {visibleGroups.map((group) => (
           <section
             key={group.key}
             aria-labelledby={showRoleHeadings ? `role-${group.key}` : undefined}
@@ -621,11 +707,17 @@ function ClientLookbook() {
         ))}
       </main>
 
-      {/* Floating selection counter */}
+      {/* Floating picks button: opens the review sheet */}
       {data.allow_selections && selectedCount > 0 && (
-        <div className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 bg-nice-black text-white text-sm font-medium px-5 py-2.5 rounded-full shadow-lg animate-fade-in z-30">
-          {selectedCount} selected
-        </div>
+        <button
+          type="button"
+          onClick={openPicks}
+          aria-haspopup="dialog"
+          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-30 inline-flex h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-nice-black px-5 text-sm font-medium text-white shadow-lg animate-fade-in hover:bg-neutral-800"
+        >
+          <HeartIcon filled className="size-4 text-red-400" />
+          Your picks · <span className="tabular-nums">{selectedCount}</span>
+        </button>
       )}
     </div>
   );

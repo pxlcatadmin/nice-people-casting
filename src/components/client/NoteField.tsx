@@ -18,6 +18,7 @@ export function NoteField({
   onCommit,
   onRetry,
   className = "",
+  idPrefix = "note",
 }: {
   id: string;
   firstName: string;
@@ -28,8 +29,10 @@ export function NoteField({
   onCommit: () => void;
   onRetry: () => void;
   className?: string;
+  /** Keeps element ids unique when the same person's note shows in two places. */
+  idPrefix?: string;
 }) {
-  const fieldId = `note-${id}`;
+  const fieldId = `${idPrefix}-${id}`;
   const statusId = `${fieldId}-status`;
 
   return (
