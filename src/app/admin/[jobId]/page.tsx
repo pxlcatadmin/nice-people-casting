@@ -23,6 +23,11 @@ import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/jo
 import { NotesField } from "@/components/job/NotesField";
 import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
 import { useMediaQuery } from "@/components/job/useMediaQuery";
+import { JobViewSkeleton } from "@/components/job/JobSkeletons";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { StatePage } from "@/components/ui/StatePage";
+import { usePageTitle } from "@/components/ui/usePageTitle";
 
 type ViewMode = "slideshow" | "grid" | "table";
 
@@ -84,7 +89,6 @@ export default function JobReview() {
     });
     return Array.from(roles).sort();
   }, [submissions]);
-  const [loading, setLoading] = useState(true);
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLinks, setShareLinks] = useState<{ id: string; token: string; client_name: string; is_active: boolean; allow_selections: boolean; selection_count: number; created_at: string }[]>([]);
   const [newClientName, setNewClientName] = useState("");
@@ -92,32 +96,88 @@ export default function JobReview() {
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
 
-  const fetchJob = useCallback(async () => {
-    const res = await fetch("/api/admin/jobs");
-    if (res.ok) {
-      const jobs = await res.json();
-      const found = jobs.find((j: Job) => j.id === jobId);
-      if (found) setJob(found);
+  // ---- Loading ------------------------------------------------------------
+  // "notfound" only when the castings list loaded and this id isn't in it, so a
+  // mistyped or deleted casting never looks like one nobody applied to.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "notfound">("loading");
+  // When you last opened this casting (before now). People who applied after it
+  // get a dot. Read once per visit, then moved on to now.
+  const lastVisit = useRef<string | null | undefined>(undefined);
+  const [sinceLastVisit, setSinceLastVisit] = useState<string | null>(null);
+
+  const signIn = useCallback(() => {
+    const here = window.location.pathname + window.location.search;
+    router.replace(`/admin?next=${encodeURIComponent(here)}`);
+  }, [router]);
+
+  const load = useCallback(async () => {
+    try {
+      const [jobsRes, subsRes] = await Promise.all([
+        fetch("/api/admin/jobs"),
+        fetch(`/api/admin/submissions?job_id=${jobId}`),
+      ]);
+      if (jobsRes.status === 401 || subsRes.status === 401) {
+        signIn();
+        return;
+      }
+      if (!jobsRes.ok) throw new Error("jobs");
+      const jobs: Job[] = await jobsRes.json();
+      const found = jobs.find((j) => j.id === jobId);
+      if (!found) {
+        setLoadState("notfound");
+        return;
+      }
+      setJob(found);
+      if (!subsRes.ok) throw new Error("submissions");
+      const data: Submission[] = await subsRes.json();
+      setSubmissions(data);
+
+      if (lastVisit.current === undefined) {
+        const key = `np_seen_job_${jobId}`;
+        try {
+          lastVisit.current = window.localStorage.getItem(key);
+          window.localStorage.setItem(key, new Date().toISOString());
+        } catch {
+          lastVisit.current = null;
+        }
+        setSinceLastVisit(lastVisit.current);
+      }
+      setLoadState("ready");
+    } catch {
+      setLoadState("error");
+    }
+  }, [jobId, signIn]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const retryLoad = () => {
+    setLoadState("loading");
+    load();
+  };
+
+  // Quietly re-reads the list (after a save we couldn't make), keeping the page as is.
+  const refreshSubmissions = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/admin/submissions?job_id=${jobId}`);
+      if (res.ok) setSubmissions(await res.json());
+    } catch {
+      /* the page keeps what it has */
     }
   }, [jobId]);
 
-  const fetchSubmissions = useCallback(async () => {
-    const res = await fetch(`/api/admin/submissions?job_id=${jobId}`);
-    if (res.status === 401) {
-      router.push("/admin");
-      return;
-    }
-    if (res.ok) {
-      const data = await res.json();
-      setSubmissions(data);
-      setLoading(false);
-    }
-  }, [jobId, router]);
+  // Applied after your last visit to this casting.
+  const isNewSinceVisit = useCallback(
+    (s: Submission) => !!sinceLastVisit && s.created_at > sinceLastVisit,
+    [sinceLastVisit]
+  );
+  const newSinceVisitCount = useMemo(
+    () => submissions.filter(isNewSinceVisit).length,
+    [submissions, isNewSinceVisit]
+  );
 
-  useEffect(() => {
-    fetchJob();
-    fetchSubmissions();
-  }, [fetchJob, fetchSubmissions]);
+  usePageTitle(job?.title);
 
   const roleFiltered = useMemo(
     () =>
@@ -381,7 +441,7 @@ export default function JobReview() {
     });
     if (!res.ok) {
       setPhotoError("Couldn't save photo order. Refresh and try again.");
-      fetchSubmissions();
+      refreshSubmissions();
     }
   };
 
@@ -543,6 +603,17 @@ export default function JobReview() {
     a.click();
   };
 
+  const clearFilters = () => {
+    setFilterStatus("all");
+    setFilterRole("all");
+    setCursor({ id: null, index: 0 });
+  };
+  const emptyFilterMessage = (() => {
+    const status = STATUSES.find((st) => st.value === filterStatus)?.label.toLowerCase();
+    const who = status ? `${status} applicants` : "applicants";
+    return `No ${who}${filterRole !== "all" ? ` for ${filterRole}` : ""}.`;
+  })();
+
   const openShare = () => {
     setShowShareModal(true);
     fetchShareLinks();
@@ -574,11 +645,14 @@ export default function JobReview() {
     </>
   );
 
-  if (loading) {
+  if (loadState === "notfound") {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-pulse text-gray-400">Loading...</div>
-      </div>
+      <StatePage
+        logoHref="/admin"
+        title="Casting not found"
+        message="This casting doesn't exist or was deleted."
+        primary={{ label: "Back to castings", href: "/admin" }}
+      />
     );
   }
 
@@ -611,16 +685,28 @@ export default function JobReview() {
                       className="mt-0.5 text-lg font-semibold leading-snug text-nice-black line-clamp-2 lg:mt-0 lg:block lg:truncate lg:text-base"
                       title={job?.title}
                     >
-                      {job?.title}
+                      {job?.title ?? <Skeleton className="mt-1 h-5 w-56 max-w-full lg:mt-0" />}
                     </h1>
                   </div>
                   <div className="mt-1.5 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500 lg:mt-0">
                     {job && (
                       <JobStatusMenu status={job.status} slug={job.slug} saving={savingJobStatus} onSetStatus={setJobStatus} />
                     )}
-                    <span>
-                      {submissions.length} applicant{submissions.length === 1 ? "" : "s"}
-                    </span>
+                    {loadState === "ready" ? (
+                      <>
+                        <span>
+                          {submissions.length} applicant{submissions.length === 1 ? "" : "s"}
+                        </span>
+                        {newSinceVisitCount > 0 && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span aria-hidden="true" className="size-1.5 rounded-full bg-nice-black" />
+                            {newSinceVisitCount} since your last visit
+                          </span>
+                        )}
+                      </>
+                    ) : loadState === "loading" ? (
+                      <Skeleton className="h-4 w-24" />
+                    ) : null}
                   </div>
                 </div>
                 {!isDesktop && <div className="flex shrink-0 items-center gap-2 pt-1">{pageActions}</div>}
@@ -635,10 +721,11 @@ export default function JobReview() {
                 onChange={(e) => changeFilterStatus(e.target.value)}
                 className="field field-sm w-auto min-w-0 flex-1 sm:flex-none"
               >
-                <option value="all">All ({roleFiltered.length})</option>
+                <option value="all">All{loadState === "ready" ? ` (${roleFiltered.length})` : ""}</option>
                 {STATUSES.map((st) => (
                   <option key={st.value} value={st.value}>
-                    {st.label} ({statusCounts[st.value]})
+                    {st.label}
+                    {loadState === "ready" ? ` (${statusCounts[st.value]})` : ""}
                   </option>
                 ))}
               </select>
@@ -669,9 +756,30 @@ export default function JobReview() {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
-        <div className="text-center py-16 text-gray-400">
-          <p>No submissions{filterStatus !== "all" ? ` with status "${filterStatus}"` : ""}.</p>
+      <main id="main">
+      {loadState === "loading" ? (
+        <JobViewSkeleton view={viewMode} />
+      ) : loadState === "error" ? (
+        <ErrorState title="Couldn't load the applicants." message="Check your connection and try again." onRetry={retryLoad} />
+      ) : filtered.length === 0 ? (
+        <div className="px-6 py-16 text-center">
+          {submissions.length === 0 ? (
+            <>
+              <p className="text-sm text-neutral-600">No one has applied yet.</p>
+              {job && (
+                <a href={`/${job.slug}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm mt-4">
+                  View application form
+                </a>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-neutral-600">{emptyFilterMessage}</p>
+              <button type="button" onClick={clearFilters} className="btn btn-secondary btn-sm mt-4">
+                Clear filters
+              </button>
+            </>
+          )}
         </div>
       ) : viewMode === "slideshow" ? (
         /* ========== SLIDESHOW VIEW ========== */
@@ -906,6 +1014,7 @@ export default function JobReview() {
                     );
                   })()}
                   <div className="flex items-center gap-2 flex-wrap">
+                    {isNewSinceVisit(current) && <NewDot />}
                     <h2 className="text-xl font-semibold">
                       {current.first_name} {current.last_name}
                     </h2>
@@ -1104,8 +1213,11 @@ export default function JobReview() {
                     </div>
                   )}
                 </div>
-                <p className="mt-2 text-sm font-medium truncate">
-                  {s.first_name} {s.last_name}
+                <p className="mt-2 flex items-center gap-1.5 text-sm font-medium">
+                  {isNewSinceVisit(s) && <NewDot />}
+                  <span className="truncate">
+                    {s.first_name} {s.last_name}
+                  </span>
                 </p>
                 <p className="text-xs text-gray-400">
                   {s.height_cm ? `${s.height_cm}cm` : ""}
@@ -1145,7 +1257,10 @@ export default function JobReview() {
                   className="border-b border-nice-border hover:bg-gray-50 cursor-pointer transition-colors"
                 >
                   <td className="py-3 font-medium">
-                    {s.first_name} {s.last_name}
+                    <span className="inline-flex items-center gap-1.5">
+                      {isNewSinceVisit(s) && <NewDot />}
+                      {s.first_name} {s.last_name}
+                    </span>
                   </td>
                   <td className="py-3 text-gray-500">{s.instagram}</td>
                   <td className="py-3 text-gray-500">
@@ -1168,6 +1283,7 @@ export default function JobReview() {
           </table>
         </div>
       )}
+      </main>
 
       {/* Share Modal */}
       {showShareModal && (
@@ -1265,6 +1381,15 @@ export default function JobReview() {
         </div>
       )}
     </div>
+  );
+}
+
+/** A small dot for people who applied since you last opened this casting. */
+function NewDot() {
+  return (
+    <span title="Applied since your last visit" className="inline-flex size-1.5 shrink-0 rounded-full bg-nice-black">
+      <span className="sr-only">Applied since your last visit</span>
+    </span>
   );
 }
 
