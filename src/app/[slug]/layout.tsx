@@ -31,14 +31,25 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 function castingMetadata(slug: string, result: JobLookup): Metadata {
+  // "missing" renders the 404 page (with its own noindex). Browsers also get
+  // this title streamed in next to the 404 page's own, so it has to read the
+  // same: spell it out in full, and pass the template on so not-found.tsx's
+  // "Page not found" keeps its " · Nice People" too.
+  if (result.kind === "missing") {
+    return { title: { absolute: "Page not found · Nice People", template: "%s · Nice People" } };
+  }
+
+  // Couldn't check the casting: keep the default title and preview (never
+  // anything taken from the link, which for a registration is the person's
+  // name), and keep it out of search in case it's private.
+  if (result.kind === "error") return { robots: NO_INDEX };
+
+  const { job } = result;
   const url = `/${slug}`;
 
   // Registration links are personal: keep the person's name out of the title
   // and preview (the slug and the job title both carry it), and out of search.
-  if (
-    (result.kind === "found" && result.job.type === "registration") ||
-    (result.kind !== "found" && slug.startsWith("registration-"))
-  ) {
+  if (job.type === "registration") {
     const description = "Complete your talent registration with Nice People.";
     return {
       title: "Registration",
@@ -47,13 +58,6 @@ function castingMetadata(slug: string, result: JobLookup): Metadata {
       openGraph: { ...OPEN_GRAPH_BASE, title: "Talent registration", description },
     };
   }
-
-  // "missing" renders the 404 page. Browsers get this title streamed in, so it
-  // has to match the 404 page's own. On "error" keep the defaults.
-  if (result.kind === "missing") return { title: "Page not found" };
-  if (result.kind === "error") return {};
-
-  const { job } = result;
 
   if (job.status === "closed") {
     const description = "This casting is no longer accepting submissions.";
