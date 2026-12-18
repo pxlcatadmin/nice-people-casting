@@ -2153,7 +2153,7 @@ export default function WebsitePage() {
                                       }))
                                     }
                                     placeholder={f.hint}
-                                    inputMode={f.cm ? "decimal" : undefined}
+                                    inputMode={f.numeric ? "decimal" : undefined}
                                     list={f.key === "hair" ? "hair-colours" : f.key === "eyes" ? "eye-colours" : undefined}
                                     autoComplete="off"
                                     enterKeyHint="done"
@@ -2188,7 +2188,8 @@ export default function WebsitePage() {
                         {MEASUREMENT_FIELDS.filter((f) => m.measurements?.[f.key]).map((f) => (
                           <span key={f.key} className="text-nice-black">
                             <span className="text-neutral-500">{f.label.toLowerCase()} </span>
-                            {m.measurements?.[f.key]}
+                            {/* older entries were saved as a bare "81": show every cm field the same way */}
+                            {f.cm ? withCm(m.measurements?.[f.key]) : m.measurements?.[f.key]}
                           </span>
                         ))}
                         {!MEASUREMENT_FIELDS.some((f) => m.measurements?.[f.key]) && (
