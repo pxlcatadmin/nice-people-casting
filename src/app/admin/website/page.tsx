@@ -225,7 +225,15 @@ export default function WebsitePage() {
   // closed deliberately. Opening one used to close the last, which made
   // comparing two people or uploading to both impossible.
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState("");
+  /** People being moved and signings being added, each shown busy on its own row. */
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const markBusy = (id: string, on: boolean) =>
+    setBusy((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const [dirtyLocal, setDirtyLocal] = useState(false);
   /** Where a publish is up to. Shown in the header on every screen size. */
   const [pub, setPub] = useState<PublishStatus>({ phase: "idle" });
@@ -694,7 +702,7 @@ export default function WebsitePage() {
     } else if (wasAt >= 0) {
       rememberPosition(slug, wasAt);
     }
-    setBusy(slug);
+    markBusy(slug, true);
     applyLocal((m) => ({
       ...m,
       board: live ? board! : m.board.filter((x) => x !== slug),
@@ -706,7 +714,7 @@ export default function WebsitePage() {
       live ? { slug, live, board } : { slug, live },
       { failed: live ? `Couldn't make ${nameOf(slug)} live.` : `Couldn't move ${nameOf(slug)} to Pending.`, slug }
     );
-    setBusy("");
+    markBusy(slug, false);
     if (!r.ok) return;
     reloadWhenIdle();
     if (opts.quiet) return;
@@ -730,18 +738,23 @@ export default function WebsitePage() {
    * is opened in Pending with a note of how many photos came across.
    */
   const addPerson = async (n: NewSigning) => {
-    setBusy(n.id);
+    if (busy.has(n.id)) return;
+    markBusy(n.id, true);
     const r = await save({ createFromSubmission: n.id }, { failed: `Couldn't add ${n.name}.` });
-    setBusy("");
+    markBusy(n.id, false);
     if (!r.ok) return;
     const added = r.added;
     setNewSignings((cur) => cur.filter((x) => x.id !== n.id));
-    if (r.manifest) setManifest(withoutRemovals(r.manifest));
+    if (r.manifest) setManifest(withLocal(r.manifest));
     setTab("waiting");
     setOnlyOverdue(false);
     setQuery("");
     if (added) {
-      setOpen(new Set([added.slug]));
+      // opened alongside anyone else just added, so two at once are both in view
+      setOpen((cur) => {
+        const pending = new Set(r.manifest?.waiting || latestManifest.current?.waiting || []);
+        return new Set([...cur].filter((s) => pending.has(s))).add(added.slug);
+      });
       flashRow(added.slug, "note");
       window.setTimeout(() => {
         document.querySelector(`[data-model="${CSS.escape(added.slug)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -1880,7 +1893,7 @@ export default function WebsitePage() {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm text-nice-black">{n.name}</p>
                     <p className="text-[12px] text-neutral-500">
-                      {busy === n.id
+                      {busy.has(n.id)
                         ? n.photos > 0
                           ? `Bringing ${plural(n.photos, "photo")} across…`
                           : "Adding…"
@@ -1890,18 +1903,18 @@ export default function WebsitePage() {
                   <button
                     type="button"
                     onClick={() => void addPerson(n)}
-                    disabled={!!busy && busy === n.id}
+                    disabled={busy.has(n.id)}
                     className="btn btn-secondary btn-sm shrink-0"
                   >
-                    {busy === n.id ? <Spinner /> : <PlusIcon className="size-3.5" />}
-                    {busy === n.id ? "Adding" : "Add"}
+                    {busy.has(n.id) ? <Spinner /> : <PlusIcon className="size-3.5" />}
+                    {busy.has(n.id) ? "Adding" : "Add"}
                     <span className="sr-only"> {n.name} to Pending</span>
                   </button>
                   <IconButton
                     aria-label={`Hide ${n.name}`}
                     title="Hide: already on the site under another name, or not going ahead"
                     onClick={() => void dismissSigning(n)}
-                    disabled={busy === n.id}
+                    disabled={busy.has(n.id)}
                     className="shrink-0"
                   >
                     <CrossIcon className="size-4" />
@@ -2254,11 +2267,11 @@ export default function WebsitePage() {
                         <button
                           type="button"
                           onClick={() => void setLive(slug, false)}
-                          disabled={busy === slug}
+                          disabled={busy.has(slug)}
                           title="Takes them off the site. Their photos and details stay here."
                           className="btn btn-secondary btn-sm"
                         >
-                          {busy === slug && <Spinner />}
+                          {busy.has(slug) && <Spinner />}
                           Move to Pending
                         </button>
                       ) : (
@@ -2267,10 +2280,10 @@ export default function WebsitePage() {
                           <button
                             type="button"
                             onClick={() => void setLive(slug, true)}
-                            disabled={m.photos.length === 0 || busy === slug}
+                            disabled={m.photos.length === 0 || busy.has(slug)}
                             className="btn btn-primary btn-sm"
                           >
-                            {busy === slug && <Spinner />}
+                            {busy.has(slug) && <Spinner />}
                             {(() => {
                               const at = lastPosition(slug);
                               return at !== undefined && at < manifest.board.length
