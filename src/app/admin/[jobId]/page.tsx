@@ -473,7 +473,7 @@ export default function JobReview() {
               />
               <div className="min-w-0">
                 <span className="text-sm font-medium truncate block">{job?.title}</span>
-                <span className="text-xs text-gray-400">
+                <span className="text-xs text-gray-400 whitespace-nowrap truncate block">
                   {submissions.length} submission{submissions.length !== 1 ? "s" : ""}
                 </span>
               </div>
@@ -496,7 +496,7 @@ export default function JobReview() {
                 <select
                   value={filterRole}
                   onChange={(e) => setFilterRole(e.target.value)}
-                  className="px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
+                  className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
                 >
                   <option value="all">All roles</option>
                   {availableRoles.map((r) => (
@@ -509,7 +509,7 @@ export default function JobReview() {
               <select
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
-                className="px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
+                className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
               >
                 <option value="all">All</option>
                 <option value="new">New</option>
