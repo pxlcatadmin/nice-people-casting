@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
+import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
 
 const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
@@ -107,6 +108,12 @@ const STEP_TITLES: Record<string, string> = {
 // Talent registration collects a fuller portfolio than a one-off casting
 // callout, so it has its own upload cap independent of a job's asset_config.
 const REG_PORTFOLIO_MAX = 15;
+
+/** Today as YYYY-MM-DD in local time, for date fields' max. */
+function todayIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 function normalizeField(val: unknown, def: FieldConfig): FieldConfig {
   if (typeof val === "boolean") return { enabled: val, required: false };
@@ -868,12 +875,16 @@ export default function SubmissionForm() {
             <div className="grid grid-cols-2 gap-3">
               <Input
                 label="First name"
+                name="first_name"
+                autoComplete="given-name"
                 value={form.first_name}
                 onChange={(v) => updateForm("first_name", v)}
                 required
               />
               <Input
                 label="Last name"
+                name="last_name"
+                autoComplete="family-name"
                 value={form.last_name}
                 onChange={(v) => updateForm("last_name", v)}
                 required
@@ -882,7 +893,13 @@ export default function SubmissionForm() {
 
             <Input
               label="Email"
+              name="email"
               type="email"
+              autoComplete="email"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={form.email}
               onChange={(v) => updateForm("email", v)}
               required
@@ -891,7 +908,10 @@ export default function SubmissionForm() {
             {(isRegistration || config.about.fields.phone.enabled) && (
               <Input
                 label="Phone"
+                name="phone"
                 type="tel"
+                autoComplete="tel"
+                inputMode="tel"
                 value={form.phone}
                 onChange={(v) => updateForm("phone", v)}
                 required={isRegistration || config.about.fields.phone.required}
@@ -901,6 +921,8 @@ export default function SubmissionForm() {
             {isRegistration && (
               <Input
                 label="Address"
+                name="address"
+                autoComplete="street-address"
                 value={reg.address}
                 onChange={(v) => updateReg("address", v)}
                 placeholder="Full address"
@@ -911,9 +933,14 @@ export default function SubmissionForm() {
             {(isRegistration || config.about.fields.instagram.enabled) && (
               <Input
                 label="Instagram handle"
+                name="instagram"
+                prefix="@"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={form.instagram}
                 onChange={(v) => updateForm("instagram", v)}
-                placeholder="@"
                 required={isRegistration || config.about.fields.instagram.required}
               />
             )}
@@ -921,7 +948,11 @@ export default function SubmissionForm() {
             {(isRegistration || config.about.fields.date_of_birth.enabled) && (
               <Input
                 label="Date of birth"
+                name="date_of_birth"
                 type="date"
+                autoComplete="bday"
+                min="1920-01-01"
+                max={todayIso()}
                 value={form.date_of_birth}
                 onChange={(v) => updateForm("date_of_birth", v)}
                 required={isRegistration || config.about.fields.date_of_birth.required}
@@ -929,29 +960,13 @@ export default function SubmissionForm() {
             )}
 
             {(isRegistration || config.about.fields.gender.enabled) && (
-              <div>
-                <label className="block text-sm font-medium mb-2 text-gray-700">
-                  Gender
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {["Male", "Female", "Non-binary", "Prefer not to say"].map(
-                    (g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => updateForm("gender", g)}
-                        className={`px-4 py-2 rounded-full text-sm border transition-colors ${
-                          form.gender === g
-                            ? "bg-nice-black text-white border-nice-black"
-                            : "border-nice-border text-gray-600 hover:border-gray-400"
-                        }`}
-                      >
-                        {g}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
+              <ChoiceGroup
+                label="Gender"
+                options={["Male", "Female", "Non-binary", "Prefer not to say"].map((g) => ({ value: g, label: g }))}
+                value={form.gender}
+                onChange={(v) => updateForm("gender", v)}
+                required={isRegistration || config.about.fields.gender.required}
+              />
             )}
           </div>
         )}
@@ -969,7 +984,10 @@ export default function SubmissionForm() {
             {config.measurements.fields.height_cm.enabled && (
               <Input
                 label="Height (cm)"
+                name="height_cm"
                 type="number"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.height_cm}
                 onChange={(v) => updateForm("height_cm", v)}
                 placeholder="e.g. 175"
@@ -982,7 +1000,10 @@ export default function SubmissionForm() {
                 {config.measurements.fields.bust_cm.enabled && (
                   <Input
                     label="Bust (cm)"
+                    name="bust_cm"
                     type="number"
+                    inputMode="decimal"
+                    autoComplete="off"
                     value={form.bust_cm}
                     onChange={(v) => updateForm("bust_cm", v)}
                     required={config.measurements.fields.bust_cm.required}
@@ -991,7 +1012,10 @@ export default function SubmissionForm() {
                 {config.measurements.fields.waist_cm.enabled && (
                   <Input
                     label="Waist (cm)"
+                    name="waist_cm"
                     type="number"
+                    inputMode="decimal"
+                    autoComplete="off"
                     value={form.waist_cm}
                     onChange={(v) => updateForm("waist_cm", v)}
                     required={config.measurements.fields.waist_cm.required}
@@ -1000,7 +1024,10 @@ export default function SubmissionForm() {
                 {config.measurements.fields.hips_cm.enabled && (
                   <Input
                     label="Hips (cm)"
+                    name="hips_cm"
                     type="number"
+                    inputMode="decimal"
+                    autoComplete="off"
                     value={form.hips_cm}
                     onChange={(v) => updateForm("hips_cm", v)}
                     required={config.measurements.fields.hips_cm.required}
@@ -1012,6 +1039,9 @@ export default function SubmissionForm() {
             {config.measurements.fields.shoe_size.enabled && (
               <Input
                 label="Shoe size (AU)"
+                name="shoe_size"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.shoe_size}
                 onChange={(v) => updateForm("shoe_size", v)}
                 placeholder="e.g. 9"
@@ -1024,6 +1054,8 @@ export default function SubmissionForm() {
                 {config.measurements.fields.hair_color.enabled && (
                   <Input
                     label="Hair colour"
+                    name="hair_color"
+                    autoComplete="off"
                     value={form.hair_color}
                     onChange={(v) => updateForm("hair_color", v)}
                     placeholder="e.g. Brown"
@@ -1033,6 +1065,8 @@ export default function SubmissionForm() {
                 {config.measurements.fields.eye_color.enabled && (
                   <Input
                     label="Eye colour"
+                    name="eye_color"
+                    autoComplete="off"
                     value={form.eye_color}
                     onChange={(v) => updateForm("eye_color", v)}
                     placeholder="e.g. Blue"
@@ -1322,6 +1356,13 @@ export default function SubmissionForm() {
 
             <Input
               label="Video link"
+              name="self_tape_url"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={form.self_tape_url}
               onChange={(v) => updateForm("self_tape_url", v)}
               placeholder="https://..."
@@ -1345,18 +1386,19 @@ export default function SubmissionForm() {
               </p>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Links {config.previous_work?.required && <span className="text-red-500">*</span>}
-              </label>
-              <textarea
-                value={form.previous_work}
-                onChange={(e) => updateForm("previous_work", e.target.value)}
-                placeholder="https://..."
-                rows={6}
-                className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400 resize-none"
-              />
-            </div>
+            <TextArea
+              label="Links"
+              name="previous_work"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={form.previous_work}
+              onChange={(v) => updateForm("previous_work", v)}
+              placeholder="https://..."
+              rows={6}
+              required={config.previous_work?.required}
+            />
           </div>
         )}
 
@@ -1371,56 +1413,27 @@ export default function SubmissionForm() {
               </p>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Experience level
-              </label>
-              <div className="space-y-2">
-                {[
-                  { value: "none", label: "No experience — this is new for me" },
-                  {
-                    value: "some",
-                    label: "A little — done a few shoots or projects",
-                  },
-                  {
-                    value: "experienced",
-                    label: "Experienced — regular work in modelling/acting",
-                  },
-                  {
-                    value: "professional",
-                    label: "Professional — this is my career",
-                  },
-                ].map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => updateForm("experience_level", value)}
-                    className={`w-full text-left px-4 py-3 rounded-lg border text-sm transition-colors ${
-                      form.experience_level === value
-                        ? "bg-nice-black text-white border-nice-black"
-                        : "border-nice-border text-gray-600 hover:border-gray-400"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ChoiceGroup
+              label="Experience level"
+              variant="card"
+              options={[
+                { value: "none", label: "No experience — this is new for me" },
+                { value: "some", label: "A little — done a few shoots or projects" },
+                { value: "experienced", label: "Experienced — regular work in modelling/acting" },
+                { value: "professional", label: "Professional — this is my career" },
+              ]}
+              value={form.experience_level}
+              onChange={(v) => updateForm("experience_level", v)}
+            />
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Anything else we should know?
-              </label>
-              <textarea
-                value={form.experience_notes}
-                onChange={(e) =>
-                  updateForm("experience_notes", e.target.value)
-                }
-                placeholder="Previous work, special skills, availability..."
-                rows={4}
-                className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400 resize-none"
-              />
-            </div>
+            <TextArea
+              label="Anything else we should know?"
+              name="experience_notes"
+              value={form.experience_notes}
+              onChange={(v) => updateForm("experience_notes", v)}
+              placeholder="Previous work, special skills, availability..."
+              rows={4}
+            />
           </div>
         )}
 
@@ -1932,38 +1945,6 @@ export default function SubmissionForm() {
           )}
         </div>
       </main>
-    </div>
-  );
-}
-
-function Input({
-  label,
-  type = "text",
-  value,
-  onChange,
-  placeholder,
-  required,
-}: {
-  label: string;
-  type?: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  required?: boolean;
-}) {
-  return (
-    <div>
-      <label className="block text-sm font-medium mb-2 text-gray-700">
-        {label}
-        {required && <span className="text-gray-300 ml-1">*</span>}
-      </label>
-      <input
-        type={type}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400"
-      />
     </div>
   );
 }
