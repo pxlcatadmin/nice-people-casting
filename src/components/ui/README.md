@@ -140,6 +140,14 @@ return <div ref={setBar} className="fixed inset-x-0 bottom-0 ...">...</div>;
 
 Or `useToastOffset(80)` for a fixed distance in px. Don't move the toasts with a `<style>` of your own.
 
+Toasts sit above the page and its bars, but under dialogs and menus, so a tap meant for a
+dialog's Save or a menu item never lands on an Undo. A toast that was showing when a dialog or
+menu opened waits behind it with its timer held, so the Undo is still there when it closes.
+A toast raised while a dialog is open (the dialog's own "Copied", "Couldn't save") shows above
+the dialog instead: at the top of the screen on phones, at the bottom on a computer.
+`Modal` and `Menu` take care of this themselves; anything else drawn over the page calls
+`useOverlay("dialog", open)` from `overlays.ts`.
+
 ### Confirmations: `useConfirm()`
 
 Use instead of `window.confirm()`. Keep the sentences the page already uses.

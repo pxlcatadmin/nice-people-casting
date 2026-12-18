@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
+import { useOverlay } from "./overlays";
 
 type ModalProps = {
   open: boolean;
@@ -101,6 +102,8 @@ export function Modal({
   const descId = `${id}-desc`;
   const panelRef = useRef<HTMLDivElement>(null);
   const isClient = useSyncExternalStore(subscribeNothing, () => true, () => false);
+  // Toasts already showing wait behind the dialog; its own toasts show above it.
+  useOverlay("dialog", open && isClient);
 
   // Latest props for the listeners, without re-running the open/close effect.
   const latest = useRef({ onClose, dismissible });

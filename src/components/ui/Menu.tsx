@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useOverlay } from "./overlays";
 
 export type MenuItem =
   | {
@@ -75,6 +76,8 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
   const [open, setOpen] = useState(false);
   const [triggerEl, setTriggerEl] = useState<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // Sits over any toast, and holds its timer until the menu closes.
+  useOverlay("menu", open);
 
   const close = useCallback(
     (focusTrigger: boolean) => {

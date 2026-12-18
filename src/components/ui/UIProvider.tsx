@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { Modal } from "./Modal";
+import { currentDialogSession, useDialogSession, useMenuOpen } from "./overlays";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -28,7 +29,8 @@ export type ToastOptions = {
   duration?: number;
 };
 
-type ToastItem = ToastOptions & { id: number; message: ReactNode };
+/** session: the dialog that was open when it was raised (0 for none). */
+type ToastItem = ToastOptions & { id: number; message: ReactNode; session: number };
 
 export type ToastFn = ((message: ReactNode, options?: ToastOptions) => number) & {
   dismiss: (id: number) => void;
@@ -70,7 +72,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const toast = useMemo<ToastFn>(() => {
     const show = (message: ReactNode, options: ToastOptions = {}) => {
       const id = nextToastId++;
-      setToasts((list) => [...list, { ...options, id, message }].slice(-MAX_TOASTS));
+      const session = currentDialogSession();
+      setToasts((list) => [...list, { ...options, id, message, session }].slice(-MAX_TOASTS));
       return id;
     };
     return Object.assign(show, { dismiss });
@@ -225,26 +228,49 @@ function EnterToConfirm({ onConfirm }: { onConfirm: () => void }) {
 /* Toasts                                                              */
 /* ------------------------------------------------------------------ */
 
+const LANE = "pointer-events-none fixed inset-x-0 flex flex-col items-center gap-2 px-4";
+
 function ToastRegion({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
+  const dialog = useDialogSession();
+  const menuOpen = useMenuOpen();
+  const ofDialog = (t: ToastItem) => dialog !== 0 && t.session === dialog;
+  const onPage = toasts.filter((t) => !ofDialog(t));
+  const inDialog = toasts.filter(ofDialog);
+
   // The one live region: it is always in the page, so screen readers read each new toast once.
   // The toasts inside have no role of their own, so nothing is announced twice.
-  // A page with a bar along the bottom lifts them above it with useToastOffset().
+  // It has no position or z-index itself, so each lane below stacks against the page's own layers.
   return (
-    <section
-      aria-label="Notifications"
-      aria-live="polite"
-      aria-relevant="additions text"
-      style={{ bottom: "var(--toast-offset, calc(1rem + env(safe-area-inset-bottom)))" }}
-      className="pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 motion-safe:transition-[bottom] motion-safe:duration-200"
-    >
-      {toasts.map((t) => (
-        <Toast key={t.id} item={t} onDismiss={() => onDismiss(t.id)} />
-      ))}
+    <section aria-label="Notifications" aria-live="polite" aria-relevant="additions text">
+      {/* The page's toasts: above the page's bars (a page with a bar along the bottom lifts them
+          over it with useToastOffset()), under any open dialog or menu. While one is open they
+          wait behind it, timers held, so a tap meant for the dialog or menu never lands on an
+          Undo, and the Undo is still there when it closes. */}
+      <div
+        style={{ bottom: "var(--toast-offset, calc(1rem + env(safe-area-inset-bottom)))" }}
+        className={`${LANE} z-40 motion-safe:transition-[bottom] motion-safe:duration-200`}
+      >
+        {onPage.map((t) => (
+          <Toast key={t.id} item={t} held={dialog !== 0 || menuOpen} onDismiss={() => onDismiss(t.id)} />
+        ))}
+      </div>
+      {/* Raised while a dialog is open (its "Copied", "Couldn't save"): above the dialog, where it
+          can't cover the dialog's buttons. At the top on phones, where the sheet doesn't reach;
+          at the bottom on a computer, under the centred dialog. Only the newest shows, so a pile
+          of them can't grow onto the dialog. Menus still open over them. When the dialog closes
+          they join the page's toasts. */}
+      <div
+        className={`${LANE} z-[55] top-[calc(0.75rem+env(safe-area-inset-top))] sm:top-auto sm:bottom-[calc(1rem+env(safe-area-inset-bottom))] [&>*:not(:last-child)]:hidden`}
+      >
+        {inDialog.map((t, i) => (
+          <Toast key={t.id} item={t} held={menuOpen && i === inDialog.length - 1} onDismiss={() => onDismiss(t.id)} />
+        ))}
+      </div>
     </section>
   );
 }
 
-function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
+function Toast({ item, held, onDismiss }: { item: ToastItem; held: boolean; onDismiss: () => void }) {
   const duration = item.duration ?? (item.action ? 6000 : 3500);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -256,7 +282,7 @@ function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) 
     latest.current = onDismiss;
   });
 
-  const paused = hovered || focused;
+  const paused = hovered || focused || held;
   useEffect(() => {
     if (paused) return;
     const timer = window.setTimeout(() => latest.current(), duration);
