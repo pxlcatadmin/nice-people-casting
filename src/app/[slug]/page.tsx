@@ -20,6 +20,7 @@ import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
+import { RegistrationReview } from "@/components/form/RegistrationReview";
 import {
   type Issues,
   format,
@@ -991,6 +992,27 @@ export default function SubmissionForm() {
     setFieldErrors(p.issues);
     setError(p.message);
     setFocusInvalid((n) => n + 1);
+  };
+
+  // Edit from "Check your details" on the agreement step: open that step, and
+  // offer a way straight back to signing instead of Continue through every step.
+  const [returnToSigning, setReturnToSigning] = useState(false);
+  const editFromReview = (name: string) => {
+    const i = steps.indexOf(name);
+    if (i < 0) return;
+    setReturnToSigning(true);
+    changeStep(i + 1);
+  };
+  const backToSigning = () => {
+    for (let i = step - 1; i < steps.length - 1; i++) {
+      const p = stepProblems(steps[i]);
+      if (p) {
+        if (i + 1 !== step) changeStep(i + 1);
+        return showProblems(p);
+      }
+    }
+    setReturnToSigning(false);
+    changeStep(TOTAL_STEPS);
   };
 
   // Continue (button or Enter) checks the step and either moves on or shows
@@ -2231,6 +2253,13 @@ export default function SubmissionForm() {
               </p>
             </div>
 
+            <RegistrationReview
+              form={form}
+              reg={reg}
+              portfolioCount={portfolioFiles.length}
+              onEdit={editFromReview}
+            />
+
             <div className="border border-nice-border rounded-xl overflow-hidden">
               {/* Document header */}
               <div className="bg-nice-gray px-5 py-4 border-b border-nice-border">
@@ -2386,6 +2415,11 @@ export default function SubmissionForm() {
             </button>
           )}
         </div>
+        {returnToSigning && isRegistration && currentStepName !== "agreement" && (
+          <button type="button" onClick={backToSigning} className="btn btn-ghost btn-lg mt-3 w-full">
+            Back to signing
+          </button>
+        )}
         {currentStepName === "welcome" && !profileId && (
           // A registration is usually someone's first time, so the Google option
           // is a quieter link there; on castings it's a full button.
