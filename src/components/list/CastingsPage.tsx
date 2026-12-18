@@ -48,6 +48,7 @@ function fetchJobList(): Promise<Job[]> {
 const SORT_KEY = "np_castings_sort";
 const SHOW_KEY = "np_castings_show";
 const QUERY_KEY = "np_castings_query";
+const SCROLL_KEY = "np_castings_scroll";
 const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
 const SORT_LABELS: Record<SortKey, string> = {
   newest: "Newest first",
@@ -122,6 +123,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [linkFor, setLinkFor] = useState<Job | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const restoredScroll = useRef(false);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
   const fetchJobs = useCallback(() => {
@@ -156,6 +158,15 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         setPhase(err instanceof SignedOutError ? "signed-out" : "error");
       });
   }, [signedIn, next, router, fetchJobs]);
+
+  // Back from a casting: put the list where it was.
+  useEffect(() => {
+    if (phase !== "ready" || restoredScroll.current) return;
+    restoredScroll.current = true;
+    const y = Number(readStored<string>("session", SCROLL_KEY, null, ""));
+    writeStored("session", SCROLL_KEY, null);
+    if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
+  }, [phase]);
 
   const openNew = useCallback(() => setNewOpen(true), []);
 
@@ -531,6 +542,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                   onSetVisibility={(visibility) => setVisibility(job, visibility)}
                   onEdit={() => setEditingJob(job)}
                   onDelete={() => setDeletingJob(job)}
+                  onOpen={() => writeStored("session", SCROLL_KEY, String(Math.round(window.scrollY)))}
                 />
               ))}
             </div>
