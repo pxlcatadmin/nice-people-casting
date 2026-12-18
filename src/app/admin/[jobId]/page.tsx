@@ -10,6 +10,7 @@ import {
   STATUSES,
   fullName,
   hiddenPhotos,
+  instagramHandle,
   linkState,
   parseRoleFromNotes,
   roleTheme,
@@ -1218,16 +1219,26 @@ function JobReview() {
                     <StatusBadge status={current.status} />
                     <PickBadge picks={picksBySubmission.get(current.id)} />
                   </div>
-                  {current.instagram && (
-                    <a
-                      href={`https://instagram.com/${current.instagram.replace("@", "")}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 inline-block text-sm text-neutral-500 hover:text-nice-black"
-                    >
-                      {current.instagram.startsWith("@") ? current.instagram : `@${current.instagram}`}
-                    </a>
-                  )}
+                  {/* "@handle", the same as Grid and Table, whether they typed
+                      @name, name or a whole instagram.com link. Anything that
+                      isn't a handle is shown as typed, without a link. */}
+                  {(() => {
+                    const handle = instagramHandle(current.instagram);
+                    if (handle) {
+                      return (
+                        <a
+                          href={`https://instagram.com/${handle}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-block text-sm text-neutral-500 hover:text-nice-black"
+                        >
+                          @{handle}
+                        </a>
+                      );
+                    }
+                    const raw = current.instagram?.trim();
+                    return raw ? <p className="mt-1 break-words text-sm text-neutral-500">{raw}</p> : null;
+                  })()}
                 </>
               )}
             </div>
