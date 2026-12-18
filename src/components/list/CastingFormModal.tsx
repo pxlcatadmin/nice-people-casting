@@ -77,6 +77,22 @@ async function errorMessage(res: Response, fallback: string) {
   return res.status === 400 && typeof data?.error === "string" ? data.error : fallback;
 }
 
+/**
+ * The dialog footer's message: a save error (read out), or a quiet pointer to a form
+ * setting that needs fixing (that one is read out next to the setting itself).
+ */
+function FooterMessage({ error, settingsProblem }: { error: string; settingsProblem: boolean }) {
+  if (error) {
+    return (
+      <p role="alert" className="error-text w-full text-[13px]">
+        {error}
+      </p>
+    );
+  }
+  if (settingsProblem) return <p className="error-text w-full text-[13px]">Fix the highlighted setting above.</p>;
+  return null;
+}
+
 /** Puts the cursor in the first field marked invalid inside the form, scrolling it into view. */
 function focusFirstInvalid(formId: string) {
   const el = document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]');
@@ -117,6 +133,8 @@ export function NewCastingModal({
   const [titleError, setTitleError] = useState("");
   const [slugError, setSlugError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Create was pressed with a count problem in the form settings. */
+  const [configChecked, setConfigChecked] = useState(false);
 
   const patch = (p: Partial<CastingDraft>) => onDraftChange({ ...draft, ...p });
   const isReg = draft.type === "registration";
@@ -132,6 +150,7 @@ export function NewCastingModal({
     setError("");
     setTitleError("");
     setSlugError("");
+    setConfigChecked(false);
     onClose();
   };
 
@@ -154,9 +173,9 @@ export function NewCastingModal({
       focusFirstInvalid(formId);
       return;
     }
-    const configProblem = isReg ? null : assetConfigError(draft.config);
-    if (configProblem) {
-      setError(configProblem);
+    if (!isReg && assetConfigError(draft.config)) {
+      setError("");
+      setConfigChecked(true);
       setSettingsOpen(true);
       requestAnimationFrame(() => focusFirstInvalid(formId));
       return;
@@ -205,11 +224,7 @@ export function NewCastingModal({
       className={PANEL}
       footer={
         <>
-          {error && (
-            <p role="alert" className="error-text w-full text-[13px]">
-              {error}
-            </p>
-          )}
+          <FooterMessage error={error} settingsProblem={configChecked && !isReg && !!assetConfigError(draft.config)} />
           {isDraftDirty(draft) && (
             <button
               type="button"
@@ -220,6 +235,7 @@ export function NewCastingModal({
                 setError("");
                 setTitleError("");
                 setSlugError("");
+                setConfigChecked(false);
                 titleRef.current?.focus();
               }}
             >
@@ -303,10 +319,11 @@ export function NewCastingModal({
           <FormSettings
             config={draft.config}
             open={settingsOpen}
+            showErrors={configChecked}
             onToggle={() => setSettingsOpen((o) => !o)}
             onChange={(config) => {
               patch({ config });
-              if (error && !assetConfigError(config)) setError("");
+              if (configChecked && !assetConfigError(config)) setConfigChecked(false);
             }}
           />
         )}
@@ -350,6 +367,8 @@ export function EditCastingModal({
   const [error, setError] = useState("");
   const [titleError, setTitleError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Save was pressed with a count problem in the form settings. */
+  const [configChecked, setConfigChecked] = useState(false);
   const isReg = job.type === "registration";
   const noun = isReg ? "registration" : "casting";
 
@@ -386,9 +405,9 @@ export function EditCastingModal({
       titleRef.current?.focus();
       return;
     }
-    const configProblem = isReg ? null : assetConfigError(config);
-    if (configProblem) {
-      setError(configProblem);
+    if (!isReg && assetConfigError(config)) {
+      setError("");
+      setConfigChecked(true);
       setSettingsOpen(true);
       requestAnimationFrame(() => focusFirstInvalid(formId));
       return;
@@ -433,11 +452,7 @@ export function EditCastingModal({
       className={PANEL}
       footer={
         <>
-          {error && (
-            <p role="alert" className="error-text w-full text-[13px]">
-              {error}
-            </p>
-          )}
+          <FooterMessage error={error} settingsProblem={configChecked && !isReg && !!assetConfigError(config)} />
           <button type="button" className="btn btn-secondary" onClick={requestClose} disabled={saving}>
             Cancel
           </button>
@@ -481,10 +496,11 @@ export function EditCastingModal({
           <FormSettings
             config={config}
             open={settingsOpen}
+            showErrors={configChecked}
             onToggle={() => setSettingsOpen((o) => !o)}
             onChange={(next) => {
               setConfig(next);
-              if (error && !assetConfigError(next)) setError("");
+              if (configChecked && !assetConfigError(next)) setConfigChecked(false);
             }}
           />
         )}
@@ -802,11 +818,14 @@ function configSummary(c: AssetConfig) {
 function FormSettings({
   config,
   open,
+  showErrors,
   onToggle,
   onChange,
 }: {
   config: AssetConfig;
   open: boolean;
+  /** Saving was tried with a count problem: show it next to the counts. */
+  showErrors: boolean;
   onToggle: () => void;
   onChange: (config: AssetConfig) => void;
 }) {
@@ -839,7 +858,7 @@ function FormSettings({
       </button>
       {open && (
         <div id={id} className="mt-3">
-          <AssetConfigEditor config={config} onChange={onChange} />
+          <AssetConfigEditor config={config} onChange={onChange} showErrors={showErrors} />
         </div>
       )}
     </div>

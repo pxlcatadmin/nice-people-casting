@@ -101,22 +101,35 @@ export function mergeConfig(raw: unknown): AssetConfig {
 /** Photo counts the form can ask for. */
 export const PHOTO_LIMIT = { min: 1, max: 20 };
 
+const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= PHOTO_LIMIT.min && (n as number) <= PHOTO_LIMIT.max;
+
+/** What's wrong with the Digitals counts, said next to them, or null. */
+export function digisError(config: AssetConfig): string | null {
+  const { digis } = config;
+  if (!digis.enabled) return null;
+  if (!inRange(digis.min) || !inRange(digis.max)) return `Choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
+  if (digis.min > digis.max) return "The minimum can't be more than the maximum.";
+  return null;
+}
+
+/** What's wrong with the Portfolio count, said next to it, or null. */
+export function portfolioError(config: AssetConfig): string | null {
+  const { portfolio } = config;
+  if (portfolio.enabled && !inRange(portfolio.max)) return `Choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
+  return null;
+}
+
+const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
 /**
  * Why this config can't be saved, in words for the admin, or null if it's fine.
  * Used by the casting dialogs (to block Save) and the jobs API (to refuse bad data),
  * so a casting can never ask for more photos than it accepts.
  */
 export function assetConfigError(config: AssetConfig): string | null {
-  const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= PHOTO_LIMIT.min && (n as number) <= PHOTO_LIMIT.max;
-  const { digis, portfolio } = config;
-  if (digis.enabled) {
-    if (!inRange(digis.min) || !inRange(digis.max)) {
-      return `Digitals: choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
-    }
-    if (digis.min > digis.max) return "Digitals: the minimum can't be more than the maximum.";
-  }
-  if (portfolio.enabled && !inRange(portfolio.max)) {
-    return `Portfolio: choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
-  }
+  const digis = digisError(config);
+  if (digis) return `Digitals: ${lowerFirst(digis)}`;
+  const portfolio = portfolioError(config);
+  if (portfolio) return `Portfolio: ${lowerFirst(portfolio)}`;
   return null;
 }

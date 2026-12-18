@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { PHOTO_LIMIT, type AssetConfig, type FieldConfig } from "./assetConfig";
+import { PHOTO_LIMIT, digisError, portfolioError, type AssetConfig, type FieldConfig } from "./assetConfig";
 
 /* ------------------------------------------------------------------ */
 /* Controls                                                            */
@@ -65,7 +65,22 @@ function RequiredBox({ checked, onChange, what }: { checked: boolean; onChange: 
  * A small whole-number box. What you type stays as typed (even empty) until you
  * leave the field; then it's kept between the limits, or put back if it isn't a number.
  */
-function CountInput({ label, value, onChange, invalid }: { label: string; value: number; onChange: (n: number) => void; invalid?: boolean }) {
+function CountInput({
+  label,
+  value,
+  onChange,
+  onBlur,
+  invalid,
+  describedBy,
+}: {
+  label: string;
+  value: number;
+  onChange: (n: number) => void;
+  /** After the box has tidied its value. */
+  onBlur?: () => void;
+  invalid?: boolean;
+  describedBy?: string;
+}) {
   const id = useId();
   const [draft, setDraft] = useState(String(value));
   const [shown, setShown] = useState(value);
@@ -90,6 +105,7 @@ function CountInput({ label, value, onChange, invalid }: { label: string; value:
         autoComplete="off"
         value={draft}
         aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? describedBy : undefined}
         onChange={(e) => {
           const raw = e.target.value.replace(/\D/g, "").slice(0, 2);
           setDraft(raw);
@@ -107,6 +123,7 @@ function CountInput({ label, value, onChange, invalid }: { label: string; value:
             setShown(next);
             onChange(next);
           }
+          onBlur?.();
         }}
         className="field field-sm w-14 px-2 text-center tabular-nums"
       />
@@ -170,11 +187,33 @@ function Detail({ children }: { children: ReactNode }) {
 /* Editor                                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * A count problem is said once, next to the boxes, when you leave them (so typing
+ * "12" never flags the "1" on the way) or when the dialog is saved (`showErrors`).
+ * Once it's fixed it goes straight away.
+ */
+function useCountProblem(problem: string | null, showErrors: boolean) {
+  const [left, setLeft] = useState(false);
+  if (!problem && left) setLeft(false);
+  return { shown: problem && (left || showErrors) ? problem : null, onBlur: () => setLeft(true) };
+}
+
 /** What the application form asks for. */
-export function AssetConfigEditor({ config, onChange }: { config: AssetConfig; onChange: (config: AssetConfig) => void }) {
-  const errorId = useId();
+export function AssetConfigEditor({
+  config,
+  onChange,
+  showErrors = false,
+}: {
+  config: AssetConfig;
+  onChange: (config: AssetConfig) => void;
+  /** Saving was tried: show any count problem now. */
+  showErrors?: boolean;
+}) {
+  const digisErrorId = useId();
+  const portfolioErrorId = useId();
   const { about, measurements, digis, portfolio, self_tape, previous_work, experience } = config;
-  const digisInvalid = digis.enabled && digis.min > digis.max;
+  const digisProblem = useCountProblem(digisError(config), showErrors);
+  const portfolioProblem = useCountProblem(portfolioError(config), showErrors);
 
   return (
     <fieldset className="space-y-5">
@@ -223,13 +262,27 @@ export function AssetConfigEditor({ config, onChange }: { config: AssetConfig; o
             </div>
             {digis.enabled && (
               <Detail>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2" aria-describedby={digisInvalid ? errorId : undefined}>
-                  <CountInput label="Min" value={digis.min} invalid={digisInvalid} onChange={(min) => onChange({ ...config, digis: { ...digis, min } })} />
-                  <CountInput label="Max" value={digis.max} invalid={digisInvalid} onChange={(max) => onChange({ ...config, digis: { ...digis, max } })} />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <CountInput
+                    label="Min"
+                    value={digis.min}
+                    invalid={!!digisProblem.shown}
+                    describedBy={digisErrorId}
+                    onBlur={digisProblem.onBlur}
+                    onChange={(min) => onChange({ ...config, digis: { ...digis, min } })}
+                  />
+                  <CountInput
+                    label="Max"
+                    value={digis.max}
+                    invalid={!!digisProblem.shown}
+                    describedBy={digisErrorId}
+                    onBlur={digisProblem.onBlur}
+                    onChange={(max) => onChange({ ...config, digis: { ...digis, max } })}
+                  />
                 </div>
-                {digisInvalid ? (
-                  <p id={errorId} role="alert" className="error-text mt-1.5 text-[13px]">
-                    The minimum can&apos;t be more than the maximum.
+                {digisProblem.shown ? (
+                  <p id={digisErrorId} role="alert" className="error-text mt-1.5 text-[13px]">
+                    {digisProblem.shown}
                   </p>
                 ) : (
                   <p className="hint mt-1.5">
@@ -251,7 +304,19 @@ export function AssetConfigEditor({ config, onChange }: { config: AssetConfig; o
             </div>
             {portfolio.enabled && (
               <Detail>
-                <CountInput label="Max" value={portfolio.max} onChange={(max) => onChange({ ...config, portfolio: { ...portfolio, max } })} />
+                <CountInput
+                  label="Max"
+                  value={portfolio.max}
+                  invalid={!!portfolioProblem.shown}
+                  describedBy={portfolioErrorId}
+                  onBlur={portfolioProblem.onBlur}
+                  onChange={(max) => onChange({ ...config, portfolio: { ...portfolio, max } })}
+                />
+                {portfolioProblem.shown && (
+                  <p id={portfolioErrorId} role="alert" className="error-text mt-1.5 text-[13px]">
+                    {portfolioProblem.shown}
+                  </p>
+                )}
               </Detail>
             )}
           </Section>
