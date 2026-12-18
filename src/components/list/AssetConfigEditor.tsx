@@ -177,7 +177,7 @@ export function AssetConfigEditor({ config, onChange }: { config: AssetConfig; o
   const digisInvalid = digis.enabled && digis.min > digis.max;
 
   return (
-    <fieldset className="space-y-5 border-t border-nice-border pt-5">
+    <fieldset className="space-y-5">
       <legend className="sr-only">What the application form asks for</legend>
 
       <div>

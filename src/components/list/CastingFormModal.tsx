@@ -7,7 +7,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm } from "@/components/ui/UIProvider";
 import { AssetConfigEditor } from "./AssetConfigEditor";
 import { DEFAULT_ASSET_CONFIG, assetConfigError, mergeConfig, type AssetConfig } from "./assetConfig";
-import type { ListJob } from "./types";
+import { slugProblem, slugify } from "./slug";
+import { PUBLIC_ORIGIN, type ListJob } from "./types";
 
 export type CastingType = "casting" | "registration";
 
@@ -19,10 +20,25 @@ export interface CastingDraft {
   shootDate: string;
   config: AssetConfig;
   briefFile: File | null;
+  visibility: "public" | "private";
+  /** false: create it closed, to open later. */
+  openNow: boolean;
+  /** A link name the admin typed; empty means "made from the title". */
+  slug: string;
 }
 
 export function emptyDraft(): CastingDraft {
-  return { type: "casting", title: "", description: "", shootDate: "", config: DEFAULT_ASSET_CONFIG, briefFile: null };
+  return {
+    type: "casting",
+    title: "",
+    description: "",
+    shootDate: "",
+    config: DEFAULT_ASSET_CONFIG,
+    briefFile: null,
+    visibility: "public",
+    openNow: true,
+    slug: "",
+  };
 }
 
 export function isDraftDirty(d: CastingDraft) {
@@ -32,6 +48,9 @@ export function isDraftDirty(d: CastingDraft) {
     d.description.trim() !== "" ||
     d.shootDate !== "" ||
     d.briefFile !== null ||
+    d.visibility !== "public" ||
+    !d.openNow ||
+    d.slug !== "" ||
     JSON.stringify(d.config) !== JSON.stringify(DEFAULT_ASSET_CONFIG)
   );
 }
@@ -61,6 +80,7 @@ const PANEL = "max-sm:h-[92dvh] sm:self-start sm:mt-[6vh]";
 export function NewCastingModal({
   open,
   draft,
+  existing,
   onDraftChange,
   onClose,
   onCreated,
@@ -68,6 +88,8 @@ export function NewCastingModal({
 }: {
   open: boolean;
   draft: CastingDraft;
+  /** Castings already in the list, to preview the link and spot repeats. */
+  existing: ListJob[];
   onDraftChange: (draft: CastingDraft) => void;
   onClose: () => void;
   onCreated: (job: ListJob) => void;
@@ -78,28 +100,50 @@ export function NewCastingModal({
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [titleError, setTitleError] = useState("");
+  const [slugError, setSlugError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const patch = (p: Partial<CastingDraft>) => onDraftChange({ ...draft, ...p });
   const isReg = draft.type === "registration";
+  const noun = isReg ? "registration" : "casting";
+
+  const takenSlugs = new Set(existing.map((j) => j.slug));
+  const autoSlug = suggestSlug(draft.title, takenSlugs);
+  const sameTitle = draft.title.trim()
+    ? existing.find((j) => j.title.trim().toLowerCase() === draft.title.trim().toLowerCase())
+    : undefined;
 
   const close = () => {
     setError("");
     setTitleError("");
+    setSlugError("");
     onClose();
   };
+
+  function checkSlug(slug: string) {
+    if (!slug) return "";
+    return slugProblem(slug) ?? (takenSlugs.has(slug) ? "Another casting already uses this link." : "");
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (creating) return;
     if (!draft.title.trim()) {
-      setTitleError(isReg ? "Add the person's name." : "Give the casting a title.");
+      setTitleError(isReg ? "Give the registration a title." : "Give the casting a title.");
       titleRef.current?.focus();
+      return;
+    }
+    const linkProblem = checkSlug(draft.slug);
+    if (linkProblem) {
+      setSlugError(linkProblem);
+      focusFirstInvalid(formId);
       return;
     }
     const configProblem = isReg ? null : assetConfigError(draft.config);
     if (configProblem) {
       setError(configProblem);
-      focusFirstInvalid(formId);
+      setSettingsOpen(true);
+      requestAnimationFrame(() => focusFirstInvalid(formId));
       return;
     }
     setCreating(true);
@@ -108,7 +152,10 @@ export function NewCastingModal({
       const formData = new FormData();
       formData.append("title", draft.title.trim());
       formData.append("type", draft.type);
+      if (draft.slug) formData.append("slug", draft.slug);
+      formData.append("status", draft.openNow ? "open" : "closed");
       if (!isReg) {
+        formData.append("visibility", draft.visibility);
         formData.append("description", draft.description);
         if (draft.shootDate) formData.append("shoot_date", draft.shootDate);
         formData.append("asset_config", JSON.stringify(draft.config));
@@ -120,13 +167,14 @@ export function NewCastingModal({
       } else if (res.ok) {
         const job = (await res.json()) as ListJob;
         setCreating(false);
+        setSettingsOpen(false);
         onCreated(job);
         return;
       } else {
-        setError(await errorMessage(res, "Couldn't create the casting. Try again."));
+        setError(await errorMessage(res, `Couldn't create the ${noun}. Try again.`));
       }
     } catch {
-      setError("Couldn't create the casting. Check your connection and try again.");
+      setError(`Couldn't create the ${noun}. Check your connection and try again.`);
     }
     setCreating(false);
   }
@@ -155,6 +203,7 @@ export function NewCastingModal({
                 onDraftChange(emptyDraft());
                 setError("");
                 setTitleError("");
+                setSlugError("");
                 titleRef.current?.focus();
               }}
             >
@@ -186,34 +235,64 @@ export function NewCastingModal({
           ))}
         </div>
 
-        <TitleField
-          inputRef={titleRef}
-          value={draft.title}
-          onChange={(title) => {
-            patch({ title });
-            if (titleError) setTitleError("");
-          }}
-          error={titleError}
-          placeholder={isReg ? "e.g. Jane Smith" : "e.g. Summer Campaign 2026"}
-          autoFocus
-        />
+        <div>
+          <TitleField
+            inputRef={titleRef}
+            value={draft.title}
+            onChange={(title) => {
+              patch({ title });
+              if (titleError) setTitleError("");
+            }}
+            error={titleError}
+            placeholder={isReg ? "e.g. Jane Smith" : "e.g. Summer Campaign 2026"}
+            autoFocus
+          />
+          {sameTitle && !titleError && (
+            <p className="hint mt-1.5">You already have one called “{sameTitle.title}”.</p>
+          )}
+          <LinkField
+            slug={draft.slug}
+            autoSlug={autoSlug}
+            error={slugError}
+            onChange={(slug) => {
+              patch({ slug });
+              setSlugError(checkSlug(slug));
+            }}
+          />
+        </div>
 
         {!isReg && (
           <>
             <DescriptionField value={draft.description} onChange={(description) => patch({ description })} />
             <ShootDateField value={draft.shootDate} onChange={(shootDate) => patch({ shootDate })} />
-            <BriefField
-              file={draft.briefFile}
-              onFile={(briefFile) => patch({ briefFile })}
-            />
-            <AssetConfigEditor
-              config={draft.config}
-              onChange={(config) => {
-                patch({ config });
-                if (error && !assetConfigError(config)) setError("");
-              }}
-            />
+            <BriefField file={draft.briefFile} onFile={(briefFile) => patch({ briefFile })} />
+            <VisibilityField value={draft.visibility} onChange={(visibility) => patch({ visibility })} />
           </>
+        )}
+
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={draft.openNow}
+            onChange={(e) => patch({ openNow: e.target.checked })}
+            className="mt-0.5 size-4 shrink-0 cursor-pointer rounded accent-nice-black"
+          />
+          <span>
+            <span className="block text-sm text-nice-black">{isReg ? "Open for signing now" : "Open for applications now"}</span>
+            <span className="hint mt-0.5 block">Untick to set it up first and open it later from the list.</span>
+          </span>
+        </label>
+
+        {!isReg && (
+          <FormSettings
+            config={draft.config}
+            open={settingsOpen}
+            onToggle={() => setSettingsOpen((o) => !o)}
+            onChange={(config) => {
+              patch({ config });
+              if (error && !assetConfigError(config)) setError("");
+            }}
+          />
         )}
       </form>
     </Modal>
@@ -254,6 +333,9 @@ export function EditCastingModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [titleError, setTitleError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const isReg = job.type === "registration";
+  const noun = isReg ? "registration" : "casting";
 
   const dirty =
     title !== initial.title ||
@@ -284,14 +366,15 @@ export function EditCastingModal({
     e.preventDefault();
     if (saving) return;
     if (!title.trim()) {
-      setTitleError("Give the casting a title.");
+      setTitleError(`Give the ${noun} a title.`);
       titleRef.current?.focus();
       return;
     }
     const configProblem = assetConfigError(config);
     if (configProblem) {
       setError(configProblem);
-      focusFirstInvalid(formId);
+      setSettingsOpen(true);
+      requestAnimationFrame(() => focusFirstInvalid(formId));
       return;
     }
     setSaving(true);
@@ -313,7 +396,9 @@ export function EditCastingModal({
         onSaved(saved);
         return;
       } else {
-        setError(await errorMessage(res, "Couldn't save your changes. Try again."));
+        setError(
+          res.status === 404 ? `This ${noun} has been deleted.` : await errorMessage(res, "Couldn't save your changes. Try again."),
+        );
       }
     } catch {
       setError("Couldn't save your changes. Check your connection and try again.");
@@ -325,7 +410,7 @@ export function EditCastingModal({
     <Modal
       open
       onClose={requestClose}
-      title="Edit casting"
+      title={isReg ? "Edit registration" : "Edit casting"}
       size="md"
       dismissible={!saving}
       className={PANEL}
@@ -370,8 +455,10 @@ export function EditCastingModal({
           onRemoveCurrent={() => setRemoveBrief(true)}
           removed={removeBrief}
         />
-        <AssetConfigEditor
+        <FormSettings
           config={config}
+          open={settingsOpen}
+          onToggle={() => setSettingsOpen((o) => !o)}
           onChange={(next) => {
             setConfig(next);
             if (error && !assetConfigError(next)) setError("");
@@ -554,6 +641,183 @@ function BriefField({
       )}
       {removed && !file && <p className="hint mt-1.5">The current brief will be removed when you save.</p>}
       {error && <p className="error-text mt-1.5 text-[13px]">{error}</p>}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Link, visibility and form settings                                  */
+/* ------------------------------------------------------------------ */
+
+/** The link the API will make from a title (it adds -2, -3… to repeats). */
+function suggestSlug(title: string, taken: Set<string>) {
+  let base = slugify(title);
+  if (!base) return "";
+  if (slugProblem(base)) base = `${base}-casting`;
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n++;
+  return `${base}-${n}`;
+}
+
+const LINK_HOST = PUBLIC_ORIGIN.replace(/^https?:\/\//, "");
+
+/** "Link: casting.nicepeople.au/summer-swim  Change". Change lets you type your own. */
+function LinkField({
+  slug,
+  autoSlug,
+  error,
+  onChange,
+}: {
+  slug: string;
+  autoSlug: string;
+  error: string;
+  onChange: (slug: string) => void;
+}) {
+  const id = useId();
+  const [editing, setEditing] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const showEditor = editing || slug !== "";
+
+  if (!showEditor) {
+    return (
+      <p className="mt-1.5 flex min-w-0 items-center gap-1 text-xs text-neutral-500">
+        <span className="min-w-0 truncate">
+          Link: {LINK_HOST}/<span className="text-neutral-700">{autoSlug || "…"}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            setEditing(true);
+            onChange(autoSlug);
+            requestAnimationFrame(() => inputRef.current?.select());
+          }}
+          className="shrink-0 rounded px-1 font-medium text-nice-black underline decoration-neutral-300 underline-offset-2 hover:decoration-nice-black"
+        >
+          Change
+        </button>
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-3">
+      <label htmlFor={id} className="label">
+        Link
+      </label>
+      <div
+        className={`flex h-11 items-center rounded-lg border bg-white pl-4 text-sm has-[:focus]:border-nice-black has-[:focus]:shadow-[0_0_0_3px_rgb(0_0_0/0.08)] ${
+          error ? "border-red-300" : "border-nice-border"
+        }`}
+      >
+        <span className="shrink-0 text-neutral-500 max-sm:hidden">{LINK_HOST}/</span>
+        <span className="shrink-0 text-neutral-500 sm:hidden">/</span>
+        <input
+          ref={inputRef}
+          id={id}
+          value={slug}
+          onChange={(e) => onChange(e.target.value.toLowerCase().replace(/\s+/g, "-"))}
+          onBlur={() => {
+            if (!slug) setEditing(false);
+          }}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-help`}
+          className="h-full min-w-0 flex-1 bg-transparent pr-4 outline-none focus-visible:shadow-none"
+        />
+      </div>
+      <p id={`${id}-help`} className={`mt-1.5 text-[13px] ${error ? "error-text" : "hint"}`}>
+        {error || "Lowercase letters, numbers and dashes. You can't change it after you create the casting."}
+      </p>
+    </div>
+  );
+}
+
+function VisibilityField({ value, onChange }: { value: "public" | "private"; onChange: (v: "public" | "private") => void }) {
+  const id = useId();
+  return (
+    <div>
+      <p id={id} className="label">
+        Who can see it
+      </p>
+      <div className="segmented" role="group" aria-labelledby={id}>
+        <button type="button" aria-pressed={value === "public"} onClick={() => onChange("public")}>
+          Public
+        </button>
+        <button type="button" aria-pressed={value === "private"} onClick={() => onChange("private")}>
+          Private
+        </button>
+      </div>
+      <p className="hint mt-1.5">
+        {value === "public"
+          ? "Listed on the castings page for anyone to find."
+          : "Not on the public castings page. Only people you send the link to can apply."}
+      </p>
+    </div>
+  );
+}
+
+/** "Asks for measurements, 4–8 digitals and experience." */
+function configSummary(c: AssetConfig) {
+  const parts: string[] = [];
+  if (c.measurements.enabled) parts.push("measurements");
+  if (c.digis.enabled) parts.push(c.digis.required ? `${c.digis.min}–${c.digis.max} digitals` : "digitals (optional)");
+  if (c.portfolio.enabled) parts.push(c.portfolio.required ? "a portfolio" : "a portfolio (optional)");
+  if (c.self_tape.enabled) parts.push(c.self_tape.required ? "a self tape" : "a self tape (optional)");
+  if (c.previous_work.enabled) parts.push(c.previous_work.required ? "previous work" : "previous work (optional)");
+  if (c.experience.enabled) parts.push("experience");
+  if (parts.length === 0) return "Asks for name, email and the About you details only.";
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `Asks for ${list}.`;
+}
+
+/** The application form settings, folded away until you want them. */
+function FormSettings({
+  config,
+  open,
+  onToggle,
+  onChange,
+}: {
+  config: AssetConfig;
+  open: boolean;
+  onToggle: () => void;
+  onChange: (config: AssetConfig) => void;
+}) {
+  const id = useId();
+  return (
+    <div className="border-t border-nice-border pt-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-neutral-50 active:transform-none"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-medium text-neutral-700">Application form</span>
+          <span className="mt-0.5 block text-xs text-neutral-500">{configSummary(config)}</span>
+        </span>
+        <svg
+          className={`size-4 shrink-0 text-neutral-500 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4 6l4 4 4-4" />
+        </svg>
+      </button>
+      {open && (
+        <div id={id} className="mt-3">
+          <AssetConfigEditor config={config} onChange={onChange} />
+        </div>
+      )}
     </div>
   );
 }

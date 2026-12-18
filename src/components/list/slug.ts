@@ -22,16 +22,21 @@ const RESERVED = new Set([
   "sitemap.xml",
 ]);
 
-/** "Summer Swim – Lookbook!" -> "summer-swim-lookbook" (same rule the API has always used). */
+/** Links made from a title stop at a word, around this length, so they stay readable. */
+const AUTO_MAX = 60;
+
+/** "Summer Swim – Lookbook!" -> "summer-swim-lookbook" (same rule the API has always used, cut at a word if long). */
 export function slugify(text: string) {
-  return text
+  const slug = text
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "")
-    .slice(0, SLUG_MAX)
-    .replace(/-$/, "");
+    .replace(/(^-|-$)/g, "");
+  if (slug.length <= AUTO_MAX) return slug;
+  const cut = slug.slice(0, AUTO_MAX + 1);
+  const lastDash = cut.lastIndexOf("-");
+  return (lastDash > 20 ? cut.slice(0, lastDash) : cut.slice(0, AUTO_MAX)).replace(/-$/, "");
 }
 
 /** Why a link name can't be used, in words for the admin, or null if it's fine. */

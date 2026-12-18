@@ -170,12 +170,15 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
 
   const openNew = useCallback(() => setNewOpen(true), []);
 
-  // /: search.
+  // N: new casting. /: search.
   useEffect(() => {
     if (phase !== "ready") return;
     function onKeyDown(e: KeyboardEvent) {
       if (shouldIgnoreHotkey(e)) return;
-      if (e.key === "/" && searchRef.current) {
+      if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        openNew();
+      } else if (e.key === "/" && searchRef.current) {
         e.preventDefault();
         searchRef.current.focus();
         searchRef.current.select();
@@ -183,7 +186,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase]);
+  }, [phase, openNew]);
 
   const retry = () => {
     setPhase("loading");
@@ -347,7 +350,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       <AdminHeader
         current="/admin"
         actions={
-          <button type="button" onClick={openNew} className="btn btn-primary btn-sm max-sm:hidden">
+          <button type="button" onClick={openNew} className="btn btn-primary btn-sm max-sm:hidden" aria-keyshortcuts="N" title="New casting (N)">
             + New casting
           </button>
         }
@@ -445,6 +448,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         <NewCastingModal
           open={newOpen}
           draft={draft}
+          existing={jobs}
           onDraftChange={setDraft}
           onClose={() => setNewOpen(false)}
           onSignedOut={signOut}
@@ -457,8 +461,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
             job={editingJob}
             onClose={() => setEditingJob(null)}
             onSignedOut={signOut}
-            onSaved={() => {
+            onSaved={(saved) => {
               setEditingJob(null);
+              updateJobs((prev) => prev.map((j) => (j.id === saved.id ? { ...j, ...saved, submissions: j.submissions } : j)));
+              toast("Changes saved");
               fetchJobs();
             }}
           />
