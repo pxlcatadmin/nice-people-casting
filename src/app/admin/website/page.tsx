@@ -545,11 +545,14 @@ export default function WebsitePage() {
    * otherwise at the end.
    */
   const setLive = async (slug: string, live: boolean, opts: { at?: number; quiet?: boolean } = {}) => {
-    if (!manifest) return;
+    // The board as it is now, not as it was when this was set up: Undo runs
+    // from a toast made earlier, and anything moved since must stay moved.
+    const current = latestManifest.current ?? manifest;
+    if (!current) return;
     // Any order still waiting to save goes first, so it isn't checked against
     // a board that has already lost (or gained) this person.
     void flushBoard();
-    const was = manifest.board;
+    const was = current.board;
     const wasAt = was.indexOf(slug);
     const without = was.filter((x) => x !== slug);
     let board: string[] | undefined;
