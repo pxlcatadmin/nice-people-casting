@@ -52,6 +52,12 @@ function groupByRole(people: PublicSubmission[]): RoleGroup[] {
   return keys.map((key) => ({ key: key || "_none", role: key || null, people: byRole.get(key)! }));
 }
 
+const DEAD_TAB_TITLE: Record<DeadReason, string> = {
+  expired: "Link expired",
+  revoked: "Link switched off",
+  not_found: "Link not found",
+};
+
 type LoadResult =
   | { kind: "ready"; data: ShareData }
   | { kind: "dead"; reason: DeadReason }
@@ -102,7 +108,6 @@ function ClientLookbook() {
   const pathname = usePathname();
   const activeParam = searchParams.get("p");
 
-  usePageTitle(data?.job.title);
 
   const toast = useToast();
   const selectionsOffShown = useRef(false);
@@ -178,6 +183,15 @@ function ClientLookbook() {
   const activeIndex = activeParam ? ordered.findIndex((s) => s.id === activeParam) : -1;
   const active = activeIndex >= 0 ? ordered[activeIndex] : null;
   const activeId = active?.id ?? null;
+
+  // Tab title: the casting, the open person, or what's wrong with the link.
+  usePageTitle(
+    dead
+      ? DEAD_TAB_TITLE[dead]
+      : active && data
+        ? `${active.first_name} ${active.last_name} · ${data.job.title}`.trim()
+        : data?.job.title,
+  );
 
   // Grid scroll position to come back to, and whether opening the person
   // added a history entry (a shared ?p= link opens straight into a person).
