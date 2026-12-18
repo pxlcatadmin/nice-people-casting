@@ -491,7 +491,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 >
                   {key === "all" ? "All" : key === "open" ? "Open" : key === "closed" ? "Closed" : "Registrations"}
                   {key !== "all" && counts[key] > 0 && (
-                    <span className={`ml-1 tabular-nums ${show === key ? "text-white/70" : "text-neutral-400"}`}>{counts[key]}</span>
+                    <span className={`ml-1 tabular-nums ${show === key ? "text-white/75" : "text-neutral-500"}`}>{counts[key]}</span>
                   )}
                 </button>
               ))}
