@@ -14,6 +14,7 @@ import { NotFoundState } from "@/components/ui/NotFoundState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 import { FormHeader } from "@/components/form/FormHeader";
+import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 
 const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
@@ -61,6 +62,7 @@ interface JobInfo {
   description: string;
   status: string;
   type: string;
+  visibility?: string;
   asset_config: AssetConfig;
   shoot_date: string | null;
   brief_url: string | null;
@@ -81,6 +83,25 @@ const DEFAULT_ASSET_CONFIG: AssetConfig = {
     fields: { phone: fc(), instagram: fc(), date_of_birth: fc(), gender: fc() },
   },
   experience: { enabled: true },
+};
+
+// Step names, read out with the progress bar. They match each step's heading.
+const STEP_TITLES: Record<string, string> = {
+  welcome: "Casting details",
+  about: "About you",
+  measurements: "Measurements",
+  digis: "Digitals",
+  portfolio: "Portfolio",
+  self_tape: "Self tape",
+  previous_work: "Previous work",
+  experience: "Experience",
+  measurements_reg: "Measurements",
+  experience_reg: "Experience & details",
+  portfolio_reg: "Portfolio photos",
+  emergency: "Emergency contact",
+  payment: "Payment details",
+  code_of_conduct: "Code of Conduct",
+  agreement: "Talent Agreement",
 };
 
 // Talent registration collects a fuller portfolio than a one-off casting
@@ -121,13 +142,20 @@ export default function SubmissionForm() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
+  // "Back to castings" or "Back to nicepeople.au", only when we know where the
+  // visitor came from. Worked out once the casting is loaded (see backLink.ts).
+  const [backLink, setBackLink] = useState<BackLink | null>(null);
+
   usePageTitle(job?.title);
 
   const applyJobResult = useCallback((result: JobFetchResult) => {
     setJobError(result.error);
-    if (result.job) setJob(result.job);
+    if (result.job) {
+      setJob(result.job);
+      setBackLink(resolveBackLink(String(slug), result.job.visibility));
+    }
     setJobLoading(false);
-  }, []);
+  }, [slug]);
 
   useEffect(() => {
     fetchJob(String(slug)).then(applyJobResult);
@@ -139,54 +167,6 @@ export default function SubmissionForm() {
     fetchJob(String(slug)).then(applyJobResult);
   };
 
-  // A "back" link, but only when we actually know where the visitor came from.
-  //
-  // This page is reached three ways: from nicepeople.au, from our own casting
-  // board, and from the Instagram bio. Only the first two have somewhere
-  // meaningful to go back to, and document.referrer tells them apart because
-  // the main site and the casting app are on different subdomains.
-  //
-  // Referrer is not guaranteed — private browsing, privacy extensions and some
-  // in-app browsers strip it. When that happens no link renders, which is the
-  // same as the previous behaviour. Nobody ever sees a wrong destination.
-  const [backLink, setBackLink] = useState<{ href: string; label: string } | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    // 1. Arrived from our own casting board.
-    //
-    // This is checked via sessionStorage, not document.referrer: the board
-    // links are Next.js <Link>s, so clicking one is a client-side navigation
-    // that never loads a new document and never sets a referrer. The board
-    // records its own path on visit instead (see BoardVisitMarker).
-    //
-    // The exact path is used so someone who came from the unlisted private
-    // board is not dropped onto the public one.
-    try {
-      const board = sessionStorage.getItem("np_board_path");
-      if (board && board.startsWith("/castings")) {
-        setBackLink({ href: board, label: "Back to castings" });
-        return;
-      }
-    } catch {
-      // Private browsing can throw. Fall through to the referrer check.
-    }
-
-    // 2. Arrived from the main website. That is a genuine cross-site
-    //    navigation, so the referrer is set — the browser sends the origin
-    //    even under the default strict-origin-when-cross-origin policy.
-    if (!document.referrer) return;
-    let ref: URL;
-    try {
-      ref = new URL(document.referrer);
-    } catch {
-      return;
-    }
-    if (ref.hostname.replace(/^www\./, "") === "nicepeople.au") {
-      setBackLink({ href: "https://nicepeople.au", label: "Back to nicepeople.au" });
-    }
-  }, []);
 
   const [digiFiles, setDigiFiles] = useState<File[]>([]);
   const [digiPreviews, setDigiPreviews] = useState<string[]>([]);
@@ -797,21 +777,32 @@ export default function SubmissionForm() {
 
   return (
     <div className="min-h-screen bg-white">
-      <FormHeader step={step} total={TOTAL_STEPS} />
+      <FormHeader
+        step={step}
+        total={TOTAL_STEPS}
+        stepName={STEP_TITLES[currentStepName]}
+        logoHref={backLink?.href.startsWith("/") ? backLink.href : "/castings"}
+      />
 
       {/* Form */}
       <main id="main" className="max-w-lg mx-auto px-6 py-8">
         <div key={step} className="animate-fade-in">
+        {step > 1 && (
+          <p className="text-xs text-neutral-500 mb-2">
+            Step {step} of {TOTAL_STEPS}
+          </p>
+        )}
         {/* Welcome Screen */}
         {currentStepName === "welcome" && (
           <div className="space-y-6">
-            {backLink && (
+            {(backLink || !isRegistration) && (
+              // py-3.5 gives a 44px tap area; the negative margins keep the spacing it had.
               <a
-                href={backLink.href}
-                className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-black transition-colors -mt-2"
+                href={backLink?.href ?? "/castings"}
+                className="-mt-[22px] -mb-3.5 inline-flex items-center gap-1.5 py-3.5 text-xs text-neutral-500 hover:text-nice-black transition-colors"
               >
                 <span aria-hidden="true">←</span>
-                {backLink.label}
+                {backLink?.label ?? "All castings"}
               </a>
             )}
             <div>
