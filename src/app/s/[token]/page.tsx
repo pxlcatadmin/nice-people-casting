@@ -21,6 +21,7 @@ import {
   DeadLinkPage,
   type DeadReason,
 } from "@/components/client/ShortlistStates";
+import { DEAD_LINK_TITLE, shortlistTitle } from "./titles";
 
 type PublicSubmission = ShortlistPerson;
 
@@ -59,12 +60,6 @@ function groupByRole(people: PublicSubmission[]): RoleGroup[] {
   });
   return keys.map((key) => ({ key: key || "_none", role: key || null, people: byRole.get(key)! }));
 }
-
-const DEAD_TAB_TITLE: Record<DeadReason, string> = {
-  expired: "Link expired",
-  revoked: "Link switched off",
-  not_found: "Link not found",
-};
 
 type LoadResult =
   | { kind: "ready"; data: ShareData }
@@ -284,12 +279,16 @@ function ClientLookbook() {
   });
 
   // Tab title: the casting, the open person, or what's wrong with the link.
+  // The casting and dead-link titles are the ones the server sends first
+  // (./titles), so the tab doesn't change when the shortlist loads.
   usePageTitle(
     dead
-      ? DEAD_TAB_TITLE[dead]
+      ? DEAD_LINK_TITLE[dead]
       : active && data
         ? `${active.first_name} ${active.last_name} · ${data.job.title}`.trim()
-        : data?.job.title,
+        : data
+          ? shortlistTitle(data.job.title)
+          : null,
   );
 
   // Where the grid was scrolled to, to come back to after a person.

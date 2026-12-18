@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { lookupShortlist } from "../../_meta/lookups";
 import { NO_INDEX, OPEN_GRAPH_BASE } from "../../_meta/site";
+import { DEAD_LINK_TITLE, shortlistTitle } from "./titles";
 
 type Props = { params: Promise<{ token: string }> };
 
@@ -10,7 +11,8 @@ export const revalidate = 60;
 /**
  * Tab title and link preview for a client shortlist. Never search-indexed, and
  * never shows talent names or the client's name. The page shows its own
- * expired / switched-off / not-found states, so this never 404s.
+ * expired / switched-off / not-found states, so this never 404s. The tab
+ * titles come from ./titles, which the page uses too once it has loaded.
  */
 export default function ShortlistLayout({ children }: { children: React.ReactNode }) {
   return children;
@@ -26,7 +28,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     case "active":
       return {
         ...base,
-        title: result.jobTitle ? `${result.jobTitle} · Shortlist` : "Shortlist",
+        title: shortlistTitle(result.jobTitle),
         description: "Talent we've shortlisted for this casting.",
         openGraph: {
           ...OPEN_GRAPH_BASE,
@@ -37,28 +39,28 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     case "expired":
       return {
         ...base,
-        title: "Link expired",
+        title: DEAD_LINK_TITLE.expired,
         description: contact,
         openGraph: { ...OPEN_GRAPH_BASE, title: "This shortlist link has expired", description: contact },
       };
     case "off":
       return {
         ...base,
-        title: "Link no longer active",
+        title: DEAD_LINK_TITLE.revoked,
         description: contact,
-        openGraph: { ...OPEN_GRAPH_BASE, title: "This shortlist link is no longer active", description: contact },
+        openGraph: { ...OPEN_GRAPH_BASE, title: "This shortlist link has been switched off", description: contact },
       };
     case "missing":
       return {
         ...base,
-        title: "Link not found",
+        title: DEAD_LINK_TITLE.not_found,
         description: contact,
         openGraph: { ...OPEN_GRAPH_BASE, title: "Shortlist link not found", description: contact },
       };
     default:
       return {
         ...base,
-        title: "Shortlist",
+        title: shortlistTitle(null),
         openGraph: { ...OPEN_GRAPH_BASE, title: "Casting shortlist", description: "Talent & casting agency" },
       };
   }
