@@ -87,6 +87,7 @@ const GRID =
 
 export function CastingCard({
   job,
+  isNew,
   highlighted,
   copied,
   onCopy,
@@ -97,6 +98,8 @@ export function CastingCard({
   onOpen,
 }: {
   job: ListJob;
+  /** Submissions have come in since this casting was last opened. */
+  isNew: boolean;
   /** Just created: draw the eye to it for a moment. */
   highlighted: boolean;
   copied: boolean;
@@ -166,8 +169,15 @@ export function CastingCard({
           className="min-w-0 break-words outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-nice-black"
         >
           {job.title}
+          {isNew && <span className="sr-only">, new submissions since you last opened it</span>}
         </Link>
         {isReg && <span className="badge badge-neutral">Registration</span>}
+        {isNew && (
+          <span aria-hidden="true" className="inline-flex items-center gap-1 text-xs font-medium text-nice-black">
+            <span className="size-1.5 rounded-full bg-nice-black" />
+            New
+          </span>
+        )}
       </h2>
 
       <div className={`[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500 ${quiet}`}>

@@ -79,6 +79,25 @@ function writeStored(storage: "local" | "session", key: string, value: string | 
   }
 }
 
+/** When each casting was last opened (written by the casting page). */
+function readSeen(jobs: Job[] | null): Record<string, string | null> {
+  const seen: Record<string, string | null> = {};
+  if (typeof window === "undefined" || !jobs) return seen;
+  for (const j of jobs) {
+    try {
+      seen[j.id] = localStorage.getItem(`np_seen_job_${j.id}`);
+    } catch {
+      seen[j.id] = null;
+    }
+  }
+  return seen;
+}
+
+function hasNew(job: Job, seenAt: string | null | undefined) {
+  if (job.type === "registration" || !job.latest_submission_at) return false;
+  return !seenAt || Date.parse(job.latest_submission_at) > Date.parse(seenAt);
+}
+
 /** Copies text, falling back to the old way for browsers that block the clipboard API. */
 async function copyText(text: string) {
   try {
@@ -113,6 +132,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const toast = useToast();
   const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
   const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
+  const [seen, setSeen] = useState(() => readSeen(cachedJobs));
   const [sortBy, setSortBy] = useState<SortKey>(() => readStored("local", SORT_KEY, SORTS, "newest"));
   const [show, setShow] = useState<ShowKey>(() => readStored("local", SHOW_KEY, SHOWS, "all"));
   const [query, setQuery] = useState(() => readStored<string>("session", QUERY_KEY, null, ""));
@@ -132,6 +152,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       .then((data) => {
         cachedJobs = data;
         setJobs(data);
+        setSeen(readSeen(data));
         setPhase("ready");
       })
       .catch((err) => {
@@ -558,6 +579,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 <CastingCard
                   key={job.id}
                   job={job}
+                  isNew={hasNew(job, seen[job.id])}
                   highlighted={highlightId === job.id}
                   copied={copiedId === job.id}
                   onCopy={(from) => copyLink(job, from)}
