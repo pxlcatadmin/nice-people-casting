@@ -445,8 +445,8 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         </div>
 
         {showToolbar && (
-          <div className="mb-4 flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
-            <div className="relative min-w-0 flex-1 sm:max-w-64">
+          <div className="mb-4 flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
+            <div className="relative min-w-0 flex-1 md:max-w-64">
               <svg
                 className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-neutral-400"
                 viewBox="0 0 16 16"
@@ -476,7 +476,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 className="field field-sm pl-8"
               />
             </div>
-            <div className="shrink-0 sm:order-last sm:ml-auto">
+            <div className="shrink-0 md:order-last md:ml-auto">
               <Menu
                 label="Sort castings"
                 items={SORTS.map((key) => ({
@@ -505,14 +505,14 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 )}
               />
             </div>
-            <div className="segmented w-full sm:w-auto" role="group" aria-label="Show">
+            <div className="segmented w-full md:w-auto" role="group" aria-label="Show">
               {SHOWS.map((key) => (
                 <button
                   key={key}
                   type="button"
                   aria-pressed={show === key}
                   onClick={() => changeShow(key)}
-                  className="flex-1 justify-center px-2.5 sm:flex-none"
+                  className="flex-1 justify-center px-2.5 md:flex-none"
                 >
                   {key === "all" ? "All" : key === "open" ? "Open" : key === "closed" ? "Closed" : "Registrations"}
                   {key !== "all" && counts[key] > 0 && (
