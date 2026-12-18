@@ -369,8 +369,6 @@ export default function SubmissionForm() {
     () => portfolioFiles.map((f) => ({ key: previewFor(f), src: previewFor(f) })),
     [portfolioFiles]
   );
-  const portfolioPreviews = portfolioItems.map((item) => item.src);
-  const portfolioInputRef = useRef<HTMLInputElement>(null);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
   const [uploadedDigiUrls, setUploadedDigiUrls] = useState<string[]>([]);
 
@@ -465,11 +463,6 @@ export default function SubmissionForm() {
     const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
     clearFieldError("portfolio");
     setPortfolioFiles((prev) => [...prev, ...files].slice(0, max));
-  };
-
-  const handlePortfolio = (e: React.ChangeEvent<HTMLInputElement>) => {
-    addPortfolioFiles(Array.from(e.target.files || []));
-    e.target.value = "";
   };
 
   /** Removes a portfolio photo and returns a function that puts it back (for Undo). */
@@ -1615,23 +1608,23 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Portfolio photos</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 These help us build your profile on the Nice People site.
                 It&apos;s the first thing clients see when they browse our
                 talent, so strong images help you get booked.
               </p>
               <div className="mt-3 p-3 bg-nice-gray rounded-lg">
-                <p className="text-xs text-gray-500 font-medium mb-1.5">What qualifies:</p>
-                <ul className="text-xs text-gray-500 space-y-1">
+                <p className="text-xs text-neutral-600 font-medium mb-1.5">What qualifies:</p>
+                <ul className="text-xs text-neutral-600 space-y-1">
                   <li>&bull; Photos taken with a professional camera</li>
                   <li>&bull; Campaign, editorial or test shoot images</li>
                   <li>&bull; Anything shot by a photographer (not phone selfies)</li>
                 </ul>
-                <p className="text-xs text-gray-500 mt-3">
+                <p className="text-xs text-neutral-600 mt-3">
                   We&apos;d recommend a minimum of 8 uploads.
                 </p>
-                <p className="text-xs text-gray-400 mt-3">
-                  <strong className="text-gray-500">No portfolio yet?</strong>{" "}
+                <p className="text-xs text-neutral-500 mt-3">
+                  <strong className="font-medium text-neutral-600">No portfolio yet?</strong>{" "}
                   That&apos;s totally OK, just skip this step. It lets us
                   know to organise some test shoots for you, and it
                   streamlines the process on our end.
@@ -1639,59 +1632,12 @@ export default function SubmissionForm() {
               </div>
             </div>
 
-            <p className="text-xs text-gray-400">
-              Optional &bull; We&apos;d recommend at least 8 &bull; Up to {REG_PORTFOLIO_MAX} photos
-            </p>
-
-            <div className="grid grid-cols-2 gap-3">
-              {portfolioPreviews.map((preview, i) => (
-                <div key={i} className="relative aspect-[3/4] rounded-lg overflow-hidden bg-nice-gray">
-                  <img
-                    src={preview}
-                    alt={`Portfolio ${i + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removePortfolio(i)}
-                    className="absolute top-2 right-2 w-7 h-7 bg-black/60 text-white rounded-full flex items-center justify-center text-sm hover:bg-black/80"
-                  >
-                    x
-                  </button>
-                </div>
-              ))}
-
-              {portfolioFiles.length < REG_PORTFOLIO_MAX && (
-                <button
-                  type="button"
-                  onClick={() => portfolioInputRef.current?.click()}
-                  className="aspect-[3/4] rounded-lg border-2 border-dashed border-nice-border flex flex-col items-center justify-center gap-2 text-gray-400 hover:border-gray-400 hover:text-gray-500 transition-colors"
-                >
-                  <svg
-                    className="w-8 h-8"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.5}
-                      d="M12 4v16m8-8H4"
-                    />
-                  </svg>
-                  <span className="text-xs">Add photo</span>
-                </button>
-              )}
-            </div>
-
-            <input
-              ref={portfolioInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handlePortfolio}
-              className="hidden"
+            <PhotoPicker
+              id="portfolio"
+              items={portfolioItems}
+              max={REG_PORTFOLIO_MAX}
+              onAdd={addPortfolioFiles}
+              onRemove={removePortfolio}
             />
           </div>
         )}

@@ -123,7 +123,7 @@ export function PhotoPicker({
       notes.push(
         room === 0
           ? `You've added the most we take (${max}). Remove one to add another.`
-          : `You can add up to ${max}, so we added the first ${added.length}.`
+          : `You can add up to ${max}, so the last ${left} ${left === 1 ? "wasn't" : "weren't"} added.`
       );
     }
     setNotice(notes.join(" "));
