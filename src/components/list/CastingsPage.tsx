@@ -353,7 +353,14 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   function onCreated(job: Job) {
     setNewOpen(false);
     setDraft(emptyDraft());
-    const created: Job = { ...job, submissions: [{ count: 0 }], active_links: 0 };
+    // A new casting has nothing in it yet, so there's no need to reload the list.
+    const created: Job = {
+      ...job,
+      submissions: [{ count: 0 }],
+      stats: { new: 0, shortlisted: 0, booked: 0, rejected: 0 },
+      latest_submission_at: null,
+      active_links: 0,
+    };
     updateJobs((prev) => [created, ...prev.filter((j) => j.id !== job.id)]);
     // Make sure the new one is on screen.
     const kind = job.type === "registration" ? "registrations" : job.status === "closed" ? "closed" : "open";
@@ -362,7 +369,6 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     setHighlightId(job.id);
     setTimeout(() => setHighlightId((id) => (id === job.id ? null : id)), 2400);
     toast(`Created “${job.title}”`, { tone: "success", action: { label: "Copy link", onClick: () => copyLink(created, "menu") } });
-    fetchJobs();
   }
 
   function changeSort(v: SortKey) {
@@ -536,9 +542,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
             onSignedOut={signOut}
             onSaved={(saved) => {
               setEditingJob(null);
+              // The saved row comes back whole; its counts haven't changed, so keep them.
               updateJobs((prev) => prev.map((j) => (j.id === saved.id ? { ...j, ...saved, submissions: j.submissions } : j)));
               toast("Changes saved");
-              fetchJobs();
             }}
           />
         )}

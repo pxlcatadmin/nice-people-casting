@@ -122,17 +122,31 @@ async function freeSlug(base: string) {
 
 type Stats = { new: number; shortlisted: number; booked: number; rejected: number };
 
-/** Supabase returns at most 1000 rows a request, so read big tables in pages. */
+/**
+ * Supabase returns at most 1000 rows a request, so big tables are read in pages.
+ * The first page also says how many rows there are; the rest are read at once,
+ * so a big table takes two round trips, not one per page.
+ */
 async function readAll<T>(table: string, columns: string): Promise<T[]> {
   const PAGE = 1000;
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase.from(table).select(columns).range(from, from + PAGE - 1);
-    if (error) throw error;
-    rows.push(...((data ?? []) as T[]));
-    if (!data || data.length < PAGE) return rows;
+  const page = (from: number) => supabase.from(table).select(columns, { count: "exact" }).order("id").range(from, from + PAGE - 1);
+  const first = await page(0);
+  if (first.error) throw first.error;
+  const rows = (first.data ?? []) as T[];
+  const total = first.count ?? rows.length;
+  if (rows.length >= total || rows.length < PAGE) return rows;
+  const rest = await Promise.all(
+    Array.from({ length: Math.ceil(total / PAGE) - 1 }, (_, i) => page((i + 1) * PAGE)),
+  );
+  for (const r of rest) {
+    if (r.error) throw r.error;
+    rows.push(...((r.data ?? []) as T[]));
   }
+  return rows;
 }
+
+type SubRow = { job_id: string; status: string | null; created_at: string };
+type LinkRow = { job_id: string; is_active: boolean | null; expires_at: string | null };
 
 /**
  * ?stats=1 (the castings list) adds per-casting counts by status, the newest
@@ -143,16 +157,21 @@ export async function GET(request: NextRequest) {
   const cookieStore = await cookies();
   if (!isAuthed(cookieStore)) return unauthorized();
 
+  const wantStats = request.nextUrl.searchParams.get("stats") === "1";
+  // The counts are read alongside the list, not after it, so they add no wait.
+  const statsRead = wantStats
+    ? Promise.all([readAll<SubRow>("submissions", "job_id,status,created_at"), readAll<LinkRow>("share_links", "job_id,is_active,expires_at")])
+    : null;
+  // Don't let a failed count read go unhandled while the list is still loading.
+  statsRead?.catch(() => {});
+
   const { data, error } = await supabase.from("jobs").select("*, submissions(count)").order("created_at", { ascending: false });
   if (error) return failed("list", error, "Couldn't load castings.");
 
-  if (request.nextUrl.searchParams.get("stats") !== "1") return NextResponse.json(data);
+  if (!statsRead) return NextResponse.json(data);
 
   try {
-    const [subs, links] = await Promise.all([
-      readAll<{ job_id: string; status: string | null; created_at: string }>("submissions", "job_id,status,created_at"),
-      readAll<{ job_id: string; is_active: boolean | null; expires_at: string | null }>("share_links", "job_id,is_active,expires_at"),
-    ]);
+    const [subs, links] = await statsRead;
     const stats = new Map<string, Stats & { latest: string | null }>();
     for (const s of subs) {
       const st = stats.get(s.job_id) ?? { new: 0, shortlisted: 0, booked: 0, rejected: 0, latest: null };
