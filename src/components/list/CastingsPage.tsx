@@ -156,6 +156,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const showScrollerRef = useRef<HTMLDivElement>(null);
   const restoredScroll = useRef(false);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
@@ -222,6 +223,19 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     if (!highlightId) return;
     document.getElementById(`casting-${highlightId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [highlightId]);
+
+  // When the Show filter is wider than a small phone, keep the chosen one in view.
+  const showToolbar = phase === "ready" && jobs.length > 1;
+  useEffect(() => {
+    const scroller = showScrollerRef.current;
+    const chosen = scroller?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!scroller || !chosen || scroller.scrollWidth <= scroller.clientWidth) return;
+    const box = scroller.getBoundingClientRect();
+    const btn = chosen.getBoundingClientRect();
+    const pad = 24;
+    if (btn.left < box.left + pad) scroller.scrollLeft -= box.left + pad - btn.left;
+    else if (btn.right > box.right - pad) scroller.scrollLeft += btn.right - (box.right - pad);
+  }, [show, showToolbar]);
 
   const openNew = useCallback(() => setNewOpen(true), []);
 
@@ -421,7 +435,6 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     return <CheckingScreen />;
   }
 
-  const showToolbar = phase === "ready" && jobs.length > 1;
   const filtered = show !== "all" || q !== "";
 
   return (
@@ -494,21 +507,31 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 )}
               />
             </div>
-            <div className="segmented w-full md:w-auto" role="group" aria-label="Show">
-              {SHOWS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={show === key}
-                  onClick={() => changeShow(key)}
-                  className="flex-1 justify-center px-2.5 md:flex-none"
-                >
-                  {key === "all" ? "All" : key === "open" ? "Open" : key === "closed" ? "Closed" : "Registrations"}
-                  {key !== "all" && counts[key] > 0 && (
-                    <span className={`ml-1 tabular-nums ${show === key ? "text-white/75" : "text-neutral-500"}`}>{counts[key]}</span>
-                  )}
-                </button>
-              ))}
+            {/*
+              On a small phone with big counts the filter can be wider than the screen.
+              Then it slides sideways on its own (edge to edge), and the page never does.
+              The padding leaves room for the focus ring.
+            */}
+            <div
+              ref={showScrollerRef}
+              className="hide-scrollbar -mx-5 -my-1 w-[calc(100%+2.5rem)] overflow-x-auto overscroll-x-contain px-5 py-1 sm:mx-0 sm:my-0 sm:w-full sm:overflow-visible sm:p-0 md:w-auto"
+            >
+              <div className="segmented w-max min-w-full md:min-w-0" role="group" aria-label="Show">
+                {SHOWS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-pressed={show === key}
+                    onClick={() => changeShow(key)}
+                    className="flex-1 justify-center px-1.5 md:flex-none md:px-2.5"
+                  >
+                    {key === "all" ? "All" : key === "open" ? "Open" : key === "closed" ? "Closed" : "Registrations"}
+                    {key !== "all" && counts[key] > 0 && (
+                      <span className={`ml-1 tabular-nums ${show === key ? "text-white/75" : "text-neutral-500"}`}>{counts[key]}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
