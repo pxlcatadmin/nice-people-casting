@@ -19,6 +19,7 @@ import {
   type Submission,
 } from "@/components/job/model";
 import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/job/StatusControls";
+import { NotesField } from "@/components/job/NotesField";
 
 type ViewMode = "slideshow" | "grid" | "table";
 
@@ -190,17 +191,63 @@ export default function JobReview() {
     }
   };
 
-  const updateNotes = async (id: string, admin_notes: string) => {
-    await fetch("/api/admin/submissions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, admin_notes }),
-    });
+  // ---- Notes ------------------------------------------------------------
+  const saveNotes = useCallback(
+    async (id: string, admin_notes: string, { keepalive = false }: { keepalive?: boolean } = {}) => {
+      try {
+        const res = await fetch("/api/admin/submissions", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, admin_notes }),
+          keepalive,
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+  const setNotesLocally = (id: string, admin_notes: string) =>
+    setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, admin_notes } : s)));
 
-    setSubmissions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, admin_notes } : s))
-    );
-  };
+  // Notes with changes the server doesn't have yet. While there are any, leaving
+  // or reloading the page asks first.
+  const unsavedNotes = useRef(new Set<string>());
+  const onNotesDirty = useCallback((id: string, dirty: boolean) => {
+    if (dirty) unsavedNotes.current.add(id);
+    else unsavedNotes.current.delete(id);
+  }, []);
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (unsavedNotes.current.size === 0) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+  const onNotesBackgroundFail = useCallback(
+    (id: string, name: string, notes: string) => {
+      const report = () =>
+        toast(`Couldn't save the note for ${name}.`, {
+          tone: "error",
+          action: {
+            label: "Retry",
+            onClick: async () => {
+              if (await saveNotes(id, notes)) {
+                onNotesDirty(id, false);
+                toast(`Saved the note for ${name}`);
+              } else {
+                report();
+              }
+            },
+          },
+        });
+      report();
+    },
+    [saveNotes, onNotesDirty, toast]
+  );
 
   const deleteSubmission = async (id: string) => {
     if (!confirm("Delete this submission? This can't be undone.")) return;
@@ -925,24 +972,16 @@ export default function JobReview() {
                       </>
                     )}
 
-                    <div>
-                      <h4 className="font-medium text-gray-700 mb-2">Notes</h4>
-                      <textarea
-                        value={current.admin_notes}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setSubmissions((prev) =>
-                            prev.map((s) =>
-                              s.id === current.id ? { ...s, admin_notes: val } : s
-                            )
-                          );
-                        }}
-                        onBlur={() => updateNotes(current.id, current.admin_notes)}
-                        placeholder="Add notes..."
-                        rows={3}
-                        className="w-full px-3 py-2 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400 resize-none"
-                      />
-                    </div>
+                    <NotesField
+                      key={current.id}
+                      id={current.id}
+                      name={fullName(current)}
+                      value={current.admin_notes ?? ""}
+                      onChange={(text) => setNotesLocally(current.id, text)}
+                      save={saveNotes}
+                      onDirtyChange={onNotesDirty}
+                      onBackgroundFail={onNotesBackgroundFail}
+                    />
                   </div>
 
                   <button
