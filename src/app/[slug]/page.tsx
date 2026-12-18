@@ -786,9 +786,16 @@ export default function SubmissionForm() {
 
       const failed = results.filter((u) => !u).length;
       if (failed > 0) {
+        const total = toUpload.length;
+        const what =
+          failed === total
+            ? total === 1
+              ? "Your photo didn't upload."
+              : `None of your ${total} photos uploaded.`
+            : `${failed} of ${total} photos didn't upload.`;
         failSubmit(
-          `${failed} of ${toUpload.length} photo${toUpload.length !== 1 ? "s" : ""} didn't upload. ` +
-            `Check your connection and press ${getButtonLabel()} again. Photos that did upload won't be sent twice.`
+          `${what} Check your connection and press ${getButtonLabel()} again.` +
+            (failed < total ? " Photos that did upload won't be sent twice." : "")
         );
         return;
       }
@@ -1045,8 +1052,15 @@ export default function SubmissionForm() {
     if (target) {
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "center" });
-    } else {
-      document.querySelector('[role="alert"]')?.scrollIntoView({ block: "center" });
+      return;
+    }
+    // No single field to fix (photos that didn't upload, a step-level note):
+    // move focus to the message, so keyboard and screen reader users land on it
+    // rather than on the page itself.
+    const message = document.getElementById("form-error");
+    if (message) {
+      message.focus({ preventScroll: true });
+      message.scrollIntoView({ block: "center" });
     }
   }, [focusInvalid]);
 
@@ -2661,7 +2675,7 @@ export default function SubmissionForm() {
 
         {/* Error */}
         {error && (
-          <div role="alert" className="mt-6 p-3 bg-red-50 text-red-600 text-sm rounded-lg">
+          <div id="form-error" role="alert" tabIndex={-1} className="mt-6 p-3 bg-red-50 text-red-600 text-sm rounded-lg">
             {error}
           </div>
         )}
