@@ -14,7 +14,9 @@ const WIDTHS = {
  *   <AdminHeader current="/admin" actions={<button className="btn btn-primary btn-sm">+ New callout</button>} />
  *   <AdminHeader current="/admin" width="6xl" subheader={<Breadcrumbs />} />
  *
- * Use the same width as the page body under it (5xl for lists, 6xl for photo pages).
+ * The logo, tabs and actions always sit in the widest page's width (6xl), so they stay in
+ * the same place on every admin page; narrower pages (5xl lists) sit inside it.
+ * `width` is the page body's width, for the subheader row.
  * On phones the logo and tabs keep one row; actions drop to a second row if they don't fit.
  * On the very narrowest screens the tabs scroll sideways rather than widening the page.
  */
@@ -26,6 +28,7 @@ export function AdminHeader({
 }: {
   /** The AdminNav section this page belongs to: "/admin", "/admin/website" or "/admin/shoots". */
   current: string;
+  /** The page body's width: lines up the subheader with it. */
   width?: keyof typeof WIDTHS;
   /** Buttons on the right, e.g. "+ New callout" or "Publish". */
   actions?: ReactNode;
@@ -34,7 +37,7 @@ export function AdminHeader({
 }) {
   return (
     <header className="sticky top-0 z-30 border-b border-nice-border bg-white/90 backdrop-blur">
-      <div className={`mx-auto px-5 sm:px-6 ${WIDTHS[width]}`}>
+      <div className="mx-auto max-w-6xl px-5 sm:px-6">
         <div className="flex min-h-14 flex-wrap items-center gap-x-4 sm:flex-nowrap">
           <div className="flex h-14 min-w-0 items-center gap-2 min-[380px]:gap-3 sm:gap-5">
             <AdminLink href="/admin" className="shrink-0 rounded-md">
@@ -52,8 +55,8 @@ export function AdminHeader({
             <div className="ml-auto flex shrink-0 items-center gap-2 *:my-1 sm:*:my-0">{actions}</div>
           )}
         </div>
-        {subheader && <div className="pb-3">{subheader}</div>}
       </div>
+      {subheader && <div className={`mx-auto px-5 pb-3 sm:px-6 ${WIDTHS[width]}`}>{subheader}</div>}
     </header>
   );
 }

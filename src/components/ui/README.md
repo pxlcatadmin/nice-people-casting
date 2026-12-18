@@ -238,12 +238,15 @@ Every admin page uses it, so the tabs never move.
 ```tsx
 <AdminHeader
   current="/admin"                 // which tab is active
-  width="5xl"                      // match the page body: 5xl lists, 6xl photo pages
+  width="5xl"                      // the page body's width, for the subheader: 5xl lists, 6xl photo pages
   actions={<button className="btn btn-primary btn-sm">+ New callout</button>}
   subheader={<Breadcrumbs />}      // optional second row
 />
 <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">...</main>
 ```
+
+The logo, tabs and actions always use the 6xl width, so they sit in the same place on
+every admin page; a 5xl page body sits inside it.
 
 Logo and tabs fit on one row down to 320px wide (under 380px the "soon" tag is hidden
 and the tabs are tighter); narrower than that the tabs scroll sideways.
