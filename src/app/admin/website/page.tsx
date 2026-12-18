@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Spinner } from "@/components/ui/Spinner";
 import { DateMenu } from "@/components/web/DateMenu";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
@@ -18,10 +19,13 @@ import {
   daysSince,
   goneQuiet,
   longDate,
+  looksNumeric,
   looksTechnical,
   needsTestShoot,
   plural,
+  stripCm,
   withAgo,
+  withCm,
 } from "@/components/web/format";
 
 /**
@@ -106,6 +110,19 @@ async function shrinkForUpload(file: File): Promise<File> {
   }
 }
 
+type Draft = { full_name: string; measurements: Measurements };
+
+/** True when the editor holds something different from what is saved. */
+function isDraftChanged(d?: Draft, m?: Model) {
+  if (!d || !m) return false;
+  if (d.full_name.trim() !== (m.full_name || "").trim()) return true;
+  return MEASUREMENT_FIELDS.some((f) => {
+    const was = m.measurements?.[f.key] || "";
+    const now = (d.measurements[f.key] || "").trim();
+    return f.cm ? stripCm(was) !== stripCm(now) : was.trim() !== now;
+  });
+}
+
 /** How long a removed photo can be brought back before it is deleted. A little longer than the toast. */
 const REMOVE_DELAY = 8000;
 
@@ -130,13 +147,12 @@ export default function WebsitePage() {
   const flashTimer = useRef<number | undefined>(undefined);
   /** The last upload problem for each person, shown under their photos. */
   const [uploadNotes, setUploadNotes] = useState<Record<string, string>>({});
-  /** Which person's details are being edited, and the working copy. */
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ full_name: string; measurements: Measurements }>({
-    full_name: "",
-    measurements: {},
-  });
-  const [saving, setSaving] = useState(false);
+  /**
+   * Details being edited, one working copy per person, so opening a second
+   * editor never throws away what was typed in the first.
+   */
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [savingDetails, setSavingDetails] = useState<string | null>(null);
   /** Photos currently uploading, shown straight away so the wait is visible. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
@@ -249,14 +265,13 @@ export default function WebsitePage() {
   useEffect(() => {
     if (open.size === 0) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // the name editor takes Escape for itself; the date picker stops it reaching here
-      if (editing) return;
+      // the details editor, the date picker and dialogs take Escape for themselves
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       setOpen(new Set());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, editing]);
+  }, [open]);
 
   const toggleOpen = (slug: string) =>
     setOpen((cur) => {
@@ -935,6 +950,14 @@ export default function WebsitePage() {
     };
   }, []);
 
+  // Details typed but not saved: ask before leaving.
+  useEffect(() => {
+    if (!manifest || !Object.keys(drafts).some((slug) => isDraftChanged(drafts[slug], manifest.models[slug]))) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [drafts, manifest]);
+
   useEffect(() => {
     const pending = pendingPhotos.filter((x) => !x.failed).length;
     if (!pending) return;
@@ -1058,19 +1081,42 @@ export default function WebsitePage() {
   };
 
   const startEditing = (slug: string, m: Model) => {
-    setEditing(slug);
-    setDraft({ full_name: m.full_name || "", measurements: { ...(m.measurements || {}) } });
+    const measurements: Measurements = {};
+    for (const f of MEASUREMENT_FIELDS) {
+      const v = m.measurements?.[f.key];
+      // "177cm" is edited as 177 next to a fixed "cm"
+      if (v) measurements[f.key] = f.cm ? stripCm(v) : v;
+    }
+    setDrafts((d) => ({ ...d, [slug]: { full_name: m.full_name || "", measurements } }));
   };
 
+  const stopEditing = (slug: string) =>
+    setDrafts((d) => {
+      const next = { ...d };
+      delete next[slug];
+      return next;
+    });
+
+  const draftChanged = (slug: string) => isDraftChanged(drafts[slug], manifest.models[slug]);
+
   const saveDetails = async (slug: string) => {
-    setSaving(true);
+    const d = drafts[slug];
+    if (!d) return;
+    const measurements: Measurements = {};
+    for (const f of MEASUREMENT_FIELDS) {
+      const v = (d.measurements[f.key] || "").trim();
+      // cm fields are saved as "177cm", the same as details brought across from a signing
+      measurements[f.key] = f.cm ? withCm(v) : v;
+    }
+    setSavingDetails(slug);
     const r = await save(
-      { slug, full_name: draft.full_name, measurements: draft.measurements },
+      { slug, full_name: d.full_name.trim(), measurements },
       { failed: `Couldn't save ${nameOf(slug)}'s details.`, slug }
     );
-    setSaving(false);
+    setSavingDetails(null);
     if (r.ok) {
-      setEditing(null);
+      stopEditing(slug);
+      flashRow(slug, "note");
       reloadWhenIdle(true);
     }
   };
@@ -1242,6 +1288,8 @@ export default function WebsitePage() {
             const boardIndex = manifest.board.indexOf(slug);
             const name = m.full_name || slug;
             const count = photoCount(slug, m);
+            const draft = drafts[slug];
+            const unsaved = !!draft && draftChanged(slug);
             return (
               <div
                 key={slug}
@@ -1331,6 +1379,12 @@ export default function WebsitePage() {
                       >
                         {name}
                       </button>
+                      {unsaved && !isOpen && (
+                        <span title="Details edited but not saved" className="flex shrink-0 items-center gap-1 text-[12px] text-amber-700">
+                          <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+                          <span className="max-sm:sr-only">not saved</span>
+                        </span>
+                      )}
                       <span className={`ml-auto shrink-0 text-[12px] sm:hidden ${count.tone}`}>{count.text}</span>
                     </div>
                     <div className="mt-0.5 flex gap-x-3 sm:hidden">
@@ -1352,70 +1406,103 @@ export default function WebsitePage() {
                 {isOpen && (
                   <div id={`panel-${slug}`} className={`pr-1 pb-4 pt-1 ${reorderable ? "sm:pl-[60px]" : "sm:pl-9"}`}>
                     {/* the details exactly as the public profile shows them */}
-                    {editing === slug ? (
-                      <div className="mb-4 rounded-md border border-neutral-200 bg-neutral-50/70 p-3">
-                        <label className="block mb-3">
-                          <span className="block text-[11px] text-neutral-400 mb-1">
-                            Name on the site
-                          </span>
-                          <input
-                            value={draft.full_name}
-                            onChange={(e) => setDraft({ ...draft, full_name: e.target.value })}
-                            placeholder={slug}
-                            className="w-full sm:w-64 text-[13px] px-2 py-1.5 rounded border border-neutral-200 bg-white focus:outline-none focus:border-neutral-400"
-                          />
+                    {draft ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void saveDetails(slug);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Escape") return;
+                          // Escape cancels the edit, and stops there: the row stays open
+                          e.preventDefault();
+                          e.stopPropagation();
+                          stopEditing(slug);
+                        }}
+                        aria-label={`Details for ${name}`}
+                        className="mb-4 rounded-lg border border-nice-border bg-neutral-50/70 p-3 sm:p-4"
+                      >
+                        <label htmlFor={`name-${slug}`} className="label text-xs">
+                          Name on the site
                         </label>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
-                          {MEASUREMENT_FIELDS.map((f) => (
-                            <label key={f.key} className="block">
-                              <span className="block text-[11px] text-neutral-400 mb-1">{f.label}</span>
-                              <input
-                                value={draft.measurements[f.key] || ""}
-                                onChange={(e) =>
-                                  setDraft({
-                                    ...draft,
-                                    measurements: { ...draft.measurements, [f.key]: e.target.value },
-                                  })
-                                }
-                                placeholder={f.hint}
-                                className="w-full text-[13px] px-2 py-1.5 rounded border border-neutral-200 bg-white focus:outline-none focus:border-neutral-400"
-                              />
-                            </label>
-                          ))}
+                        <input
+                          id={`name-${slug}`}
+                          value={draft.full_name}
+                          onChange={(e) => setDrafts((d) => ({ ...d, [slug]: { ...d[slug], full_name: e.target.value } }))}
+                          placeholder={slug}
+                          autoComplete="off"
+                          enterKeyHint="done"
+                          autoFocus
+                          className="field field-sm mb-3 sm:w-64"
+                        />
+                        <div className="mb-3 grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-4">
+                          {MEASUREMENT_FIELDS.map((f) => {
+                            const v = draft.measurements[f.key] || "";
+                            const showCm = f.cm && looksNumeric(v);
+                            return (
+                              <div key={f.key}>
+                                <label htmlFor={`${f.key}-${slug}`} className="label text-xs">
+                                  {f.label}
+                                </label>
+                                <div className="relative">
+                                  <input
+                                    id={`${f.key}-${slug}`}
+                                    value={v}
+                                    onChange={(e) =>
+                                      setDrafts((d) => ({
+                                        ...d,
+                                        [slug]: {
+                                          ...d[slug],
+                                          measurements: { ...d[slug].measurements, [f.key]: e.target.value },
+                                        },
+                                      }))
+                                    }
+                                    placeholder={f.hint}
+                                    inputMode={f.cm ? "decimal" : undefined}
+                                    list={f.key === "hair" ? "hair-colours" : f.key === "eyes" ? "eye-colours" : undefined}
+                                    autoComplete="off"
+                                    enterKeyHint="done"
+                                    className={`field field-sm ${showCm ? "pr-9" : ""}`}
+                                  />
+                                  {showCm && (
+                                    <span
+                                      aria-hidden
+                                      className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[13px] text-neutral-500"
+                                    >
+                                      cm
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                        <p className="text-[11px] text-neutral-400 mb-2.5">
-                          Anything left blank is simply left off their profile.
-                        </p>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => saveDetails(slug)}
-                            disabled={saving}
-                            className="text-[12px] px-3 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-50"
-                          >
-                            {saving ? "Saving…" : "Save"}
+                        <p className="hint mb-3">Anything left blank is left off their profile.</p>
+                        <div className="flex items-center gap-2">
+                          <button type="submit" disabled={savingDetails === slug} className="btn btn-primary btn-sm">
+                            {savingDetails === slug && <Spinner />}
+                            Save
                           </button>
-                          <button
-                            onClick={() => setEditing(null)}
-                            className="text-[12px] px-3 py-1 rounded-md text-neutral-500 hover:bg-neutral-100 transition-colors"
-                          >
+                          <button type="button" onClick={() => stopEditing(slug)} className="btn btn-ghost btn-sm">
                             Cancel
                           </button>
                         </div>
-                      </div>
+                      </form>
                     ) : (
                       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3 text-[12px]">
                         {MEASUREMENT_FIELDS.filter((f) => m.measurements?.[f.key]).map((f) => (
-                          <span key={f.key} className="text-neutral-500">
-                            <span className="text-neutral-400">{f.label.toLowerCase()} </span>
+                          <span key={f.key} className="text-nice-black">
+                            <span className="text-neutral-500">{f.label.toLowerCase()} </span>
                             {m.measurements?.[f.key]}
                           </span>
                         ))}
                         {!MEASUREMENT_FIELDS.some((f) => m.measurements?.[f.key]) && (
-                          <span className="text-neutral-400">No details yet</span>
+                          <span className="text-neutral-500">No details yet</span>
                         )}
                         <button
+                          type="button"
                           onClick={() => startEditing(slug, m)}
-                          className="text-[12px] text-neutral-400 hover:text-neutral-800 underline underline-offset-2"
+                          className="rounded text-[12px] text-neutral-500 underline underline-offset-2 hover:text-nice-black"
                         >
                           Edit details
                         </button>
@@ -1612,6 +1699,17 @@ export default function WebsitePage() {
             );
           })}
         </div>
+
+        <datalist id="hair-colours">
+          {["Black", "Brown", "Brunette", "Blonde", "Red", "Auburn", "Grey", "White"].map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
+        <datalist id="eye-colours">
+          {["Brown", "Blue", "Green", "Hazel", "Grey"].map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
       </main>
     </div>
   );
