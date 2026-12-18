@@ -284,8 +284,9 @@ export default function WebsitePage() {
   /**
    * Photos removed on screen but not yet deleted, so Undo can bring them back.
    * The delete goes through after REMOVE_DELAY, or straight away if the page is closed.
+   * undoToast is the "Removed a photo · Undo" message, closed when the page goes.
    */
-  const removals = useRef(new Map<string, { slug: string; file: string; timer: number }>());
+  const removals = useRef(new Map<string, { slug: string; file: string; timer: number; undoToast: number }>());
   /** The board as it is now, for actions that run later (Undo) and must not use an old copy. */
   const latestManifest = useRef<Manifest | null>(null);
   useEffect(() => {
@@ -1020,8 +1021,7 @@ export default function WebsitePage() {
     const at = before.indexOf(file);
     setPhotos(slug, before.filter((p) => p !== file));
     const timer = window.setTimeout(() => commitRemoval(key), REMOVE_DELAY);
-    removals.current.set(key, { slug, file, timer });
-    toast(`Removed a photo of ${nameOf(slug)}`, {
+    const undoToast = toast(`Removed a photo of ${nameOf(slug)}`, {
       action: {
         label: "Undo",
         onClick: () => {
@@ -1042,6 +1042,7 @@ export default function WebsitePage() {
         },
       },
     });
+    removals.current.set(key, { slug, file, timer, undoToast });
   };
 
   /**
@@ -1437,8 +1438,10 @@ export default function WebsitePage() {
       photos.current.clear();
       // Removed photos whose Undo hasn't run out are gone as far as the person
       // is concerned, so delete them now rather than leave them on the site.
-      for (const { slug, file, timer } of withRemovals ? removed.current.values() : []) {
+      for (const { slug, file, timer, undoToast } of withRemovals ? removed.current.values() : []) {
         window.clearTimeout(timer);
+        // its Undo can't bring the photo back now, so it mustn't follow onto the next page
+        toast.dismiss(undoToast);
         fetch(`/api/admin/website?slug=${encodeURIComponent(slug)}&file=${encodeURIComponent(file)}`, {
           method: "DELETE",
           keepalive: true,
@@ -1471,7 +1474,7 @@ export default function WebsitePage() {
       window.removeEventListener("pagehide", pageHide);
       flushNow();   // leaving the page inside the app (the logo link) unmounts without a pagehide
     };
-  }, []);
+  }, [toast]); // toast never changes, so this still runs once
 
   // Details typed but not saved: ask before leaving.
   useEffect(() => {
