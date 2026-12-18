@@ -1817,7 +1817,6 @@ export default function SubmissionForm() {
               <Input
                 label="Shoe size (AU)"
                 name="shoe_size"
-                inputMode="decimal"
                 autoComplete="off"
                 value={form.shoe_size}
                 onChange={(v) => updateForm("shoe_size", v)}
@@ -2245,7 +2244,6 @@ export default function SubmissionForm() {
               <Input
                 label="Shoe size (AU)"
                 name="shoe_size"
-                inputMode="decimal"
                 autoComplete="off"
                 value={form.shoe_size}
                 onChange={(v) => updateForm("shoe_size", v)}
