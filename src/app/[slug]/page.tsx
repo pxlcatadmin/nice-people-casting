@@ -19,6 +19,7 @@ import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
+import { ToastClearance } from "@/components/form/ToastClearance";
 import { RegistrationReview } from "@/components/form/RegistrationReview";
 import { startHandoff, dropStaleProfileHandoff, signOutHere, withTimeout } from "@/components/form/authHandoff";
 import {
@@ -1041,6 +1042,7 @@ export default function SubmissionForm() {
   // heading, so the title and instructions are never hidden under the header and
   // keyboard and screen reader users carry on from the right place.
   const stepRef = useRef<HTMLDivElement>(null);
+  const [navButtons, setNavButtons] = useState<HTMLDivElement | null>(null);
   const shownStepRef = useRef(step);
   const changeStep = useCallback((next: number) => {
     setError("");
@@ -2695,7 +2697,10 @@ export default function SubmissionForm() {
           </div>
         )}
 
-        {/* Navigation */}
+        {/* Navigation. While these buttons are near the bottom of the screen,
+            toasts (Photo removed · Undo) sit above them rather than over them. */}
+        <div ref={setNavButtons}>
+        <ToastClearance target={navButtons} />
         <div className="flex gap-3 mt-8">
           {step > 1 && (
             <button type="button" onClick={goBack} className="btn btn-secondary btn-lg px-6">
@@ -2741,6 +2746,7 @@ export default function SubmissionForm() {
             {googleLabel}
           </button>
         )}
+        </div>
         </fieldset>
         {submitting && (
           <div className="mt-4" aria-hidden="true">
