@@ -27,3 +27,7 @@ export function submissionCount(job: ListJob): number {
 export function formatDate(date: string): string {
   return new Date(date + "T00:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 }
+
+export function publicLink(job: Pick<ListJob, "slug">): string {
+  return `${PUBLIC_ORIGIN}/${job.slug}`;
+}

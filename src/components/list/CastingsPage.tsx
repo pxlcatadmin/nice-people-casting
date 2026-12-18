@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/UIProvider";
 import { CastingCard } from "./CastingCard";
 import { LoginForm } from "./LoginForm";
 import { EditCastingModal, NewCastingModal, emptyDraft, type CastingDraft } from "./CastingFormModal";
-import { PUBLIC_ORIGIN, type ListJob, type SortKey } from "./types";
+import { publicLink, submissionCount, type ListJob, type SortKey } from "./types";
 
 type Job = ListJob;
 
@@ -43,14 +44,15 @@ function fetchJobList(): Promise<Job[]> {
  */
 export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: string | null }) {
   const router = useRouter();
+  const toast = useToast();
   const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
   const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
+  const [sortBy, setSortBy] = useState<SortKey>("newest");
   const [newOpen, setNewOpen] = useState(false);
   const [draft, setDraft] = useState<CastingDraft>(emptyDraft);
-  const [sortBy, setSortBy] = useState<SortKey>("newest");
   const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
-  const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
   const fetchJobs = useCallback(() => {
@@ -86,6 +88,8 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       });
   }, [signedIn, next, router, fetchJobs]);
 
+  const openNew = useCallback(() => setNewOpen(true), []);
+
   const retry = () => {
     setPhase("loading");
     fetchJobs();
@@ -118,50 +122,86 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     }
   };
 
-  const toggleJobStatus = async (id: string, currentStatus: string) => {
-    const newStatus = currentStatus === "open" ? "closed" : "open";
-    // Optimistic UI update
-    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, status: newStatus } : j)));
-
-    const res = await fetch("/api/admin/jobs", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status: newStatus }),
+  /** Change jobs in the list (and the cache used when coming back). */
+  const updateJobs = (fn: (prev: Job[]) => Job[]) => {
+    setJobs((prev) => {
+      const nextJobs = fn(prev);
+      cachedJobs = nextJobs;
+      return nextJobs;
     });
-
-    if (!res.ok) {
-      // Revert on failure
-      setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, status: currentStatus } : j)));
-    }
   };
 
-  const toggleJobVisibility = async (id: string, currentVisibility: string) => {
-    const newVisibility = currentVisibility === "public" ? "private" : "public";
-    setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, visibility: newVisibility } : j)));
-
-    const res = await fetch("/api/admin/jobs", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, visibility: newVisibility }),
-    });
-
-    if (!res.ok) {
-      setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, visibility: currentVisibility } : j)));
+  /**
+   * Open/close or public/private: changes straight away, says so with an Undo,
+   * and puts it back with a message if the save fails.
+   */
+  async function changeJob(job: Job, changes: Partial<Pick<Job, "status" | "visibility">>, message: string, undo?: () => void) {
+    const before: Partial<Job> = {};
+    for (const k of Object.keys(changes) as (keyof typeof changes)[]) before[k] = job[k];
+    updateJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...changes } : j)));
+    try {
+      const res = await fetch("/api/admin/jobs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id, ...changes }),
+      });
+      if (res.status === 401) return signOut();
+      if (!res.ok) throw new Error(`PATCH ${res.status}`);
+      toast(message, undo ? { action: { label: "Undo", onClick: undo } } : undefined);
+    } catch (err) {
+      console.warn("Couldn't update casting:", err);
+      updateJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...before } : j)));
+      toast(`Couldn't update “${job.title}”. Try again.`, { tone: "error" });
     }
-  };
+  }
+
+  function setStatus(job: Job, status: "open" | "closed") {
+    const back = job.status === "closed" ? "closed" : "open";
+    if (status === back) return;
+    const isReg = job.type === "registration";
+    changeJob(
+      job,
+      { status },
+      status === "closed"
+        ? `Closed “${job.title}”. ${isReg ? "It can't be signed now." : "It's not taking applications."}`
+        : `Opened “${job.title}”. ${isReg ? "It can be signed now." : "It's taking applications."}`,
+      () => changeJob({ ...job, status }, { status: back }, back === "open" ? `Reopened “${job.title}”.` : `Closed “${job.title}” again.`),
+    );
+  }
+
+  function setVisibility(job: Job, visibility: "public" | "private") {
+    const back = job.visibility === "private" ? "private" : "public";
+    if (visibility === back) return;
+    changeJob(
+      job,
+      { visibility },
+      visibility === "private" ? `“${job.title}” is private. It's off the public castings page.` : `“${job.title}” is public. It's on the castings page.`,
+      () => changeJob({ ...job, visibility }, { visibility: back }, `“${job.title}” is ${back} again.`),
+    );
+  }
+
+  function copyLink(job: Job) {
+    navigator.clipboard.writeText(publicLink(job));
+    setCopiedId(job.id);
+    setTimeout(() => setCopiedId((id) => (id === job.id ? null : id)), 2000);
+  }
+
+  function onCreated() {
+    setNewOpen(false);
+    setDraft(emptyDraft());
+    fetchJobs();
+  }
 
   const sortedJobs = [...jobs].sort((a, b) => {
     switch (sortBy) {
-      case "newest":
-        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       case "oldest":
-        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+        return Date.parse(a.created_at) - Date.parse(b.created_at);
       case "title":
-        return a.title.localeCompare(b.title);
+        return a.title.localeCompare(b.title, "en-AU", { sensitivity: "base" });
       case "submissions":
-        return (b.submissions?.[0]?.count || 0) - (a.submissions?.[0]?.count || 0);
+        return submissionCount(b) - submissionCount(a);
       default:
-        return 0;
+        return Date.parse(b.created_at) - Date.parse(a.created_at);
     }
   });
 
@@ -172,7 +212,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     // Same spot as the sign-in's logo, so nothing jumps whichever screen follows.
     return (
       <main id="main" className="flex min-h-dvh flex-col items-center justify-center bg-white px-6 pb-[10vh]">
-        <p role="status" className="sr-only">Checking you&apos;re signed in…</p>
+        <p role="status" className="sr-only">
+          Checking you&apos;re signed in…
+        </p>
       </main>
     );
   }
@@ -182,11 +224,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       <AdminHeader
         current="/admin"
         actions={
-          <button
-            type="button"
-            onClick={() => setNewOpen(true)}
-            className="btn btn-primary btn-sm max-sm:hidden"
-          >
+          <button type="button" onClick={openNew} className="btn btn-primary btn-sm max-sm:hidden">
             + New casting
           </button>
         }
@@ -196,11 +234,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <h1 className="text-2xl font-semibold">Castings</h1>
           {/* On phones the header has no room for it, so it sits next to the title. */}
-          <button
-            type="button"
-            onClick={() => setNewOpen(true)}
-            className="btn btn-primary btn-sm sm:hidden"
-          >
+          <button type="button" onClick={openNew} className="btn btn-primary btn-sm sm:hidden">
             + New casting
           </button>
           {phase === "ready" && jobs.length > 1 && (
@@ -224,11 +258,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
           onDraftChange={setDraft}
           onClose={() => setNewOpen(false)}
           onSignedOut={signOut}
-          onCreated={() => {
-            setNewOpen(false);
-            setDraft(emptyDraft());
-            fetchJobs();
-          }}
+          onCreated={onCreated}
         />
 
         {editingJob && (
@@ -270,42 +300,32 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
           </div>
         )}
 
-        {/* Jobs List */}
         {phase === "loading" ? (
           <ListSkeleton />
         ) : phase === "error" ? (
-          <ErrorState
-            title="Couldn't load castings."
-            message="Check your connection and try again."
-            onRetry={retry}
-            className="card"
-          />
+          <ErrorState title="Couldn't load castings." message="Check your connection and try again." onRetry={retry} className="card" />
         ) : jobs.length === 0 ? (
           <div className="text-center py-16 text-gray-400">
             <p className="text-lg mb-2">No callouts yet</p>
-            <p className="text-sm">
-              Create your first casting callout to start receiving submissions.
-            </p>
+            <p className="text-sm">Create your first casting callout to start receiving submissions.</p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {sortedJobs.map((job) => (
-              <CastingCard
-                key={job.id}
-                job={job}
-                copied={copiedSlug === job.id}
-                onCopy={() => {
-                  navigator.clipboard.writeText(`${PUBLIC_ORIGIN}/${job.slug}`);
-                  setCopiedSlug(job.id);
-                  setTimeout(() => setCopiedSlug(null), 2000);
-                }}
-                onToggleVisibility={() => toggleJobVisibility(job.id, job.visibility || "public")}
-                onToggleStatus={() => toggleJobStatus(job.id, job.status)}
-                onEdit={() => setEditingJob(job)}
-                onDelete={() => setDeleteConfirm(job.id)}
-              />
-            ))}
-          </div>
+          <>
+            <div className="space-y-3">
+              {sortedJobs.map((job) => (
+                <CastingCard
+                  key={job.id}
+                  job={job}
+                  copied={copiedId === job.id}
+                  onCopy={() => copyLink(job)}
+                  onSetStatus={(status) => setStatus(job, status)}
+                  onSetVisibility={(visibility) => setVisibility(job, visibility)}
+                  onEdit={() => setEditingJob(job)}
+                  onDelete={() => setDeleteConfirm(job.id)}
+                />
+              ))}
+            </div>
+          </>
         )}
       </main>
     </div>
@@ -315,7 +335,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
 function ListSkeleton() {
   return (
     <div className="space-y-3">
-      <p role="status" className="sr-only">Loading castings…</p>
+      <p role="status" className="sr-only">
+        Loading castings…
+      </p>
       {[0, 1, 2].map((i) => (
         <div key={i} aria-hidden="true" className="card p-4 sm:p-5">
           <Skeleton className="h-5 w-1/2 max-w-72" />
@@ -326,4 +348,3 @@ function ListSkeleton() {
     </div>
   );
 }
-

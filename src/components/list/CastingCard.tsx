@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { IconButton } from "@/components/ui/IconButton";
-import { Menu } from "@/components/ui/Menu";
+import { Menu, type MenuItem, type MenuTriggerProps } from "@/components/ui/Menu";
 import { mergeConfig } from "./assetConfig";
 import { formatDate, submissionCount, type ListJob } from "./types";
 
@@ -16,15 +17,68 @@ export function DotsIcon() {
   );
 }
 
+function ChevronIcon() {
+  return (
+    <svg className="size-3 text-neutral-500" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className = "" }: { className?: string }) {
+  return (
+    <svg className={`size-3.5 ${className}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+    </svg>
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg className="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"
+      />
+    </svg>
+  );
+}
+
+/** A menu row with a tick on the current choice. */
+function choice(label: string, current: boolean): ReactNode {
+  return (
+    <span className="flex items-center gap-2">
+      <span className="flex w-3.5 justify-center">{current && <CheckIcon />}</span>
+      {label}
+      {current && <span className="sr-only">(current)</span>}
+    </span>
+  );
+}
+
+/**
+ * A small button that shows a setting (dot + word) and opens a menu to change it.
+ * Looks like a button, not a badge, because it is one.
+ */
+function SettingButton({ props, dot, children, label }: { props: MenuTriggerProps; dot: string; children: ReactNode; label: string }) {
+  return (
+    <button {...props} aria-label={label} className="btn btn-secondary btn-sm gap-1.5 pr-2.5 pl-3">
+      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dot}`} />
+      {children}
+      <ChevronIcon />
+    </button>
+  );
+}
+
 /*
  * One casting in the list. The whole card opens the casting (the title link is
  * stretched over it); the buttons sit above that link.
  *
  * Phone:                          Desktop (sm and up):
- *   title ............... ⋮         title ........ Copy link  Public  Open  ⋮
+ *   title ............... ⋮         title ....... Copy link  Open ▾  Public ▾  ⋮
  *   /slug · Shoot date · tags       /slug · Shoot date · tags
- *   36 submissions                  36 submissions
- *   Public  Open ...... Copy link
+ *   36 submissions · 12 new         36 submissions · 12 new
+ *   Open ▾  Public ▾ ... Copy link
  */
 const GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto] " +
@@ -35,22 +89,24 @@ export function CastingCard({
   job,
   copied,
   onCopy,
-  onToggleStatus,
-  onToggleVisibility,
+  onSetStatus,
+  onSetVisibility,
   onEdit,
   onDelete,
 }: {
   job: ListJob;
   copied: boolean;
   onCopy: () => void;
-  onToggleStatus: () => void;
-  onToggleVisibility: () => void;
+  onSetStatus: (status: "open" | "closed") => void;
+  onSetVisibility: (visibility: "public" | "private") => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const isReg = job.type === "registration";
   const count = submissionCount(job);
   const config = mergeConfig(job.asset_config);
-  const visibility = job.visibility || "public";
+  const visibility = job.visibility === "private" ? "private" : "public";
+  const open = job.status === "open";
   const tags = [
     config.digis?.enabled && "Digis",
     config.portfolio?.enabled && "Portfolio",
@@ -58,16 +114,34 @@ export function CastingCard({
     job.brief_url && "Brief",
   ].filter(Boolean) as string[];
 
+  const menuItems: MenuItem[] = [
+    { label: "Edit", onSelect: onEdit },
+    "divider",
+    { label: open ? "Close applications" : "Reopen applications", onSelect: () => onSetStatus(open ? "closed" : "open") },
+    ...(isReg
+      ? []
+      : [
+          {
+            label: visibility === "public" ? "Make private" : "Make public",
+            onSelect: () => onSetVisibility(visibility === "public" ? "private" : "public"),
+          },
+        ]),
+    "divider",
+    { label: "Delete", onSelect: onDelete, danger: true },
+  ];
+
   return (
     <article className={`card card-hover relative gap-x-2 p-4 sm:gap-x-3 sm:p-5 ${GRID}`}>
-      <h2 className="[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black">
+      <h2
+        className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black`}
+      >
         <Link
           href={`/admin/${job.id}`}
           className="min-w-0 break-words outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-nice-black"
         >
           {job.title}
         </Link>
-        {job.type === "registration" && <span className="badge badge-blue">Registration</span>}
+        {isReg && <span className="badge badge-neutral">Registration</span>}
       </h2>
 
       <div className="[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500">
@@ -99,59 +173,62 @@ export function CastingCard({
         <button
           type="button"
           onClick={onCopy}
-          className="btn btn-secondary btn-sm order-last ml-auto sm:order-first sm:ml-0 sm:mr-1.5"
+          aria-label={copied ? "Link copied" : `Copy link to ${job.title}`}
+          className="btn btn-secondary btn-sm order-last ml-auto px-3 sm:order-first sm:ml-0 sm:mr-1.5"
         >
-          {copied ? (
-            <>
-              <svg className="size-3.5 text-green-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-              </svg>
-              Copied
-            </>
-          ) : (
-            <>
-              <svg className="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-              </svg>
-              Copy link
-            </>
+          {copied ? <CheckIcon className="text-green-700" /> : <LinkIcon />}
+          <span className="max-[379px]:sr-only">{copied ? "Copied" : "Copy link"}</span>
+        </button>
+        <Menu
+          align="start"
+          label={`Applications for ${job.title}`}
+          items={[
+            { label: choice("Open", open), hint: "Taking applications", onSelect: () => !open && onSetStatus("open") },
+            { label: choice("Closed", !open), hint: "Not taking any", onSelect: () => open && onSetStatus("closed") },
+          ]}
+          trigger={(props) => (
+            <SettingButton
+              props={props}
+              dot={open ? "bg-green-600" : "bg-neutral-400"}
+              label={`${open ? "Open" : "Closed"}. Change whether ${job.title} takes applications`}
+            >
+              {open ? "Open" : "Closed"}
+            </SettingButton>
           )}
-        </button>
-        <button
-          type="button"
-          onClick={onToggleVisibility}
-          title={visibility === "public"
-            ? "Public — visible on /castings. Click to move to Private."
-            : "Private — visible only on /castings/private. Click to make Public."}
-          className={`h-7 rounded-full px-2.5 text-xs font-medium ${
-            visibility === "public"
-              ? "bg-blue-50 text-blue-600 hover:bg-blue-100"
-              : "bg-purple-50 text-purple-700 hover:bg-purple-100"
-          }`}
-        >
-          {visibility === "public" ? "Public" : "Private"}
-        </button>
-        <button
-          type="button"
-          onClick={onToggleStatus}
-          title={job.status === "open" ? "Click to mark inactive" : "Click to mark active"}
-          className={`h-7 rounded-full px-2.5 text-xs font-medium ${
-            job.status === "open"
-              ? "bg-green-50 text-green-600 hover:bg-green-100"
-              : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-          }`}
-        >
-          {job.status === "open" ? "Active" : "Inactive"}
-        </button>
+        />
+        {!isReg && (
+          <Menu
+            align="start"
+            label={`Who can see ${job.title}`}
+            items={[
+              {
+                label: choice("Public", visibility === "public"),
+                hint: "On /castings",
+                onSelect: () => visibility !== "public" && onSetVisibility("public"),
+              },
+              {
+                label: choice("Private", visibility === "private"),
+                hint: "Link only",
+                onSelect: () => visibility !== "private" && onSetVisibility("private"),
+              },
+            ]}
+            trigger={(props) => (
+              <SettingButton
+                props={props}
+                dot={visibility === "public" ? "bg-blue-600" : "bg-purple-600"}
+                label={`${visibility === "public" ? "Public" : "Private"}. Change who can see ${job.title}`}
+              >
+                {visibility === "public" ? "Public" : "Private"}
+              </SettingButton>
+            )}
+          />
+        )}
       </div>
 
       <div className="[grid-area:menu] relative z-10 -mr-1.5 -mt-1 self-start sm:-mt-0.5">
         <Menu
           label={`Actions for ${job.title}`}
-          items={[
-            { label: "Edit", onSelect: onEdit },
-            { label: "Delete", onSelect: onDelete, danger: true },
-          ]}
+          items={menuItems}
           trigger={(props) => (
             <IconButton {...props} aria-label={`More actions for ${job.title}`}>
               <DotsIcon />
