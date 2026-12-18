@@ -1800,7 +1800,7 @@ export default function WebsitePage() {
                 setOpen(new Set());
                 document.getElementById(`tab-${next}`)?.focus();
               }}
-              className={`-mb-px border-b-2 pb-2.5 text-sm transition-colors ${
+              className={`relative -mb-px border-b-2 pb-2.5 text-sm transition-colors max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-top-2 max-sm:before:bottom-0 ${
                 tab === key
                   ? "border-nice-black font-medium text-nice-black"
                   : "border-transparent text-neutral-500 hover:text-nice-black"
@@ -1812,8 +1812,11 @@ export default function WebsitePage() {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-0 flex-1 sm:max-w-64">
+          <div className="relative isolate min-w-0 flex-1 sm:max-w-64">
+            {/* a taller target on phones without a taller box: taps just above or below still find the field */}
+            <label htmlFor="board-search" aria-hidden className="absolute inset-x-0 -inset-y-1 -z-10 sm:hidden" />
             <input
+              id="board-search"
               ref={searchRef}
               type="search"
               value={query}
@@ -1914,7 +1917,11 @@ export default function WebsitePage() {
             Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months. Longest since a shoot first.
             {tab === "live" && " Reordering is off until you "}
             {tab === "live" ? (
-              <button type="button" onClick={() => setOnlyOverdue(false)} className="rounded underline underline-offset-2 hover:text-nice-black">
+              <button
+                type="button"
+                onClick={() => setOnlyOverdue(false)}
+                className="relative rounded underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
+              >
                 show everyone
               </button>
             ) : null}
@@ -2010,7 +2017,7 @@ export default function WebsitePage() {
                   }`}
                 >
                   {reorderable && (
-                    <span className="flex shrink-0 items-center self-stretch">
+                    <span className="relative flex shrink-0 items-center self-stretch">
                       {/* the grip is always there, faintly; drag it (or, with a mouse, the whole row) */}
                       <span
                         {...handleProps(slug)}
@@ -2020,14 +2027,16 @@ export default function WebsitePage() {
                       >
                         <GripIcon />
                       </span>
-                      {/* the arrows fade in on hover with a mouse; on touch screens they are always there */}
-                      <span className="flex flex-col pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 group-focus-within/row:opacity-100 transition-opacity">
+                      {/* On touch screens the arrows are always there, beside the grip, with
+                          40px targets on phones. With a mouse they wait in the margin to the
+                          left and show on hover or focus, so rows don't start with a blank gap. */}
+                      <span className="flex flex-col transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 group-focus-within/row:opacity-100 sm:pointer-fine:absolute sm:pointer-fine:inset-y-0 sm:pointer-fine:right-full sm:pointer-fine:justify-center">
                         <button
                           type="button"
                           onClick={() => move(slug, -1)}
                           disabled={boardIndex === 0}
                           aria-label={`Move ${name} up`}
-                          className="grid h-6 w-8 sm:h-4 sm:w-7 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0"
+                          className="relative grid h-8 w-8 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0 max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-top-2 max-sm:before:bottom-0 sm:h-6 sm:pointer-fine:h-4 sm:pointer-fine:w-6"
                         >
                           <ChevronIcon dir="up" className="size-3.5" />
                         </button>
@@ -2036,7 +2045,7 @@ export default function WebsitePage() {
                           onClick={() => move(slug, 1)}
                           disabled={boardIndex === manifest.board.length - 1}
                           aria-label={`Move ${name} down`}
-                          className="grid h-6 w-8 sm:h-4 sm:w-7 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0"
+                          className="relative grid h-8 w-8 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0 max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:top-0 max-sm:before:-bottom-2 sm:h-6 sm:pointer-fine:h-4 sm:pointer-fine:w-6"
                         >
                           <ChevronIcon dir="down" className="size-3.5" />
                         </button>
@@ -2099,7 +2108,10 @@ export default function WebsitePage() {
                 </div>
 
                 {isOpen && (
-                  <div id={`panel-${slug}`} className={`pr-1 pb-4 pt-1 ${reorderable ? "sm:pl-[60px]" : "sm:pl-9"}`}>
+                  <div
+                    id={`panel-${slug}`}
+                    className={`pr-1 pb-4 pt-1 ${reorderable ? "sm:pl-8 sm:pointer-coarse:pl-16" : "sm:pl-9"}`}
+                  >
                     {/* the details exactly as the public profile shows them */}
                     {draft ? (
                       <form
@@ -2198,7 +2210,7 @@ export default function WebsitePage() {
                         <button
                           type="button"
                           onClick={() => startEditing(slug, m)}
-                          className="rounded text-[12px] text-neutral-500 underline underline-offset-2 hover:text-nice-black"
+                          className="relative rounded text-[12px] text-neutral-500 underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-inset-y-3"
                         >
                           Edit details
                         </button>
@@ -2212,7 +2224,7 @@ export default function WebsitePage() {
                           target="_blank"
                           rel="noreferrer"
                           title="Their profile as it is on the site now. Changes show after publishing."
-                          className="inline-flex items-center gap-1 rounded-md text-[12px] text-neutral-500 hover:text-nice-black"
+                          className="relative inline-flex items-center gap-1 rounded-md text-[12px] text-neutral-500 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
                         >
                           nicepeople.au/{slug}
                           <ExternalIcon />
@@ -2349,11 +2361,13 @@ export default function WebsitePage() {
                             <div className="absolute inset-0 flex items-center justify-center">
                               {up.failed ? (
                                 <button
+                                  type="button"
                                   onClick={() => retryPending(up.id)}
                                   title={`${up.file.name} did not upload`}
-                                  className="rounded bg-white/90 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-white"
+                                  aria-label={`Try ${up.file.name} again`}
+                                  className="btn btn-secondary btn-sm px-2.5 text-red-600"
                                 >
-                                  try again
+                                  Retry
                                 </button>
                               ) : (
                                 <span className="w-5 h-5 rounded-full border-2 border-neutral-300 border-t-neutral-700 animate-spin" />
@@ -2361,10 +2375,11 @@ export default function WebsitePage() {
                             </div>
                             {up.failed && (
                               <button
+                                type="button"
                                 onClick={() => discardPending(up.id)}
                                 aria-label={`Discard ${up.file.name}`}
                                 title="Discard this photo"
-                                className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border border-neutral-200 bg-white text-neutral-500 hover:border-neutral-400 hover:text-nice-black before:absolute before:-inset-1.5"
+                                className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border border-neutral-200 bg-white text-neutral-500 hover:border-neutral-400 hover:text-nice-black before:absolute before:-inset-2"
                               >
                                 <CrossIcon className="size-3" />
                               </button>
