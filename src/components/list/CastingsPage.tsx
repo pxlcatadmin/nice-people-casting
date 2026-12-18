@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Menu } from "@/components/ui/Menu";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { CastingCard } from "./CastingCard";
@@ -21,7 +23,8 @@ type Job = ListJob;
  * What the page is showing. Only a 401 from the server ever shows the sign-in.
  * "checking": the server didn't see the admin cookie. It is SameSite=Strict, so it
  * isn't sent when you arrive from a link in an email or Slack, but this page's own
- * requests do carry it. One quick check decides between the list and the sign-in.
+ * requests do carry it. One quick check (no database work) decides between the
+ * list and the sign-in.
  */
 type Phase = "checking" | "signed-out" | "loading" | "error" | "ready";
 
@@ -32,6 +35,14 @@ type Phase = "checking" | "signed-out" | "loading" | "error" | "ready";
 let cachedJobs: Job[] | null = null;
 
 class SignedOutError extends Error {}
+
+/** True if the admin cookie is good, false if not; throws if the check couldn't be made. */
+async function checkSignedIn(): Promise<boolean> {
+  const res = await fetch("/api/admin", { cache: "no-store" });
+  if (!res.ok) throw new Error(`GET /api/admin ${res.status}`);
+  const data = await res.json();
+  return data?.signedIn === true;
+}
 
 function fetchJobList(): Promise<Job[]> {
   return fetch("/api/admin/jobs?stats=1", { cache: "no-store" }).then((res) => {
@@ -168,18 +179,33 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   }, []);
 
   useEffect(() => {
-    if (signedIn || !next) {
+    if (signedIn) {
       fetchJobs();
       return;
     }
-    // Not seen as signed in, with somewhere to go afterwards: if the cookie turns
-    // out to be fine, go straight there.
-    fetchJobList()
-      .then(() => router.replace(next))
+    // The server didn't see the cookie: check quickly, then show the list (or go
+    // straight to `next`), or the sign-in.
+    let cancelled = false;
+    checkSignedIn()
+      .then((ok) => {
+        if (cancelled) return;
+        if (!ok) setPhase("signed-out");
+        else if (next) router.replace(next);
+        else {
+          setPhase("loading");
+          fetchJobs();
+        }
+      })
       .catch((err) => {
-        if (!(err instanceof SignedOutError)) console.warn("Couldn't check sign-in:", err);
-        setPhase(err instanceof SignedOutError ? "signed-out" : "error");
+        if (cancelled) return;
+        console.warn("Couldn't check sign-in:", err);
+        // Let the list load decide (it shows the sign-in on a 401, or Try again).
+        setPhase("loading");
+        fetchJobs();
       });
+    return () => {
+      cancelled = true;
+    };
   }, [signedIn, next, router, fetchJobs]);
 
   // Back from a casting: put the list where it was.
@@ -386,14 +412,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     return <LoginForm onSignedIn={handleSignedIn} />;
   }
   if (phase === "checking") {
-    // Same spot as the sign-in's logo, so nothing jumps whichever screen follows.
-    return (
-      <main id="main" className="flex min-h-dvh flex-col items-center justify-center bg-white px-6 pb-[10vh]">
-        <p role="status" className="sr-only">
-          Checking you&apos;re signed in…
-        </p>
-      </main>
-    );
+    return <CheckingScreen />;
   }
 
   const showToolbar = phase === "ready" && jobs.length > 1;
@@ -646,6 +665,24 @@ function LinkModal({ job, onClose }: { job: Job; onClose: () => void }) {
         className="field"
       />
     </Modal>
+  );
+}
+
+/**
+ * While we check the sign-in: the logo where the sign-in puts it, so nothing jumps
+ * if that's what follows, and a small spinner if the check takes a moment.
+ */
+function CheckingScreen() {
+  return (
+    <main id="main" className="flex min-h-dvh flex-col items-center justify-center bg-white px-6 pb-[10vh]">
+      <Image src="/nice-people-logo.png" alt="Nice People" width={108} height={48} className="mb-8" unoptimized priority />
+      {/* Same height as the sign-in form, so the logo sits in the same place. */}
+      <div className="flex h-[108px] w-full max-w-sm items-start justify-center pt-3.5 text-neutral-500">
+        <span className="animate-[fadeImage_200ms_ease-out_600ms_both]">
+          <Spinner label="Checking you're signed in…" />
+        </span>
+      </div>
+    </main>
   );
 }
 

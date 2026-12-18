@@ -8,6 +8,18 @@ function samePassword(given: string, expected: string) {
   return timingSafeEqual(a, b);
 }
 
+/**
+ * Am I signed in? A quick check with no database work. The castings page uses it
+ * when the server couldn't see the cookie (it isn't sent when you arrive from a
+ * link in an email or Slack), to decide between the list and the sign-in.
+ */
+export async function GET(request: NextRequest) {
+  const expected = process.env.ADMIN_PASSWORD;
+  const signedIn = !!expected && request.cookies.get("admin_auth")?.value === expected;
+  // Always 200: being signed out is an answer, not an error (and keeps the console clean).
+  return NextResponse.json({ signedIn }, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function POST(request: NextRequest) {
   const expected = process.env.ADMIN_PASSWORD;
   // Fail closed: without a password set, nobody can sign in.
