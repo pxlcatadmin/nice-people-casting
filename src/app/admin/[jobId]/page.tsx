@@ -21,8 +21,25 @@ async function castingIsMissing(jobId: string) {
   return !data;
 }
 
-export default async function Page({ params }: { params: Promise<{ jobId: string }> }) {
+/**
+ * Shows nothing. If the casting certainly isn't there, it turns the page into
+ * the 404 (not-found.tsx). It sits next to the page instead of wrapping it, so
+ * the page renders straight away: making the page wait on the database first
+ * meant its server render often failed when other requests came in at the
+ * same time ("useToast must be used inside <UIProvider>"), and it fell back to
+ * rendering in the browser.
+ */
+async function MissingCastingCheck({ params }: { params: Promise<{ jobId: string }> }) {
   const { jobId } = await params;
   if (await castingIsMissing(jobId)) notFound();
-  return <JobReviewPage />;
+  return null;
+}
+
+export default function Page({ params }: { params: Promise<{ jobId: string }> }) {
+  return (
+    <>
+      <JobReviewPage />
+      <MissingCastingCheck params={params} />
+    </>
+  );
 }
