@@ -60,3 +60,15 @@ export function useDialogSession() {
 export function useMenuOpen() {
   return useSyncExternalStore(subscribe, () => menus > 0, () => false);
 }
+
+/* Anything else modal laid over the page that doesn't report itself (the client page's
+   full-screen photos): it's added straight to <body>, so watch that. */
+function subscribeBody(listener: () => void) {
+  const observer = new MutationObserver(listener);
+  observer.observe(document.body, { childList: true });
+  return () => observer.disconnect();
+}
+
+export function useModalOnScreen() {
+  return useSyncExternalStore(subscribeBody, () => document.querySelector('[aria-modal="true"]') !== null, () => false);
+}

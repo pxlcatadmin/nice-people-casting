@@ -145,8 +145,9 @@ dialog's Save or a menu item never lands on an Undo. A toast that was showing wh
 menu opened waits behind it with its timer held, so the Undo is still there when it closes.
 A toast raised while a dialog is open (the dialog's own "Copied", "Couldn't save") shows above
 the dialog instead: at the top of the screen on phones, at the bottom on a computer.
-`Modal` and `Menu` take care of this themselves; anything else drawn over the page calls
-`useOverlay("dialog", open)` from `overlays.ts`.
+`Modal` and `Menu` take care of this themselves. Anything else with `aria-modal="true"` added
+to `<body>` (the client page's full-screen photos) holds the toasts too; to also show its own
+toasts above it, it calls `useOverlay("dialog", open)` from `overlays.ts`.
 
 ### Confirmations: `useConfirm()`
 

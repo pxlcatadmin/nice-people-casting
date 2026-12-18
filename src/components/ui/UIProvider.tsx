@@ -13,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { Modal } from "./Modal";
-import { currentDialogSession, useDialogSession, useMenuOpen } from "./overlays";
+import { currentDialogSession, useDialogSession, useMenuOpen, useModalOnScreen } from "./overlays";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -233,6 +233,7 @@ const LANE = "pointer-events-none fixed inset-x-0 flex flex-col items-center gap
 function ToastRegion({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
   const dialog = useDialogSession();
   const menuOpen = useMenuOpen();
+  const modalOnScreen = useModalOnScreen();
   const ofDialog = (t: ToastItem) => dialog !== 0 && t.session === dialog;
   const onPage = toasts.filter((t) => !ofDialog(t));
   const inDialog = toasts.filter(ofDialog);
@@ -251,7 +252,7 @@ function ToastRegion({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (i
         className={`${LANE} z-40 motion-safe:transition-[bottom] motion-safe:duration-200`}
       >
         {onPage.map((t) => (
-          <Toast key={t.id} item={t} held={dialog !== 0 || menuOpen} onDismiss={() => onDismiss(t.id)} />
+          <Toast key={t.id} item={t} held={dialog !== 0 || menuOpen || modalOnScreen} onDismiss={() => onDismiss(t.id)} />
         ))}
       </div>
       {/* Raised while a dialog is open (its "Copied", "Couldn't save"): above the dialog, where it
