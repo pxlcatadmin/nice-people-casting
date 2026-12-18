@@ -4,7 +4,8 @@ import type { MouseEvent } from "react";
 
 /**
  * The sticky bar on the public application and registration form:
- * the logo on the left (a link back to the castings), one segment per step on the right.
+ * the logo on the left (a link back to the castings, or to nicepeople.au on a
+ * registration link), one segment per step on the right.
  * While the casting loads, pass total={0} for an empty bar.
  *
  * The segments share the space that's left, up to 32px each, so 7, 8 or 9 steps
@@ -15,6 +16,7 @@ export function FormHeader({
   total,
   stepName,
   logoHref = "/castings",
+  logoLabel = "Nice People: see all castings",
   onLogoClick,
 }: {
   step: number;
@@ -22,6 +24,8 @@ export function FormHeader({
   /** Read out with the progress, e.g. "Digitals". */
   stepName?: string;
   logoHref?: string;
+  /** What the logo link says to screen readers; match it to logoHref. */
+  logoLabel?: string;
   onLogoClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   return (
@@ -30,7 +34,7 @@ export function FormHeader({
         <Link
           href={logoHref}
           onClick={onLogoClick}
-          aria-label="Nice People: see all castings"
+          aria-label={logoLabel}
           className="shrink-0 rounded-md"
         >
           <Image src="/nice-people-logo.png" alt="" width={81} height={36} unoptimized priority />

@@ -1418,7 +1418,10 @@ export default function SubmissionForm() {
         step={step}
         total={TOTAL_STEPS}
         stepName={STEP_TITLES[currentStepName]}
-        logoHref={backLink?.href.startsWith("/") ? backLink.href : "/castings"}
+        // Registration links are private: the logo goes to nicepeople.au, as it
+        // does on the registered and finished pages, not to the castings board.
+        logoHref={isRegistration ? "https://nicepeople.au" : backLink?.href.startsWith("/") ? backLink.href : "/castings"}
+        logoLabel={isRegistration ? "Nice People: visit nicepeople.au" : undefined}
         onLogoClick={guardLeave}
       />
 
