@@ -1,319 +1,309 @@
 "use client";
 
-import type { AssetConfig, FieldConfig } from "./assetConfig";
+import { useId, useState, type ReactNode } from "react";
+import { PHOTO_LIMIT, type AssetConfig, type FieldConfig } from "./assetConfig";
 
-function Toggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className={`w-9 h-5 rounded-full transition-colors relative flex-shrink-0 ${
-        on ? "bg-nice-black" : "bg-gray-200"
-      }`}
-    >
-      <div
-        className={`w-4 h-4 bg-white rounded-full absolute top-0.5 transition-transform ${
-          on ? "translate-x-4" : "translate-x-0.5"
-        }`}
-      />
-    </button>
-  );
-}
+/* ------------------------------------------------------------------ */
+/* Controls                                                            */
+/* ------------------------------------------------------------------ */
 
-function FieldToggle({ label, field, onToggle, onRequiredToggle }: { label: string; field: FieldConfig; onToggle: () => void; onRequiredToggle: () => void }) {
-  return (
-    <div className="flex items-center justify-between py-1.5">
-      <span className={`text-xs ${field.enabled ? "text-gray-500" : "text-gray-300"}`}>{label}</span>
-      <div className="flex items-center gap-2.5">
-        {field.enabled && (
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={field.required}
-              onChange={onRequiredToggle}
-              className="rounded w-3 h-3"
-            />
-            <span className="text-[10px] text-gray-400">Req</span>
-          </label>
-        )}
-        <button
-          type="button"
-          onClick={onToggle}
-          className={`w-7 h-4 rounded-full transition-colors relative flex-shrink-0 ${
-            field.enabled ? "bg-nice-black" : "bg-gray-200"
-          }`}
-        >
-          <div
-            className={`w-3 h-3 bg-white rounded-full absolute top-0.5 transition-transform ${
-              field.enabled ? "translate-x-3" : "translate-x-0.5"
-            }`}
-          />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-export function AssetConfigEditor({
-  config,
+/**
+ * An on/off switch: a real checkbox (role="switch") inside a label, so the whole
+ * row toggles it, Space works, and screen readers hear "Phone, switch, on".
+ */
+function Switch({
+  checked,
   onChange,
+  children,
+  strong,
 }: {
-  config: AssetConfig;
-  onChange: (config: AssetConfig) => void;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+  strong?: boolean;
 }) {
   return (
-    <div className="border-t border-nice-border pt-4 space-y-4">
-      {/* About You fields */}
-      <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-3">About You fields</h3>
-        <div className="p-3 rounded-lg border border-nice-border space-y-1">
-          <p className="text-xs text-gray-400 mb-2">Name and email are always required</p>
-          <FieldToggle
-            label="Phone"
-            field={config.about.fields.phone}
-            onToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, phone: { ...config.about.fields.phone, enabled: !config.about.fields.phone.enabled } } } })}
-            onRequiredToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, phone: { ...config.about.fields.phone, required: !config.about.fields.phone.required } } } })}
-          />
-          <FieldToggle
-            label="Instagram"
-            field={config.about.fields.instagram}
-            onToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, instagram: { ...config.about.fields.instagram, enabled: !config.about.fields.instagram.enabled } } } })}
-            onRequiredToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, instagram: { ...config.about.fields.instagram, required: !config.about.fields.instagram.required } } } })}
-          />
-          <FieldToggle
-            label="Date of birth"
-            field={config.about.fields.date_of_birth}
-            onToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, date_of_birth: { ...config.about.fields.date_of_birth, enabled: !config.about.fields.date_of_birth.enabled } } } })}
-            onRequiredToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, date_of_birth: { ...config.about.fields.date_of_birth, required: !config.about.fields.date_of_birth.required } } } })}
-          />
-          <FieldToggle
-            label="Gender"
-            field={config.about.fields.gender}
-            onToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, gender: { ...config.about.fields.gender, enabled: !config.about.fields.gender.enabled } } } })}
-            onRequiredToggle={() => onChange({ ...config, about: { ...config.about, fields: { ...config.about.fields, gender: { ...config.about.fields.gender, required: !config.about.fields.gender.required } } } })}
-          />
-        </div>
-      </div>
+    <label className="relative flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-3 sm:min-h-8">
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="peer sr-only"
+      />
+      <span
+        aria-hidden="true"
+        className="relative h-5 w-9 shrink-0 rounded-full bg-neutral-200 transition-colors after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:shadow-sm after:transition-transform after:content-[''] peer-checked:bg-nice-black peer-checked:after:translate-x-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-nice-black motion-reduce:transition-none motion-reduce:after:transition-none"
+      />
+      <span
+        className={`min-w-0 truncate text-sm ${strong ? "font-medium" : ""} ${
+          checked ? "text-nice-black" : "text-neutral-500"
+        }`}
+      >
+        {children}
+      </span>
+    </label>
+  );
+}
 
-      {/* Measurements */}
-      <div>
-        <h3 className="text-sm font-medium text-gray-700 mb-3">Form sections</h3>
-        <div className="space-y-3">
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center gap-2">
-              <Toggle
-                on={config.measurements.enabled}
-                onToggle={() => onChange({ ...config, measurements: { ...config.measurements, enabled: !config.measurements.enabled } })}
-              />
-              <span className="text-sm font-medium">Measurements</span>
-            </div>
-            {config.measurements.enabled && (
-              <div className="mt-2 pl-11 space-y-1">
-                <FieldToggle
-                  label="Height"
-                  field={config.measurements.fields.height_cm}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, height_cm: { ...config.measurements.fields.height_cm, enabled: !config.measurements.fields.height_cm.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, height_cm: { ...config.measurements.fields.height_cm, required: !config.measurements.fields.height_cm.required } } } })}
-                />
-                <FieldToggle
-                  label="Bust"
-                  field={config.measurements.fields.bust_cm}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, bust_cm: { ...config.measurements.fields.bust_cm, enabled: !config.measurements.fields.bust_cm.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, bust_cm: { ...config.measurements.fields.bust_cm, required: !config.measurements.fields.bust_cm.required } } } })}
-                />
-                <FieldToggle
-                  label="Waist"
-                  field={config.measurements.fields.waist_cm}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, waist_cm: { ...config.measurements.fields.waist_cm, enabled: !config.measurements.fields.waist_cm.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, waist_cm: { ...config.measurements.fields.waist_cm, required: !config.measurements.fields.waist_cm.required } } } })}
-                />
-                <FieldToggle
-                  label="Hips"
-                  field={config.measurements.fields.hips_cm}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, hips_cm: { ...config.measurements.fields.hips_cm, enabled: !config.measurements.fields.hips_cm.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, hips_cm: { ...config.measurements.fields.hips_cm, required: !config.measurements.fields.hips_cm.required } } } })}
-                />
-                <FieldToggle
-                  label="Shoe size"
-                  field={config.measurements.fields.shoe_size}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, shoe_size: { ...config.measurements.fields.shoe_size, enabled: !config.measurements.fields.shoe_size.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, shoe_size: { ...config.measurements.fields.shoe_size, required: !config.measurements.fields.shoe_size.required } } } })}
-                />
-                <FieldToggle
-                  label="Hair colour"
-                  field={config.measurements.fields.hair_color}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, hair_color: { ...config.measurements.fields.hair_color, enabled: !config.measurements.fields.hair_color.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, hair_color: { ...config.measurements.fields.hair_color, required: !config.measurements.fields.hair_color.required } } } })}
-                />
-                <FieldToggle
-                  label="Eye colour"
-                  field={config.measurements.fields.eye_color}
-                  onToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, eye_color: { ...config.measurements.fields.eye_color, enabled: !config.measurements.fields.eye_color.enabled } } } })}
-                  onRequiredToggle={() => onChange({ ...config, measurements: { ...config.measurements, fields: { ...config.measurements.fields, eye_color: { ...config.measurements.fields.eye_color, required: !config.measurements.fields.eye_color.required } } } })}
-                />
-              </div>
-            )}
-          </div>
+function RequiredBox({ checked, onChange, what }: { checked: boolean; onChange: (v: boolean) => void; what: string }) {
+  return (
+    <label className="flex min-h-10 shrink-0 cursor-pointer items-center gap-2 pl-2 text-[13px] text-neutral-600 sm:min-h-8">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        aria-label={`${what} required`}
+        className="size-4 cursor-pointer rounded accent-nice-black"
+      />
+      Required
+    </label>
+  );
+}
 
-          {/* Digis */}
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Toggle
-                  on={config.digis.enabled}
-                  onToggle={() => onChange({ ...config, digis: { ...config.digis, enabled: !config.digis.enabled } })}
-                />
-                <span className="text-sm font-medium">Digitals</span>
-              </div>
-              {config.digis.enabled && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={config.digis.required}
-                    onChange={(e) => onChange({ ...config, digis: { ...config.digis, required: e.target.checked } })}
-                    className="rounded"
-                  />
-                  <span className="text-xs text-gray-500">Required</span>
-                </label>
-              )}
-            </div>
-            {config.digis.enabled && (
-              <div className="flex gap-3 mt-2 pl-11">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-gray-400">Min</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={config.digis.min}
-                    onChange={(e) => onChange({ ...config, digis: { ...config.digis, min: parseInt(e.target.value) || 1 } })}
-                    className="w-14 px-2 py-1 rounded border border-nice-border text-xs text-center focus:outline-none"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-gray-400">Max</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={config.digis.max}
-                    onChange={(e) => onChange({ ...config, digis: { ...config.digis, max: parseInt(e.target.value) || 8 } })}
-                    className="w-14 px-2 py-1 rounded border border-nice-border text-xs text-center focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+/**
+ * A small whole-number box. What you type stays as typed (even empty) until you
+ * leave the field; then it's kept between the limits, or put back if it isn't a number.
+ */
+function CountInput({ label, value, onChange, invalid }: { label: string; value: number; onChange: (n: number) => void; invalid?: boolean }) {
+  const id = useId();
+  const [draft, setDraft] = useState(String(value));
+  const [shown, setShown] = useState(value);
+  if (value !== shown) {
+    // The value changed from outside (e.g. Clear form): show it.
+    setShown(value);
+    setDraft(String(value));
+  }
 
-          {/* Portfolio */}
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Toggle
-                  on={config.portfolio.enabled}
-                  onToggle={() => onChange({ ...config, portfolio: { ...config.portfolio, enabled: !config.portfolio.enabled } })}
-                />
-                <span className="text-sm font-medium">Portfolio</span>
-              </div>
-              {config.portfolio.enabled && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={config.portfolio.required}
-                    onChange={(e) => onChange({ ...config, portfolio: { ...config.portfolio, required: e.target.checked } })}
-                    className="rounded"
-                  />
-                  <span className="text-xs text-gray-500">Required</span>
-                </label>
-              )}
-            </div>
-            {config.portfolio.enabled && (
-              <div className="flex gap-3 mt-2 pl-11">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-gray-400">Max</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={config.portfolio.max}
-                    onChange={(e) => onChange({ ...config, portfolio: { ...config.portfolio, max: parseInt(e.target.value) || 10 } })}
-                    className="w-14 px-2 py-1 rounded border border-nice-border text-xs text-center focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+  const clamp = (n: number) => Math.min(PHOTO_LIMIT.max, Math.max(PHOTO_LIMIT.min, n));
 
-          {/* Self Tape */}
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Toggle
-                  on={config.self_tape.enabled}
-                  onToggle={() => onChange({ ...config, self_tape: { ...config.self_tape, enabled: !config.self_tape.enabled } })}
-                />
-                <span className="text-sm font-medium">Self tape</span>
-              </div>
-              {config.self_tape.enabled && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={config.self_tape.required}
-                    onChange={(e) => onChange({ ...config, self_tape: { ...config.self_tape, required: e.target.checked } })}
-                    className="rounded"
-                  />
-                  <span className="text-xs text-gray-500">Required</span>
-                </label>
-              )}
-            </div>
-            {config.self_tape.enabled && (
-              <p className="text-xs text-gray-400 mt-2 pl-11">
-                Applicants will paste a link (YouTube, Vimeo, Google Drive, etc.)
-              </p>
-            )}
-          </div>
-
-          {/* Previous Work */}
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Toggle
-                  on={config.previous_work.enabled}
-                  onToggle={() => onChange({ ...config, previous_work: { ...config.previous_work, enabled: !config.previous_work.enabled } })}
-                />
-                <span className="text-sm font-medium">Previous work</span>
-              </div>
-              {config.previous_work.enabled && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={config.previous_work.required}
-                    onChange={(e) => onChange({ ...config, previous_work: { ...config.previous_work, required: e.target.checked } })}
-                    className="rounded"
-                  />
-                  <span className="text-xs text-gray-500">Required</span>
-                </label>
-              )}
-            </div>
-            {config.previous_work.enabled && (
-              <p className="text-xs text-gray-400 mt-2 pl-11">
-                Applicants paste links to examples of past work (one per line).
-              </p>
-            )}
-          </div>
-
-          {/* Experience */}
-          <div className="p-3 rounded-lg border border-nice-border">
-            <div className="flex items-center gap-2">
-              <Toggle
-                on={config.experience.enabled}
-                onToggle={() => onChange({ ...config, experience: { enabled: !config.experience.enabled } })}
-              />
-              <span className="text-sm font-medium">Experience</span>
-            </div>
-          </div>
-        </div>
-      </div>
+  return (
+    <div className="flex items-center gap-2">
+      <label htmlFor={id} className="text-[13px] text-neutral-600">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        autoComplete="off"
+        value={draft}
+        aria-invalid={invalid || undefined}
+        onChange={(e) => {
+          const raw = e.target.value.replace(/\D/g, "").slice(0, 2);
+          setDraft(raw);
+          const n = parseInt(raw, 10);
+          if (!Number.isNaN(n) && n >= PHOTO_LIMIT.min && n <= PHOTO_LIMIT.max) {
+            setShown(n);
+            onChange(n);
+          }
+        }}
+        onBlur={() => {
+          const n = parseInt(draft, 10);
+          const next = Number.isNaN(n) ? value : clamp(n);
+          setDraft(String(next));
+          if (next !== value) {
+            setShown(next);
+            onChange(next);
+          }
+        }}
+        className="field field-sm w-14 px-2 text-center tabular-nums"
+      />
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Layout pieces                                                       */
+/* ------------------------------------------------------------------ */
+
+function Section({ children }: { children: ReactNode }) {
+  return <div className="rounded-lg border border-nice-border px-3 py-1 sm:px-4 sm:py-2">{children}</div>;
+}
+
+function FieldRows({
+  fields,
+  labels,
+  onChange,
+}: {
+  fields: Record<string, FieldConfig>;
+  labels: Record<string, string>;
+  onChange: (key: string, field: FieldConfig) => void;
+}) {
+  return (
+    <ul>
+      {Object.entries(labels).map(([key, label]) => {
+        const field = fields[key];
+        return (
+          <li key={key} className="flex items-center justify-between gap-2">
+            <Switch checked={field.enabled} onChange={(enabled) => onChange(key, { ...field, enabled })}>
+              {label}
+            </Switch>
+            {field.enabled && (
+              <RequiredBox checked={field.required} what={label} onChange={(required) => onChange(key, { ...field, required })} />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const ABOUT_LABELS = { phone: "Phone", instagram: "Instagram", date_of_birth: "Date of birth", gender: "Gender" };
+const MEASUREMENT_LABELS = {
+  height_cm: "Height",
+  bust_cm: "Bust",
+  waist_cm: "Waist",
+  hips_cm: "Hips",
+  shoe_size: "Shoe size",
+  hair_color: "Hair colour",
+  eye_color: "Eye colour",
+};
+
+/** Indented detail under a section's switch (lines up with the label, not the switch). */
+function Detail({ children }: { children: ReactNode }) {
+  return <div className="pb-2 pl-12">{children}</div>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Editor                                                              */
+/* ------------------------------------------------------------------ */
+
+/** What the application form asks for. */
+export function AssetConfigEditor({ config, onChange }: { config: AssetConfig; onChange: (config: AssetConfig) => void }) {
+  const errorId = useId();
+  const { about, measurements, digis, portfolio, self_tape, previous_work, experience } = config;
+  const digisInvalid = digis.enabled && digis.min > digis.max;
+
+  return (
+    <fieldset className="space-y-5 border-t border-nice-border pt-5">
+      <legend className="sr-only">What the application form asks for</legend>
+
+      <div>
+        <h3 className="label">About you</h3>
+        <Section>
+          <p className="hint pt-2 pb-1">Name and email are always required.</p>
+          <FieldRows
+            fields={about.fields}
+            labels={ABOUT_LABELS}
+            onChange={(key, field) => onChange({ ...config, about: { fields: { ...about.fields, [key]: field } } })}
+          />
+        </Section>
+      </div>
+
+      <div>
+        <h3 className="label">Form sections</h3>
+        <div className="space-y-2">
+          <Section>
+            <Switch strong checked={measurements.enabled} onChange={(enabled) => onChange({ ...config, measurements: { ...measurements, enabled } })}>
+              Measurements
+            </Switch>
+            {measurements.enabled && (
+              <div className="pb-1 pl-12">
+                <FieldRows
+                  fields={measurements.fields}
+                  labels={MEASUREMENT_LABELS}
+                  onChange={(key, field) =>
+                    onChange({ ...config, measurements: { ...measurements, fields: { ...measurements.fields, [key]: field } } })
+                  }
+                />
+              </div>
+            )}
+          </Section>
+
+          <Section>
+            <div className="flex items-center justify-between gap-2">
+              <Switch strong checked={digis.enabled} onChange={(enabled) => onChange({ ...config, digis: { ...digis, enabled } })}>
+                Digitals
+              </Switch>
+              {digis.enabled && (
+                <RequiredBox checked={digis.required} what="Digitals" onChange={(required) => onChange({ ...config, digis: { ...digis, required } })} />
+              )}
+            </div>
+            {digis.enabled && (
+              <Detail>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2" aria-describedby={digisInvalid ? errorId : undefined}>
+                  <CountInput label="Min" value={digis.min} invalid={digisInvalid} onChange={(min) => onChange({ ...config, digis: { ...digis, min } })} />
+                  <CountInput label="Max" value={digis.max} invalid={digisInvalid} onChange={(max) => onChange({ ...config, digis: { ...digis, max } })} />
+                </div>
+                {digisInvalid ? (
+                  <p id={errorId} role="alert" className="error-text mt-1.5 text-[13px]">
+                    The minimum can&apos;t be more than the maximum.
+                  </p>
+                ) : (
+                  <p className="hint mt-1.5">
+                    {digis.required ? `Applicants upload ${digis.min} to ${digis.max} photos.` : `Optional, up to ${digis.max} photos.`}
+                  </p>
+                )}
+              </Detail>
+            )}
+          </Section>
+
+          <Section>
+            <div className="flex items-center justify-between gap-2">
+              <Switch strong checked={portfolio.enabled} onChange={(enabled) => onChange({ ...config, portfolio: { ...portfolio, enabled } })}>
+                Portfolio
+              </Switch>
+              {portfolio.enabled && (
+                <RequiredBox checked={portfolio.required} what="Portfolio" onChange={(required) => onChange({ ...config, portfolio: { ...portfolio, required } })} />
+              )}
+            </div>
+            {portfolio.enabled && (
+              <Detail>
+                <CountInput label="Max" value={portfolio.max} onChange={(max) => onChange({ ...config, portfolio: { ...portfolio, max } })} />
+              </Detail>
+            )}
+          </Section>
+
+          <Section>
+            <div className="flex items-center justify-between gap-2">
+              <Switch strong checked={self_tape.enabled} onChange={(enabled) => onChange({ ...config, self_tape: { ...self_tape, enabled } })}>
+                Self tape
+              </Switch>
+              {self_tape.enabled && (
+                <RequiredBox checked={self_tape.required} what="Self tape" onChange={(required) => onChange({ ...config, self_tape: { ...self_tape, required } })} />
+              )}
+            </div>
+            {self_tape.enabled && (
+              <Detail>
+                <p className="hint">Applicants paste a link (YouTube, Vimeo, Google Drive and so on).</p>
+              </Detail>
+            )}
+          </Section>
+
+          <Section>
+            <div className="flex items-center justify-between gap-2">
+              <Switch strong checked={previous_work.enabled} onChange={(enabled) => onChange({ ...config, previous_work: { ...previous_work, enabled } })}>
+                Previous work
+              </Switch>
+              {previous_work.enabled && (
+                <RequiredBox
+                  checked={previous_work.required}
+                  what="Previous work"
+                  onChange={(required) => onChange({ ...config, previous_work: { ...previous_work, required } })}
+                />
+              )}
+            </div>
+            {previous_work.enabled && (
+              <Detail>
+                <p className="hint">Applicants paste links to past work, one per line.</p>
+              </Detail>
+            )}
+          </Section>
+
+          <Section>
+            <Switch strong checked={experience.enabled} onChange={(enabled) => onChange({ ...config, experience: { enabled } })}>
+              Experience
+            </Switch>
+            {experience.enabled && (
+              <Detail>
+                <p className="hint">Applicants say how much experience they have and can add a note.</p>
+              </Detail>
+            )}
+          </Section>
+        </div>
+      </div>
+    </fieldset>
   );
 }

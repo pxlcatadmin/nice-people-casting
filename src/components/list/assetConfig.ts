@@ -97,3 +97,26 @@ export function mergeConfig(raw: unknown): AssetConfig {
     experience: { enabled: (r.experience as { enabled?: boolean } | undefined)?.enabled ?? true },
   };
 }
+
+/** Photo counts the form can ask for. */
+export const PHOTO_LIMIT = { min: 1, max: 20 };
+
+/**
+ * Why this config can't be saved, in words for the admin, or null if it's fine.
+ * Used by the casting dialogs (to block Save) and the jobs API (to refuse bad data),
+ * so a casting can never ask for more photos than it accepts.
+ */
+export function assetConfigError(config: AssetConfig): string | null {
+  const inRange = (n: unknown) => Number.isInteger(n) && (n as number) >= PHOTO_LIMIT.min && (n as number) <= PHOTO_LIMIT.max;
+  const { digis, portfolio } = config;
+  if (digis.enabled) {
+    if (!inRange(digis.min) || !inRange(digis.max)) {
+      return `Digitals: choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
+    }
+    if (digis.min > digis.max) return "Digitals: the minimum can't be more than the maximum.";
+  }
+  if (portfolio.enabled && !inRange(portfolio.max)) {
+    return `Portfolio: choose between ${PHOTO_LIMIT.min} and ${PHOTO_LIMIT.max} photos.`;
+  }
+  return null;
+}

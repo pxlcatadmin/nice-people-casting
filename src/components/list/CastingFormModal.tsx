@@ -6,7 +6,7 @@ import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm } from "@/components/ui/UIProvider";
 import { AssetConfigEditor } from "./AssetConfigEditor";
-import { DEFAULT_ASSET_CONFIG, mergeConfig, type AssetConfig } from "./assetConfig";
+import { DEFAULT_ASSET_CONFIG, assetConfigError, mergeConfig, type AssetConfig } from "./assetConfig";
 import type { ListJob } from "./types";
 
 export type CastingType = "casting" | "registration";
@@ -41,6 +41,13 @@ async function errorMessage(res: Response, fallback: string) {
   const data = await res.json().catch(() => null);
   if (res.status !== 400) console.warn(`Request failed (${res.status}):`, data?.error ?? data);
   return res.status === 400 && typeof data?.error === "string" ? data.error : fallback;
+}
+
+/** Puts the cursor in the first field marked invalid inside the form, scrolling it into view. */
+function focusFirstInvalid(formId: string) {
+  const el = document.getElementById(formId)?.querySelector<HTMLElement>('[aria-invalid="true"]');
+  el?.focus();
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 // Top-aligned on desktop and a steady full-height sheet on phones, so switching
@@ -87,6 +94,12 @@ export function NewCastingModal({
     if (!draft.title.trim()) {
       setTitleError(isReg ? "Add the person's name." : "Give the casting a title.");
       titleRef.current?.focus();
+      return;
+    }
+    const configProblem = isReg ? null : assetConfigError(draft.config);
+    if (configProblem) {
+      setError(configProblem);
+      focusFirstInvalid(formId);
       return;
     }
     setCreating(true);
@@ -193,7 +206,13 @@ export function NewCastingModal({
               file={draft.briefFile}
               onFile={(briefFile) => patch({ briefFile })}
             />
-            <AssetConfigEditor config={draft.config} onChange={(config) => patch({ config })} />
+            <AssetConfigEditor
+              config={draft.config}
+              onChange={(config) => {
+                patch({ config });
+                if (error && !assetConfigError(config)) setError("");
+              }}
+            />
           </>
         )}
       </form>
@@ -267,6 +286,12 @@ export function EditCastingModal({
     if (!title.trim()) {
       setTitleError("Give the casting a title.");
       titleRef.current?.focus();
+      return;
+    }
+    const configProblem = assetConfigError(config);
+    if (configProblem) {
+      setError(configProblem);
+      focusFirstInvalid(formId);
       return;
     }
     setSaving(true);
@@ -345,7 +370,13 @@ export function EditCastingModal({
           onRemoveCurrent={() => setRemoveBrief(true)}
           removed={removeBrief}
         />
-        <AssetConfigEditor config={config} onChange={setConfig} />
+        <AssetConfigEditor
+          config={config}
+          onChange={(next) => {
+            setConfig(next);
+            if (error && !assetConfigError(next)) setError("");
+          }}
+        />
       </form>
     </Modal>
   );
