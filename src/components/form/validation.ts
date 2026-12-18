@@ -53,11 +53,12 @@ const MEASUREMENT_HINT: Record<string, string> = {
 
 /**
  * "172 cm" becomes "172" and "65kg" becomes "65". The label already gives the
- * unit, so a typed one is dropped rather than treated as a mistake.
+ * unit, so a typed one is dropped rather than treated as a mistake. A decimal
+ * comma, as some phone keypads type it, becomes a point: "65,5" is saved as "65.5".
  */
 export function withoutUnit(key: string, value: string) {
   const unit = key === "weight" ? /\s*kgs?\.?$/i : /\s*cms?\.?$/i;
-  return value.trim().replace(unit, "");
+  return value.trim().replace(unit, "").replace(/^(\d+),(\d+)$/, "$1.$2");
 }
 
 /** null when fine, otherwise what to say. Empty is fine here; required is checked separately. */
