@@ -596,10 +596,12 @@ export default function WebsitePage() {
    * Save one change through the queue. If it fails, say so where it can be
    * seen (a toast at the bottom, not a banner off the top of the page), mark
    * the row it belongs to, and put the screen back to what is really saved.
+   * `replaces` is the toast that announced the change ("X hidden · Undo"): it
+   * goes when the failure shows, so the two don't contradict each other.
    */
   const save = (
     body: Record<string, unknown>,
-    opts: { failed: string; slug?: string; retry?: () => void }
+    opts: { failed: string; slug?: string; retry?: () => void; replaces?: number }
   ) =>
     enqueueWrite(async () => {
       const r = await sendPatch(body);
@@ -607,6 +609,7 @@ export default function WebsitePage() {
         noteWrite(r.manifest);
         return r;
       }
+      if (opts.replaces !== undefined) toast.dismiss(opts.replaces);
       toast(`${opts.failed} ${r.message}`, {
         tone: "error",
         ...(opts.retry ? { action: { label: "Retry", onClick: opts.retry } } : {}),
@@ -793,8 +796,8 @@ export default function WebsitePage() {
     hiddenHere.current.set(n.name.trim().toLowerCase(), { signing: n, at });
     setNewSignings((cur) => cur.filter((x) => x.id !== n.id));
     applyLocal((m) => ({ ...m, dismissed: [...(m.dismissed || []).filter((d) => d !== n.name), n.name] }));
-    toast(`${n.name} hidden`, { action: { label: "Undo", onClick: () => void showSigning(n.name) } });
-    await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.` });
+    const hidden = toast(`${n.name} hidden`, { action: { label: "Undo", onClick: () => void showSigning(n.name) } });
+    await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.`, replaces: hidden });
     reloadWhenIdle(true); // saved or not, the list then shows what's really there
   };
 
