@@ -8,6 +8,8 @@ const MAX_NOTE_LENGTH = 2000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // "No rows" from .single(); anything else is a real failure, not a missing link.
 const NO_ROWS = "PGRST116";
+// A row for this person and link already exists (unique share_link_id, submission_id).
+const DUPLICATE = "23505";
 
 const serverError = () => NextResponse.json({ error: "server_error" }, { status: 500 });
 
@@ -16,7 +18,8 @@ const serverError = () => NextResponse.json({ error: "server_error" }, { status:
  *
  * Body: { submission_id, selected?, note? }. Only the fields that are sent are
  * written, so un-hearting someone keeps the note the client wrote about them,
- * and saving a note never changes whether they're picked.
+ * and saving a note never changes whether they're picked (a note for someone
+ * with no row yet is stored as not picked).
  *
  * Errors use short codes the page can act on: not_found, revoked, expired,
  * selections_off, not_on_shortlist, bad_request. Anything that goes wrong on
@@ -98,19 +101,47 @@ export async function POST(
     return NextResponse.json({ error: "not_on_shortlist" }, { status: 404 });
   }
 
-  // Upsert only what was sent. A new row gets the table defaults
-  // (selected true, empty note).
-  const row: Record<string, unknown> = { share_link_id: link.id, submission_id };
-  if (selected !== undefined) row.selected = selected;
-  if (note !== undefined) row.note = note.slice(0, MAX_NOTE_LENGTH);
+  const key = { share_link_id: link.id, submission_id };
+  const trimmedNote = note === undefined ? undefined : note.slice(0, MAX_NOTE_LENGTH);
 
-  const { data, error } = await supabase
+  if (selected !== undefined) {
+    // A pick (with or without a note): upsert only what was sent.
+    const row: Record<string, unknown> = { ...key, selected };
+    if (trimmedNote !== undefined) row.note = trimmedNote;
+    const { data, error } = await supabase
+      .from("client_selections")
+      .upsert(row, { onConflict: "share_link_id,submission_id" })
+      .select()
+      .single();
+    if (error) return serverError();
+    return NextResponse.json(data);
+  }
+
+  // A note on its own. The table default for a new row is "picked", so never
+  // let a note create one that way: a pick that failed must stay failed.
+  const updateNote = () =>
+    supabase
+      .from("client_selections")
+      .update({ note: trimmedNote })
+      .eq("share_link_id", link.id)
+      .eq("submission_id", submission_id)
+      .select();
+
+  const updated = await updateNote();
+  if (updated.error) return serverError();
+  if (updated.data && updated.data.length > 0) return NextResponse.json(updated.data[0]);
+
+  const inserted = await supabase
     .from("client_selections")
-    .upsert(row, { onConflict: "share_link_id,submission_id" })
+    .insert({ ...key, selected: false, note: trimmedNote })
     .select()
     .single();
+  if (!inserted.error) return NextResponse.json(inserted.data);
 
-  if (error) return serverError();
-
-  return NextResponse.json(data);
+  // A pick for this person landed in between: write the note onto it.
+  if (inserted.error.code === DUPLICATE) {
+    const retried = await updateNote();
+    if (!retried.error && retried.data && retried.data.length > 0) return NextResponse.json(retried.data[0]);
+  }
+  return serverError();
 }
