@@ -14,7 +14,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Nice People Casting",
+  title: {
+    default: "Nice People Casting",
+    template: "%s · Nice People",
+  },
   description: "Talent & casting agency",
   metadataBase: new URL("https://casting.nicepeople.au"),
   openGraph: {
@@ -36,9 +39,6 @@ export const metadata: Metadata = {
     title: "Nice People",
     description: "Talent & casting agency",
     images: ["/og-image.png"],
-  },
-  icons: {
-    icon: "/favicon.png",
   },
 };
 
