@@ -7,25 +7,31 @@
 export const ADMIN_SECTIONS = [
   { href: "/admin", label: "Castings", blurb: "Callouts and who applied" },
   { href: "/admin/website", label: "Website", blurb: "Who is on nicepeople.au, and their details" },
-  { href: "/admin/shoots", label: "Shoots", blurb: "Jobs, tests, agreements and deal memos" },
+  { href: "/admin/shoots", label: "Shoots", blurb: "Jobs, tests, agreements and deal memos", soon: true },
 ] as const;
 
 export function AdminNav({ current }: { current: string }) {
   return (
-    <nav className="flex items-center gap-1 text-[13px]">
+    <nav aria-label="Admin sections" className="flex items-center gap-1 text-[13px]">
       {ADMIN_SECTIONS.map((s) => {
         const active = s.href === current;
         return (
           <a
             key={s.href}
             href={s.href}
-            className={`px-2.5 py-1 rounded-md transition-colors ${
+            aria-current={active ? "page" : undefined}
+            // The ::before strip makes the tap target 40px tall on phones (32px on
+            // desktop) without making the tab itself look any bigger.
+            className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-2.5 py-1 leading-5 rounded-md transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 sm:before:-inset-y-0.5 ${
               active
                 ? "bg-neutral-100 text-neutral-900 font-medium"
                 : "text-neutral-400 hover:text-neutral-800 hover:bg-neutral-50"
             }`}
           >
             {s.label}
+            {"soon" in s && s.soon && (
+              <span className="text-[10px] font-medium uppercase tracking-wide text-neutral-400">soon</span>
+            )}
           </a>
         );
       })}

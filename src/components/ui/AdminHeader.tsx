@@ -1,0 +1,53 @@
+import Image from "next/image";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { AdminNav } from "@/components/AdminNav";
+
+const WIDTHS = {
+  "5xl": "max-w-5xl",
+  "6xl": "max-w-6xl",
+} as const;
+
+/**
+ * The one header for every admin page: logo (to /admin), the section tabs,
+ * and the page's own actions on the right. Sticky, so the tabs never move.
+ *
+ *   <AdminHeader current="/admin" actions={<button className="btn btn-primary btn-sm">+ New callout</button>} />
+ *   <AdminHeader current="/admin" width="6xl" subheader={<Breadcrumbs />} />
+ *
+ * Use the same width as the page body under it (5xl for lists, 6xl for photo pages).
+ * On phones the logo and tabs keep one row; actions drop to a second row if they don't fit.
+ */
+export function AdminHeader({
+  current,
+  width = "5xl",
+  actions,
+  subheader,
+}: {
+  /** The AdminNav section this page belongs to: "/admin", "/admin/website" or "/admin/shoots". */
+  current: string;
+  width?: keyof typeof WIDTHS;
+  /** Buttons on the right, e.g. "+ New callout" or "Publish". */
+  actions?: ReactNode;
+  /** An optional second row: breadcrumbs, a page toolbar. */
+  subheader?: ReactNode;
+}) {
+  return (
+    <header className="sticky top-0 z-30 border-b border-nice-border bg-white/90 backdrop-blur">
+      <div className={`mx-auto px-5 sm:px-6 ${WIDTHS[width]}`}>
+        <div className="flex min-h-14 flex-wrap items-center gap-x-4 sm:flex-nowrap">
+          <div className="flex h-14 min-w-0 items-center gap-3 sm:gap-5">
+            <Link href="/admin" className="shrink-0 rounded-md">
+              <Image src="/nice-people-logo.png" alt="Nice People" width={72} height={32} unoptimized priority />
+            </Link>
+            <AdminNav current={current} />
+          </div>
+          {actions && (
+            <div className="ml-auto flex shrink-0 items-center gap-2 py-1 sm:py-0">{actions}</div>
+          )}
+        </div>
+        {subheader && <div className="pb-3">{subheader}</div>}
+      </div>
+    </header>
+  );
+}

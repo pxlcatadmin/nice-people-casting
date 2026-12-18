@@ -1,0 +1,230 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+
+export type MenuItem =
+  | {
+      label: ReactNode;
+      onSelect: () => void;
+      danger?: boolean;
+      disabled?: boolean;
+      /** Small grey text on the right, e.g. a shortcut. */
+      hint?: ReactNode;
+    }
+  | "divider";
+
+export type MenuTriggerProps = {
+  ref: (node: HTMLElement | null) => void;
+  id: string;
+  type: "button";
+  onClick: () => void;
+  onKeyDown: (e: ReactKeyboardEvent) => void;
+  "aria-haspopup": "menu";
+  "aria-expanded": boolean;
+  "aria-controls": string | undefined;
+};
+
+type MenuProps = {
+  /** Render the button that opens the menu, spreading the props onto it:
+   *  trigger={(props) => <IconButton {...props} aria-label="More actions">⋮</IconButton>} */
+  trigger: (props: MenuTriggerProps) => ReactNode;
+  items: MenuItem[];
+  /** Line the menu up with the trigger's left edge (start) or right edge (end). */
+  align?: "start" | "end";
+  /** Accessible name for the list, e.g. "Actions for Summer Swim". */
+  label?: string;
+  className?: string;
+};
+
+const GAP = 4;
+const EDGE = 8;
+
+/**
+ * A dropdown of actions. Opens on click, closes on Escape, a click outside,
+ * choosing an item, or scrolling. Arrow keys move between items.
+ * It is fixed to the screen, so a card with overflow-hidden never clips it,
+ * and it opens upwards when there is no room below.
+ */
+export function Menu({ trigger, items, align = "end", label, className = "" }: MenuProps) {
+  const baseId = useId();
+  const triggerId = `${baseId}-trigger`;
+  const menuId = `${baseId}-menu`;
+  const [open, setOpen] = useState(false);
+  const [triggerEl, setTriggerEl] = useState<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const close = useCallback(
+    (focusTrigger: boolean) => {
+      setOpen(false);
+      if (focusTrigger) triggerEl?.focus({ preventScroll: true });
+    },
+    [triggerEl],
+  );
+
+  const enabledItems = () =>
+    menuRef.current
+      ? [...menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')]
+      : [];
+
+  // Position next to the trigger, flip up near the bottom, keep inside the screen,
+  // then focus the first item.
+  useLayoutEffect(() => {
+    if (!open || !triggerEl || !menuRef.current) return;
+    const menu = menuRef.current;
+    const r = triggerEl.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = window.innerHeight;
+    const w = menu.offsetWidth;
+    const h = menu.offsetHeight;
+
+    let left = align === "end" ? r.right - w : r.left;
+    left = Math.max(EDGE, Math.min(left, vw - w - EDGE));
+    let top = r.bottom + GAP;
+    if (top + h > vh - EDGE && r.top - GAP - h >= EDGE) top = r.top - GAP - h;
+    top = Math.max(EDGE, Math.min(top, vh - h - EDGE));
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    menu.style.visibility = "visible";
+    enabledItems()[0]?.focus({ preventScroll: true });
+  }, [open, triggerEl, align]);
+
+  // Close on outside press, resize, and any scroll that moves the trigger.
+  useEffect(() => {
+    if (!open) return;
+    const start = triggerEl?.getBoundingClientRect();
+    function onPointerDown(e: PointerEvent) {
+      const t = e.target as Node;
+      if (menuRef.current?.contains(t) || triggerEl?.contains(t)) return;
+      setOpen(false);
+    }
+    function onScroll(e: Event) {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
+      const now = triggerEl?.getBoundingClientRect();
+      if (start && now && Math.abs(now.top - start.top) < 2 && Math.abs(now.left - start.left) < 2) return;
+      setOpen(false);
+    }
+    function onResize() {
+      setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [open, triggerEl]);
+
+  function onTriggerKeyDown(e: ReactKeyboardEvent) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setOpen(true);
+    }
+  }
+
+  function onMenuKeyDown(e: ReactKeyboardEvent) {
+    const list = enabledItems();
+    const i = list.indexOf(document.activeElement as HTMLElement);
+    let next: HTMLElement | undefined;
+    switch (e.key) {
+      case "ArrowDown":
+        next = list[(i + 1) % list.length];
+        break;
+      case "ArrowUp":
+        next = list[(i - 1 + list.length) % list.length];
+        break;
+      case "Home":
+        next = list[0];
+        break;
+      case "End":
+        next = list[list.length - 1];
+        break;
+      case "Escape":
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
+        return;
+      case "Tab":
+        // Leave the menu; focus carries on from the trigger.
+        close(true);
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    next?.focus();
+  }
+
+  function choose(item: Exclude<MenuItem, "divider">) {
+    if (item.disabled) return;
+    close(true);
+    item.onSelect();
+  }
+
+  return (
+    <>
+      {trigger({
+        ref: setTriggerEl,
+        id: triggerId,
+        type: "button",
+        onClick: () => setOpen((o) => !o),
+        onKeyDown: onTriggerKeyDown,
+        "aria-haspopup": "menu",
+        "aria-expanded": open,
+        "aria-controls": open ? menuId : undefined,
+      })}
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={label}
+            aria-labelledby={label ? undefined : triggerId}
+            onKeyDown={onMenuKeyDown}
+            style={{ position: "fixed", top: 0, left: 0, visibility: "hidden" }}
+            className={`z-[60] min-w-[180px] max-w-[calc(100vw-16px)] rounded-xl border border-nice-border bg-white p-1 shadow-lg motion-safe:animate-[fadeImage_100ms_ease-out] ${className}`}
+          >
+            {items.map((item, idx) =>
+              item === "divider" ? (
+                <div key={`d${idx}`} role="separator" className="mx-1 my-1 h-px bg-neutral-100" />
+              ) : (
+                <button
+                  key={idx}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-disabled={item.disabled || undefined}
+                  onClick={() => choose(item)}
+                  className={`flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] outline-none active:transform-none sm:h-9 ${
+                    item.disabled
+                      ? "cursor-not-allowed text-neutral-400"
+                      : item.danger
+                        ? "text-red-600 hover:bg-red-50 focus-visible:bg-red-50"
+                        : "text-nice-black hover:bg-neutral-100 focus-visible:bg-neutral-100"
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.hint && <span className="shrink-0 text-xs text-neutral-500">{item.hint}</span>}
+                </button>
+              ),
+            )}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
