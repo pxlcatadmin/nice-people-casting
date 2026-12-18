@@ -12,6 +12,7 @@ import {
   isPhone,
   isBirthDate,
   measurementProblem,
+  withoutUnit,
   isShoeSize,
   normaliseInstagram,
   normaliseLink,
@@ -187,6 +188,27 @@ export const EMPTY_REG = {
   agreement_signature: "",
 };
 export type RegState = typeof EMPTY_REG;
+
+const FORM_SIZES = ["height_cm", "bust_cm", "waist_cm", "hips_cm"] as const;
+
+/**
+ * The answers with a typed "cm" or "kg" taken off each size, ready to check and
+ * send. Pressing Enter in a size field doesn't leave it, so this can't wait for blur.
+ */
+export function withSizesTidied(form: FormState, reg: RegState) {
+  const nextForm = { ...form };
+  for (const key of FORM_SIZES) {
+    if (typeof form[key] === "string") nextForm[key] = withoutUnit(key, form[key]);
+  }
+  const nextReg = { ...reg };
+  if (typeof reg.weight === "string") nextReg.weight = withoutUnit("weight", reg.weight);
+  if (typeof reg.inseam === "string") nextReg.inseam = withoutUnit("inseam", reg.inseam);
+  const changed =
+    FORM_SIZES.some((key) => nextForm[key] !== form[key]) ||
+    nextReg.weight !== reg.weight ||
+    nextReg.inseam !== reg.inseam;
+  return { form: nextForm, reg: nextReg, changed };
+}
 
 export type StepContext = {
   form: FormState;

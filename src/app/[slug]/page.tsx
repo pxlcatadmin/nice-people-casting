@@ -27,6 +27,7 @@ import {
   isEmail,
   isPhone,
   measurementProblem,
+  withoutUnit,
   normaliseInstagram,
   normaliseLink,
   normaliseLinkLines,
@@ -49,6 +50,7 @@ import {
   buildConfig,
   buildSteps,
   stepProblemsWith,
+  withSizesTidied,
 } from "@/components/form/formModel";
 
 const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
@@ -608,16 +610,16 @@ export default function SubmissionForm() {
   /** Leaving a size field: drop a typed "cm" and say if the number can't be right. */
   const measurementBlur = (key: string) => {
     const raw = (form as Record<string, string>)[key] ?? "";
-    const v = raw.trim().replace(/\s*cm$/i, "");
+    const v = withoutUnit(key, raw);
     if (v !== raw) setForm((prev) => ({ ...prev, [key]: v }));
     const problem = measurementProblem(key, v);
     if (problem) setFieldError(key, format(problem));
   };
 
   /** Same for the registration-only sizes (weight in kg, inseam in cm). */
-  const regMeasurementBlur = (key: "weight" | "inseam", unit: RegExp) => {
+  const regMeasurementBlur = (key: "weight" | "inseam") => {
     const raw = reg[key];
-    const v = raw.trim().replace(unit, "");
+    const v = withoutUnit(key, raw);
     if (v !== raw) setReg((prev) => ({ ...prev, [key]: v }));
     const problem = measurementProblem(key, v);
     if (problem) setFieldError(key, format(problem));
@@ -632,7 +634,19 @@ export default function SubmissionForm() {
     digiCount: digiFiles.length + savedDigiUrls.length,
     portfolioCount: portfolioFiles.length,
   });
-  const stepProblems = (name: string) => stepProblemsWith(name, checkContext());
+
+  /**
+   * Takes a typed "cm" or "kg" off the sizes (Enter submits without leaving the
+   * field, so blur alone isn't enough) and returns the answers to check and send.
+   */
+  const tidySizes = (): StepContext => {
+    const tidy = withSizesTidied(form, reg);
+    if (tidy.changed) {
+      setForm((prev) => withSizesTidied(prev, reg).form);
+      setReg((prev) => withSizesTidied(form, prev).reg);
+    }
+    return { ...checkContext(), form: tidy.form, reg: tidy.reg };
+  };
 
   const getButtonLabel = () => {
     if (currentStepName === "welcome" && appliedOn) return "Apply again";
@@ -735,7 +749,8 @@ export default function SubmissionForm() {
     setFocusInvalid((n) => n + 1);
   };
 
-  const handleSubmit = async () => {
+  // Takes the answers to send (sizes already tidied), which shadow the state of the same name.
+  const handleSubmit = async ({ form, reg }: { form: FormState; reg: RegState }) => {
     const noun = isRegistration ? "registration" : "application";
     setSubmitting(true);
     setSubmitPhase("starting");
@@ -1167,8 +1182,9 @@ export default function SubmissionForm() {
     changeStep(i + 1);
   };
   const backToSigning = () => {
+    const ctx = tidySizes();
     for (let i = step - 1; i < steps.length - 1; i++) {
-      const p = stepProblems(steps[i]);
+      const p = stepProblemsWith(steps[i], ctx);
       if (p) {
         if (i + 1 !== step) changeStep(i + 1);
         return showProblems(p);
@@ -1184,20 +1200,21 @@ export default function SubmissionForm() {
   const onFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting) return;
+    const ctx = tidySizes();
     if (step < TOTAL_STEPS) {
-      const p = stepProblems(currentStepName);
+      const p = stepProblemsWith(currentStepName, ctx);
       if (p) return showProblems(p);
       changeStep(step + 1);
       return;
     }
     for (let i = 0; i < steps.length; i++) {
-      const p = stepProblems(steps[i]);
+      const p = stepProblemsWith(steps[i], ctx);
       if (p) {
         if (i + 1 !== step) changeStep(i + 1);
         return showProblems(p);
       }
     }
-    handleSubmit();
+    handleSubmit({ form: ctx.form, reg: ctx.reg });
   };
 
   if (jobLoading) {
@@ -2109,7 +2126,7 @@ export default function SubmissionForm() {
                 autoComplete="off"
                 value={reg.weight}
                 onChange={(v) => updateReg("weight", v)}
-                onBlur={() => regMeasurementBlur("weight", /\s*kg$/i)}
+                onBlur={() => regMeasurementBlur("weight")}
                 error={errFor("weight")}
                 placeholder="e.g. 65"
               />
@@ -2158,7 +2175,7 @@ export default function SubmissionForm() {
               autoComplete="off"
               value={reg.inseam}
               onChange={(v) => updateReg("inseam", v)}
-              onBlur={() => regMeasurementBlur("inseam", /\s*cm$/i)}
+              onBlur={() => regMeasurementBlur("inseam")}
               error={errFor("inseam")}
               placeholder="e.g. 80"
             />

@@ -51,9 +51,18 @@ const MEASUREMENT_HINT: Record<string, string> = {
   inseam: "Inseam is in cm, e.g. 80.",
 };
 
+/**
+ * "172 cm" becomes "172" and "65kg" becomes "65". The label already gives the
+ * unit, so a typed one is dropped rather than treated as a mistake.
+ */
+export function withoutUnit(key: string, value: string) {
+  const unit = key === "weight" ? /\s*kgs?\.?$/i : /\s*cms?\.?$/i;
+  return value.trim().replace(unit, "");
+}
+
 /** null when fine, otherwise what to say. Empty is fine here; required is checked separately. */
 export function measurementProblem(key: keyof typeof MEASUREMENT_RANGE | string, value: string): string | null {
-  const v = value.trim();
+  const v = withoutUnit(key, value);
   if (!v) return null;
   const range = MEASUREMENT_RANGE[key];
   if (!range) return null;
