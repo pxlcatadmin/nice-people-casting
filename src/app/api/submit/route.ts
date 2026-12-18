@@ -219,7 +219,11 @@ function findSubmissionProblem(body: any, isRegistration: boolean, assetConfig: 
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    // The form always sends a JSON object; anything else gets a plain 400.
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Couldn't read what was sent. Try again." }, { status: 400 });
+    }
 
     const jobSlug = body.job_slug;
 
