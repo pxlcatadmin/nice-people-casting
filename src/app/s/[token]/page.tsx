@@ -8,6 +8,7 @@ import { StatePage } from "@/components/ui/StatePage";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
+import { useToast } from "@/components/ui/UIProvider";
 import { NoteField } from "@/components/client/NoteField";
 import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
@@ -99,6 +100,8 @@ export default function ClientLookbook() {
 
   usePageTitle(data?.job.title);
 
+  const toast = useToast();
+  const selectionsOffShown = useRef(false);
   const { write, flushNow } = useShortlistWrites(token);
 
   /** A save came back saying the link is gone or picks are off: show that. */
@@ -108,14 +111,25 @@ export default function ClientLookbook() {
       setDeadNote("Your last change wasn't saved.");
       setDead(result.dead);
     } else if (result.selectionsOff) {
+      if (!selectionsOffShown.current) {
+        selectionsOffShown.current = true;
+        toast("Picks have been switched off for this link.");
+      }
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
     }
-  }, []);
+  }, [toast]);
 
   const notes = useNoteDrafts({ write, flushNow, onResult: handleWriteResult });
 
   // Bumped by "Try again" to load the shortlist again.
   const [loadKey, setLoadKey] = useState(0);
+
+  // What the server last confirmed for each heart, to fall back to if a save fails.
+  const savedPicks = useRef(new Map<string, boolean>());
+  // Counts taps per person, so only the latest tap's result can undo the heart.
+  const pickTaps = useRef(new Map<string, number>());
+  // The heart that should do its little bounce.
+  const [bounceId, setBounceId] = useState<string | null>(null);
 
   const resetNotes = notes.reset;
   useEffect(() => {
@@ -124,6 +138,7 @@ export default function ClientLookbook() {
       if (cancelled) return;
       if (result.kind === "ready") {
         resetNotes(result.data.submissions);
+        savedPicks.current = new Map(result.data.submissions.map((p) => [p.id, p.selected]));
         setData(result.data);
         setStatus("ready");
       } else if (result.kind === "dead") {
@@ -185,25 +200,74 @@ export default function ClientLookbook() {
     }
   }, [activeIndex, data]);
 
-  const toggleSelection = useCallback((submissionId: string) => {
-    if (!data?.allow_selections) return;
-    const sub = data.submissions.find((s) => s.id === submissionId);
-    if (!sub) return;
+  // Undo and Try again run later, from a toast: always use the latest setPick.
+  const setPickRef = useRef<(id: string, selected: boolean) => void>(() => {});
 
-    // Save a half-typed note first: un-hearting hides the field.
-    notes.commit(submissionId);
-
-    const newSelected = !sub.selected;
-    // Optimistic update
+  const applyPick = useCallback((id: string, selected: boolean) => {
     setData((prev) => prev ? {
       ...prev,
-      submissions: prev.submissions.map((s) =>
-        s.id === submissionId ? { ...s, selected: newSelected } : s
-      ),
+      submissions: prev.submissions.map((s) => (s.id === id ? { ...s, selected } : s)),
     } : prev);
+  }, []);
 
-    write(submissionId, { selected: newSelected }).then(handleWriteResult);
-  }, [data, notes, write, handleWriteResult]);
+  /**
+   * Heart or un-heart someone. The heart changes straight away; if the save
+   * fails it goes back to what the server has and a message offers Try again.
+   * Un-hearting offers Undo (the note is kept either way).
+   */
+  const setPick = useCallback((id: string, selected: boolean) => {
+    if (!data?.allow_selections) return;
+    const sub = data.submissions.find((s) => s.id === id);
+    if (!sub || sub.selected === selected) return;
+
+    // Save a half-typed note first: un-hearting hides the field.
+    notes.commit(id);
+
+    const tap = (pickTaps.current.get(id) ?? 0) + 1;
+    pickTaps.current.set(id, tap);
+    applyPick(id, selected);
+    if (selected) setBounceId(id);
+
+    const name = sub.first_name;
+    let undoToast: number | null = null;
+    if (!selected) {
+      undoToast = toast(`${name} removed from your picks`, {
+        action: { label: "Undo", onClick: () => setPickRef.current(id, true) },
+      });
+    }
+
+    write(id, { selected }).then((result) => {
+      if (result.ok) {
+        savedPicks.current.set(id, selected);
+        return;
+      }
+      if (undoToast !== null) toast.dismiss(undoToast);
+      if (result.dead || result.selectionsOff) {
+        handleWriteResult(result);
+        return;
+      }
+      // A newer tap on this person is in charge of what the heart shows.
+      if (pickTaps.current.get(id) !== tap) return;
+      applyPick(id, savedPicks.current.get(id) ?? !selected);
+      if (result.gone) {
+        toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
+      } else {
+        toast(`Couldn't save your pick of ${name}. Check your connection.`, {
+          tone: "error",
+          action: { label: "Try again", onClick: () => setPickRef.current(id, selected) },
+        });
+      }
+    });
+  }, [data, notes, write, handleWriteResult, applyPick, toast]);
+
+  useEffect(() => {
+    setPickRef.current = setPick;
+  });
+
+  const toggleSelection = useCallback((id: string) => {
+    const sub = data?.submissions.find((s) => s.id === id);
+    if (sub) setPick(id, !sub.selected);
+  }, [data, setPick]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -397,7 +461,15 @@ export default function ClientLookbook() {
                         : "border border-nice-border text-gray-500 hover:border-gray-400"
                     }`}
                   >
-                    <svg className="w-4 h-4" fill={active.selected ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <svg
+                      className={`w-4 h-4 ${bounceId === active.id && active.selected ? "motion-safe:animate-[heartBounce_0.3s_ease]" : ""}`}
+                      onAnimationEnd={() => setBounceId(null)}
+                      fill={active.selected ? "currentColor" : "none"}
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    >
                       <path strokeLinecap="round" strokeLinejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
                     </svg>
                     {active.selected ? "Selected" : "Select"}
@@ -526,7 +598,9 @@ export default function ClientLookbook() {
                               className="absolute bottom-3 right-3 w-10 h-10 rounded-full bg-black/30 backdrop-blur-sm flex items-center justify-center transition-all hover:bg-black/50"
                             >
                               <svg
-                                className={`w-5 h-5 transition-all ${s.selected ? "text-red-400 scale-110" : "text-white"}`}
+                                className={`w-5 h-5 transition-colors ${s.selected ? "text-red-400" : "text-white"} ${bounceId === s.id && s.selected ? "motion-safe:animate-[heartBounce_0.3s_ease]" : ""}`}
+                                onAnimationEnd={() => setBounceId(null)}
+                                aria-hidden="true"
                                 fill={s.selected ? "currentColor" : "none"}
                                 viewBox="0 0 24 24"
                                 stroke="currentColor"
