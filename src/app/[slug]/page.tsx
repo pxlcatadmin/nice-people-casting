@@ -773,7 +773,7 @@ export default function SubmissionForm() {
       if (failed > 0) {
         failSubmit(
           `${failed} of ${toUpload.length} photo${toUpload.length !== 1 ? "s" : ""} didn't upload. ` +
-            `Check your connection and press Submit again. Photos that did upload won't be sent twice.`
+            `Check your connection and press ${getButtonLabel()} again. Photos that did upload won't be sent twice.`
         );
         return;
       }
