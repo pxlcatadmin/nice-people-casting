@@ -10,6 +10,7 @@ import {
   STATUSES,
   fullName,
   hiddenPhotos,
+  linkState,
   parseRoleFromNotes,
   roleTheme,
   shownPhotos,
@@ -151,6 +152,10 @@ function JobReview() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
   const [linksState, setLinksState] = useState<"loading" | "ready" | "error">("loading");
+  // Client links only show shortlisted people, so booking someone takes them
+  // off every live link. Booking says so, before and after.
+  const liveLinkCount = useMemo(() => shareLinks.filter((l) => linkState(l) === "active").length, [shareLinks]);
+  const offClientLink = () => `They're off the client link${liveLinkCount === 1 ? "" : "s"} now`;
 
   // ---- Loading ------------------------------------------------------------
   // "notfound" only when the castings list loaded and this id isn't in it, so a
@@ -492,7 +497,8 @@ function JobReview() {
       return;
     }
     if (undoable) {
-      toast(statusMessage(name, status), {
+      const leftLinks = status === "booked" && prev === "shortlisted" && liveLinkCount > 0;
+      toast(leftLinks ? `${statusMessage(name, status)}. ${offClientLink()}.` : statusMessage(name, status), {
         action: { label: "Undo", onClick: () => changeStatus({ ...s, status }, prev, { undoable: false }) },
       });
     }
@@ -537,7 +543,14 @@ function JobReview() {
     }
     const done =
       status === "shortlisted" ? `Shortlisted ${who}` : status === "booked" ? `Booked ${who}` : status === "rejected" ? `Rejected ${who}` : `Moved ${who} back to new`;
-    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before) } });
+    const leftLinks = status === "booked" && liveLinkCount > 0 ? targets.filter((s) => s.status === "shortlisted").length : 0;
+    const linkNote =
+      leftLinks === 0
+        ? ""
+        : leftLinks === n
+          ? `. ${offClientLink()}.`
+          : `. ${leftLinks} of them ${leftLinks === 1 ? "is" : "are"} off the client link${liveLinkCount === 1 ? "" : "s"} now.`;
+    toast(done + linkNote, { action: { label: "Undo", onClick: () => undoBulk(before) } });
   };
   const undoBulk = async (before: Map<string, Status>) => {
     setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
@@ -1310,6 +1323,11 @@ function JobReview() {
                       />
                     </div>
                     <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
+                    {current.status === "shortlisted" && liveLinkCount > 0 && (
+                      <p className="hint mt-1.5">
+                        Booking takes them off the client link{liveLinkCount === 1 ? "" : "s"}.
+                      </p>
+                    )}
                   </div>
 
                   {/* Notes sit right under the decision: they're used on almost everyone. */}
