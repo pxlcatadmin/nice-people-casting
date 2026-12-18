@@ -151,20 +151,34 @@ export function PhotoStrip({
   const [dropAt, setDropAt] = useState<number | null>(null);
 
   // Show the fades and the ‹ › buttons only when there's more to scroll to.
+  // Thumbnails have no width until their image arrives, and that doesn't
+  // resize the strip itself, so also watch each thumbnail and every image load.
+  const photoKey = photos.join("\n");
   useEffect(() => {
     const el = stripRef.current;
     if (!el) return;
-    const update = () =>
-      setEdges({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+    const update = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+    };
     update();
+    const frame = requestAnimationFrame(update);
     el.addEventListener("scroll", update, { passive: true });
+    // load and error don't bubble, but they can be caught on the way down.
+    el.addEventListener("load", update, true);
+    el.addEventListener("error", update, true);
     const ro = new ResizeObserver(update);
     ro.observe(el);
+    Array.from(el.children).forEach((child) => ro.observe(child));
     return () => {
+      cancelAnimationFrame(frame);
       el.removeEventListener("scroll", update);
+      el.removeEventListener("load", update, true);
+      el.removeEventListener("error", update, true);
       ro.disconnect();
     };
-  }, [photos.length, upload?.count]);
+  }, [photoKey, upload?.count]);
 
   // Keep the selected thumbnail in view. Scrolls the strip only: scrollIntoView
   // would also scroll the page.
