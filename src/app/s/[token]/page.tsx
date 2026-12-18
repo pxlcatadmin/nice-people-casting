@@ -350,6 +350,21 @@ function ClientLookbook() {
     }
   }, [activeId]);
 
+  // Where keyboard focus goes once the grid has changed under it (see
+  // setPick): a person's heart, or the "Your picks" filter button.
+  const focusAfter = useRef<{ heart: string } | "picksFilter" | null>(null);
+  const picksFilterButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const target = focusAfter.current;
+    if (!target) return;
+    focusAfter.current = null;
+    const el =
+      target === "picksFilter"
+        ? picksFilterButton.current
+        : document.querySelector<HTMLElement>(`[data-pick-id="${CSS.escape(target.heart)}"]`);
+    el?.focus();
+  });
+
   // "Show only my picks" in the sheet: the grid is shorter now, so show it
   // from the top with the Everyone / Your picks filter in view.
   const [picksFilterShown, setPicksFilterShown] = useState(0);
@@ -394,7 +409,9 @@ function ClientLookbook() {
   }, [activeIndex, ordered]);
 
   // Undo and Try again run later, from a toast: always use the latest setPick.
-  const setPickRef = useRef<(id: string, selected: boolean, from: PickSource) => void>(() => {});
+  const setPickRef = useRef<(id: string, selected: boolean, from: PickSource, focusHeart?: boolean) => void>(
+    () => {},
+  );
 
   const applyPick = useCallback((id: string, selected: boolean) => {
     setData((prev) => prev ? {
@@ -409,11 +426,24 @@ function ClientLookbook() {
    * next to the button that was tapped if it's still showing, else a toast.
    * Un-hearting from the grid offers Undo (the note is kept either way). In
    * the person view and the picks sheet the button stays put and is the undo.
+   * focusHeart puts keyboard focus on this person's heart in the grid (Undo).
    */
-  const setPick = useCallback((id: string, selected: boolean, from: PickSource) => {
+  const setPick = useCallback((id: string, selected: boolean, from: PickSource, focusHeart = false) => {
     if (!data?.allow_selections) return;
     const sub = data.submissions.find((s) => s.id === id);
     if (!sub || sub.selected === selected) return;
+
+    if (focusHeart) {
+      focusAfter.current = { heart: id };
+    } else if (!selected && from === "grid" && onlyPicks && document.activeElement?.getAttribute("data-pick-id") === id) {
+      // "Your picks" is on, so this card leaves the grid with keyboard focus
+      // on its heart: hand focus to the next pick's heart, else the one
+      // before, else the "Your picks" button.
+      const picks = everyone.filter((s) => s.selected);
+      const at = picks.findIndex((s) => s.id === id);
+      const neighbour = picks[at + 1] ?? picks[at - 1];
+      focusAfter.current = neighbour ? { heart: neighbour.id } : "picksFilter";
+    }
 
     // Save a half-typed note first: un-hearting hides the field.
     notes.commit(id);
@@ -429,7 +459,7 @@ function ClientLookbook() {
     let undoToast: number | null = null;
     if (!selected && from === "grid") {
       undoToast = toast(`${name} removed from your picks`, {
-        action: { label: "Undo", onClick: () => setPickRef.current(id, true, "grid") },
+        action: { label: "Undo", onClick: () => setPickRef.current(id, true, "grid", true) },
       });
       pickToasts.current.add(undoToast);
     }
@@ -476,7 +506,7 @@ function ClientLookbook() {
       }
     });
     // pickOnScreen reads the latest screen from a ref.
-  }, [data, notes, write, handleWriteResult, applyPick, toast, dismissNoteToast, clearPickError]);
+  }, [data, everyone, onlyPicks, notes, write, handleWriteResult, applyPick, toast, dismissNoteToast, clearPickError]);
 
   useEffect(() => {
     setPickRef.current = setPick;
@@ -647,7 +677,7 @@ function ClientLookbook() {
             <button type="button" aria-pressed={!onlyPicks} onClick={() => setOnlyPicks(false)}>
               Everyone <span className="ml-1 tabular-nums opacity-70">{peopleCount}</span>
             </button>
-            <button type="button" aria-pressed={onlyPicks} onClick={() => setOnlyPicks(true)}>
+            <button ref={picksFilterButton} type="button" aria-pressed={onlyPicks} onClick={() => setOnlyPicks(true)}>
               Your picks <span className="ml-1 tabular-nums opacity-70">{selectedCount}</span>
             </button>
           </div>

@@ -76,6 +76,8 @@ export function PersonCard({
           aria-pressed={person.selected}
           aria-label={`Select ${name}`}
           title={person.selected ? "Remove from your picks" : "Add to your picks"}
+          // Keyboard focus moves here after Undo, or when a card before it leaves "Your picks".
+          data-pick-id={person.id}
           // Over the bottom-right of the photo (the caption under it is 3rem tall).
           // 44px to tap, 36-40px to see.
           className="group/heart absolute bottom-[3.25rem] right-1 z-10 grid size-11 place-items-center rounded-full sm:bottom-[3.5rem] sm:right-2 sm:size-12"
