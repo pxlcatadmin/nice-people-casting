@@ -386,7 +386,7 @@ export function EditCastingModal({
       titleRef.current?.focus();
       return;
     }
-    const configProblem = assetConfigError(config);
+    const configProblem = isReg ? null : assetConfigError(config);
     if (configProblem) {
       setError(configProblem);
       setSettingsOpen(true);
@@ -399,11 +399,13 @@ export function EditCastingModal({
       const formData = new FormData();
       formData.append("id", job.id);
       formData.append("title", title.trim());
-      formData.append("description", description);
-      formData.append("shoot_date", shootDate || "");
-      formData.append("asset_config", JSON.stringify(config));
-      if (briefFile) formData.append("brief", briefFile);
-      if (removeBrief) formData.append("remove_brief", "true");
+      if (!isReg) {
+        formData.append("description", description);
+        formData.append("shoot_date", shootDate || "");
+        formData.append("asset_config", JSON.stringify(config));
+        if (briefFile) formData.append("brief", briefFile);
+        if (removeBrief) formData.append("remove_brief", "true");
+      }
       const res = await fetch("/api/admin/jobs", { method: "PATCH", body: formData });
       if (res.status === 401) {
         onSignedOut();
@@ -459,27 +461,31 @@ export function EditCastingModal({
           placeholder="Title"
           autoFocus
         />
-        <DescriptionField value={description} onChange={setDescription} />
-        <ShootDateField value={shootDate} onChange={setShootDate} />
-        <BriefField
-          file={briefFile}
-          onFile={(f) => {
-            setBriefFile(f);
-            if (f) setRemoveBrief(false);
-          }}
-          currentUrl={removeBrief ? null : job.brief_url}
-          onRemoveCurrent={() => setRemoveBrief(true)}
-          removed={removeBrief}
-        />
-        <FormSettings
-          config={config}
-          open={settingsOpen}
-          onToggle={() => setSettingsOpen((o) => !o)}
-          onChange={(next) => {
-            setConfig(next);
-            if (error && !assetConfigError(next)) setError("");
-          }}
-        />
+        {!isReg && (
+          <>
+            <DescriptionField value={description} onChange={setDescription} />
+            <ShootDateField value={shootDate} onChange={setShootDate} />
+            <BriefField
+              file={briefFile}
+              onFile={(f) => {
+                setBriefFile(f);
+                if (f) setRemoveBrief(false);
+              }}
+              currentUrl={removeBrief ? null : job.brief_url}
+              onRemoveCurrent={() => setRemoveBrief(true)}
+              removed={removeBrief}
+            />
+            <FormSettings
+              config={config}
+              open={settingsOpen}
+              onToggle={() => setSettingsOpen((o) => !o)}
+              onChange={(next) => {
+                setConfig(next);
+                if (error && !assetConfigError(next)) setError("");
+              }}
+            />
+          </>
+        )}
       </form>
     </Modal>
   );
