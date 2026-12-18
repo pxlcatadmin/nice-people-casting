@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
+import { AdminLink } from "@/components/AdminNav";
 import {
   experienceLabel,
   formatDay,
@@ -92,9 +92,10 @@ export function RegistrationSummary({ s }: { s: Submission }) {
           {conduct ? "Code of conduct agreed" : "Code of conduct not agreed"}
         </li>
       </ul>
-      <Link href="/admin/website" className="mt-2 inline-block text-nice-black underline decoration-neutral-300 underline-offset-2 hover:decoration-nice-black">
+      {/* Like the admin tabs: asks before leaving a note that isn't saved yet. */}
+      <AdminLink href="/admin/website" className="mt-2 inline-block text-nice-black underline decoration-neutral-300 underline-offset-2 hover:decoration-nice-black">
         Set up on website →
-      </Link>
+      </AdminLink>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import { AdminLink } from "@/components/AdminNav";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
@@ -89,9 +89,11 @@ function JobReview() {
     return () => ro.disconnect();
   }, []);
   // The Castings link goes back in history when you came from the list, so the
-  // list keeps its sort and scroll position.
+  // list keeps its sort and scroll position. With a note not saved yet it's an
+  // ordinary AdminLink, like the tabs: the browser asks before leaving.
   const backToCastings = (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (unsavedNotes.current.size > 0) return;
     try {
       // The Navigation API knows the previous page even after in-app navigation;
       // document.referrer only knows the page this tab first loaded from.
@@ -1123,9 +1125,9 @@ function JobReview() {
                 <div className="min-w-0 flex-1 lg:flex lg:h-8 lg:items-center lg:gap-3">
                   <div className="min-w-0 lg:flex lg:items-baseline lg:gap-1.5">
                     <nav aria-label="Breadcrumb" className="shrink-0 text-xs text-neutral-500 lg:text-sm">
-                      <Link href="/admin" onClick={backToCastings} className="hover:text-nice-black">
+                      <AdminLink href="/admin" onClick={backToCastings} className="hover:text-nice-black">
                         Castings
-                      </Link>
+                      </AdminLink>
                       <span aria-hidden="true" className="mx-1.5 text-neutral-300">/</span>
                     </nav>
                     <h1
