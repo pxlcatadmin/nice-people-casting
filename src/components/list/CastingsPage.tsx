@@ -1,21 +1,50 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { CastingCard } from "./CastingCard";
+import { LoginForm } from "./LoginForm";
 import { DEFAULT_ASSET_CONFIG, mergeConfig, type AssetConfig, type FieldConfig } from "./assetConfig";
 import { PUBLIC_ORIGIN, type ListJob, type SortKey } from "./types";
 
 type Job = ListJob;
 
+/**
+ * What the page is showing. Only a 401 from the server ever shows the sign-in.
+ * "checking": the server didn't see the admin cookie. It is SameSite=Strict, so it
+ * isn't sent when you arrive from a link in an email or Slack, but this page's own
+ * requests do carry it. One quick check decides between the list and the sign-in.
+ */
+type Phase = "checking" | "signed-out" | "loading" | "error" | "ready";
 
+/*
+ * The last list we loaded. Coming back from a casting (client navigation) shows
+ * it straight away while a fresh copy loads, instead of a blank page.
+ */
+let cachedJobs: Job[] | null = null;
 
-export function CastingsPage() {
-  const [authed, setAuthed] = useState(false);
-  const [password, setPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [jobs, setJobs] = useState<Job[]>([]);
+class SignedOutError extends Error {}
+
+function fetchJobList(): Promise<Job[]> {
+  return fetch("/api/admin/jobs", { cache: "no-store" }).then((res) => {
+    if (res.status === 401) throw new SignedOutError();
+    if (!res.ok) throw new Error(`GET /api/admin/jobs ${res.status}`);
+    return res.json();
+  });
+}
+
+/**
+ * The castings list (/admin). `signedIn` comes from the server, which checked the
+ * admin cookie, so a signed-in admin never sees the password form flash up.
+ * `next` is where to go after signing in (already checked to be an /admin/ page).
+ */
+export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: string | null }) {
+  const router = useRouter();
+  const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
+  const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
   const [showNewJob, setShowNewJob] = useState(false);
   const [newJobTitle, setNewJobTitle] = useState("");
   const [newJobType, setNewJobType] = useState<"casting" | "registration">("casting");
@@ -37,32 +66,52 @@ export function CastingsPage() {
   const [creating, setCreating] = useState(false);
   const [editError, setEditError] = useState("");
 
-  const fetchJobs = useCallback(async () => {
-    const res = await fetch("/api/admin/jobs");
-    if (res.ok) {
-      const data = await res.json();
-      setJobs(data);
-      setAuthed(true);
-    }
+  /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
+  const fetchJobs = useCallback(() => {
+    return fetchJobList()
+      .then((data) => {
+        cachedJobs = data;
+        setJobs(data);
+        setPhase("ready");
+      })
+      .catch((err) => {
+        if (err instanceof SignedOutError) {
+          cachedJobs = null;
+          setPhase("signed-out");
+          return;
+        }
+        console.warn("Couldn't load castings:", err);
+        setPhase((p) => (p === "ready" ? p : "error"));
+      });
   }, []);
 
   useEffect(() => {
-    fetchJobs();
-  }, [fetchJobs]);
-
-  const handleLogin = async () => {
-    const res = await fetch("/api/admin", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
-    });
-
-    if (res.ok) {
-      setAuthed(true);
+    if (signedIn || !next) {
       fetchJobs();
-    } else {
-      setAuthError("Wrong password.");
+      return;
     }
+    // Not seen as signed in, with somewhere to go afterwards: if the cookie turns
+    // out to be fine, go straight there.
+    fetchJobList()
+      .then(() => router.replace(next))
+      .catch((err) => {
+        if (!(err instanceof SignedOutError)) console.warn("Couldn't check sign-in:", err);
+        setPhase(err instanceof SignedOutError ? "signed-out" : "error");
+      });
+  }, [signedIn, next, router, fetchJobs]);
+
+  const retry = () => {
+    setPhase("loading");
+    fetchJobs();
+  };
+
+  const handleSignedIn = () => {
+    if (next) {
+      router.replace(next);
+      return;
+    }
+    setPhase("loading");
+    fetchJobs();
   };
 
   const createJob = async () => {
@@ -198,37 +247,15 @@ export function CastingsPage() {
     }
   });
 
-  if (!authed) {
+  if (phase === "signed-out") {
+    return <LoginForm onSignedIn={handleSignedIn} />;
+  }
+  if (phase === "checking") {
+    // Same spot as the sign-in's logo, so nothing jumps whichever screen follows.
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={108}
-          height={48}
-          className="mb-8"
-          unoptimized
-        />
-        <div className="w-full max-w-sm space-y-4">
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-            placeholder="Admin password"
-            className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400"
-          />
-          {authError && (
-            <p className="text-red-500 text-sm">{authError}</p>
-          )}
-          <button
-            onClick={handleLogin}
-            className="w-full py-3 rounded-full bg-nice-black text-white text-sm font-medium hover:bg-black transition-colors"
-          >
-            Sign in
-          </button>
-        </div>
-      </div>
+      <main id="main" className="flex min-h-dvh flex-col items-center justify-center bg-white px-6 pb-[10vh]">
+        <p role="status" className="sr-only">Checking you&apos;re signed in…</p>
+      </main>
     );
   }
 
@@ -258,7 +285,7 @@ export function CastingsPage() {
           >
             + New casting
           </button>
-          {jobs.length > 1 && (
+          {phase === "ready" && jobs.length > 1 && (
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
@@ -514,7 +541,16 @@ export function CastingsPage() {
         )}
 
         {/* Jobs List */}
-        {jobs.length === 0 ? (
+        {phase === "loading" ? (
+          <ListSkeleton />
+        ) : phase === "error" ? (
+          <ErrorState
+            title="Couldn't load castings."
+            message="Check your connection and try again."
+            onRetry={retry}
+            className="card"
+          />
+        ) : jobs.length === 0 ? (
           <div className="text-center py-16 text-gray-400">
             <p className="text-lg mb-2">No callouts yet</p>
             <p className="text-sm">
@@ -548,6 +584,21 @@ export function CastingsPage() {
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+function ListSkeleton() {
+  return (
+    <div className="space-y-3">
+      <p role="status" className="sr-only">Loading castings…</p>
+      {[0, 1, 2].map((i) => (
+        <div key={i} aria-hidden="true" className="card p-4 sm:p-5">
+          <Skeleton className="h-5 w-1/2 max-w-72" />
+          <Skeleton className="mt-2.5 h-4 w-3/4 max-w-96" />
+          <Skeleton className="mt-4 h-4 w-28" />
+        </div>
+      ))}
     </div>
   );
 }
