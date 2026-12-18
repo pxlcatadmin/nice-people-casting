@@ -20,25 +20,19 @@ export const metadata: Metadata = {
   },
   description: "Talent & casting agency",
   metadataBase: new URL("https://casting.nicepeople.au"),
+  // The preview image comes from the nearest opengraph-image.tsx (this folder,
+  // castings/, [slug]/, s/[token]/). Pages that set their own openGraph keep
+  // siteName and type by spreading OPEN_GRAPH_BASE from _meta/site.ts.
   openGraph: {
     title: "Nice People",
     description: "Talent & casting agency",
     siteName: "Nice People Casting",
     type: "website",
-    images: [
-      {
-        url: "/og-image.png",
-        width: 1200,
-        height: 630,
-        alt: "Nice People",
-      },
-    ],
+    locale: "en_AU",
   },
+  // X takes its title, description and image from openGraph above (or from the page's own).
   twitter: {
     card: "summary_large_image",
-    title: "Nice People",
-    description: "Talent & casting agency",
-    images: ["/og-image.png"],
   },
 };
 
