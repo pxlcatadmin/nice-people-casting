@@ -3,18 +3,18 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { DateMenu } from "@/components/web/DateMenu";
 import { useToast } from "@/components/ui/UIProvider";
 import {
+  type DateField,
   type Manifest,
   type Measurements,
   type Model,
   MEASUREMENT_FIELDS,
-  daysAgo,
   daysSince,
   goneQuiet,
   looksTechnical,
   needsTestShoot,
-  today,
   withAgo,
 } from "@/components/web/format";
 
@@ -100,16 +100,6 @@ async function shrinkForUpload(file: File): Promise<File> {
   }
 }
 
-/** The quick options offered when setting a date from the row. */
-const WHEN: { label: string; value: () => string | null }[] = [
-  { label: "Today", value: () => today() },
-  { label: "Yesterday", value: () => daysAgo(1) },
-  { label: "A few days ago", value: () => daysAgo(3) },
-  { label: "About a week ago", value: () => daysAgo(7) },
-  { label: "About a month ago", value: () => daysAgo(30) },
-  { label: "Clear", value: () => null },
-];
-
 export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
@@ -131,8 +121,6 @@ export default function WebsitePage() {
   const flashTimer = useRef<number | undefined>(undefined);
   /** The last upload problem for each person, shown under their photos. */
   const [uploadNotes, setUploadNotes] = useState<Record<string, string>>({});
-  /** Which row's date dropdown is open, if any. */
-  const [menu, setMenu] = useState<{ slug: string; field: "last_check_in" | "last_test_shoot" } | null>(null);
   /** Which person's details are being edited, and the working copy. */
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ full_name: string; measurements: Measurements }>({
@@ -213,25 +201,6 @@ export default function WebsitePage() {
     load();
   }, [load]);
 
-  // the date dropdown closes when you click anywhere else, or press Escape
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest("[data-datemenu]")) setMenu(null);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(null);
-    // a frame's delay, or the click that opened it would close it again
-    const t = setTimeout(() => {
-      document.addEventListener("mousedown", onDown);
-      document.addEventListener("keydown", onKey);
-    }, 0);
-    return () => {
-      clearTimeout(t);
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menu]);
-
   // the photo links are signed and expire after an hour, so a tab left open
   // would fill with broken images. refresh on return, and on a slow timer.
   useEffect(() => {
@@ -251,13 +220,13 @@ export default function WebsitePage() {
     if (open.size === 0) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      // let the date dropdown and the name editor take Escape for themselves
-      if (menu || editing) return;
+      // the name editor takes Escape for itself; the date picker stops it reaching here
+      if (editing) return;
       setOpen(new Set());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, menu, editing]);
+  }, [open, editing]);
 
   const toggleOpen = (slug: string) =>
     setOpen((cur) => {
@@ -538,7 +507,6 @@ export default function WebsitePage() {
 
   const setDate = (slug: string, field: "last_check_in" | "last_test_shoot", value: string | null) => {
     if (!manifest) return;
-    setMenu(null);
     applyLocal((m) => {
       const next = { ...m.models[slug] };
       if (value) next[field] = value;
@@ -954,60 +922,19 @@ export default function WebsitePage() {
    * friction is what stops this kind of tracking being kept up.
    */
   const props = (slug: string, m: Model) => {
-    const cell = (
-      field: "last_check_in" | "last_test_shoot",
-      text: string,
-      warn: boolean
-    ) => {
-      const isOpen = menu?.slug === slug && menu?.field === field;
-      return (
-        <span key={field} className="relative">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenu(isOpen ? null : { slug, field });
-            }}
-            className={`text-[12px] whitespace-nowrap rounded px-1 -mx-1 py-0.5 transition-colors hover:bg-neutral-200/70 ${
-              warn ? "text-amber-600" : "text-neutral-400"
-            } ${isOpen ? "bg-neutral-200/70" : ""}`}
-          >
-            {text}
-          </button>
-          {isOpen && (
-            <div
-              data-datemenu
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-full mt-1 z-30 w-48 rounded-md border border-neutral-200 bg-white shadow-lg py-1"
-            >
-              <p className="px-3 py-1 text-[11px] text-neutral-400">
-                {field === "last_check_in" ? "When did we last speak?" : "When did they last shoot?"}
-              </p>
-              {WHEN.map((w) => (
-                <button
-                  key={w.label}
-                  onClick={() => setDate(slug, field, w.value())}
-                  className={`w-full text-left px-3 py-1.5 text-[13px] hover:bg-neutral-100 transition-colors ${
-                    w.label === "Clear" ? "text-neutral-400" : "text-neutral-700"
-                  }`}
-                >
-                  {w.label}
-                </button>
-              ))}
-              <label className="flex items-center gap-2 px-3 py-1.5 text-[13px] text-neutral-700 hover:bg-neutral-100 cursor-pointer">
-                <span className="shrink-0">On</span>
-                <input
-                  type="date"
-                  max={today()}
-                  defaultValue={m[field] || today()}
-                  onChange={(e) => e.target.value && setDate(slug, field, e.target.value)}
-                  className="flex-1 min-w-0 text-[12px] border border-neutral-200 rounded px-1 py-0.5"
-                />
-              </label>
-            </div>
-          )}
-        </span>
-      );
-    };
+    const cell = (field: DateField, text: string, warn: boolean) => (
+      <DateMenu
+        key={field}
+        label={text}
+        value={m[field]}
+        question={field === "last_check_in" ? "When did we last speak?" : "When did they last shoot?"}
+        ariaLabel={`${m.full_name || slug}: ${text}. Change ${
+          field === "last_check_in" ? "when we last spoke" : "their last test shoot"
+        }`}
+        onPick={(v) => setDate(slug, field, v)}
+        className={warn ? "text-amber-700" : "text-neutral-500"}
+      />
+    );
     return (
       <>
         {cell(
