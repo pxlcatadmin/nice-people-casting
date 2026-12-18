@@ -10,7 +10,7 @@ import { useShortlistWrites, type WriteResult } from "@/components/client/useSho
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
 import { PersonCard } from "@/components/client/PersonCard";
-import { HeartIcon } from "@/components/client/icons";
+import { ChevronRightIcon, HeartIcon } from "@/components/client/icons";
 import { PicksSheet } from "@/components/client/PicksSheet";
 import { PersonView } from "@/components/client/PersonView";
 import {
@@ -444,6 +444,15 @@ function ClientLookbook() {
               "This shortlist is view only."
             )}
           </p>
+          {data.job.description?.trim() && (
+            <details className="group mt-1 max-w-xl text-sm">
+              <summary className="-ml-1 inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md px-1 font-medium text-nice-black [&::-webkit-details-marker]:hidden">
+                <ChevronRightIcon className="size-4 text-neutral-500 transition-transform group-open:rotate-90" />
+                Brief
+              </summary>
+              <p className="whitespace-pre-line pb-1 pl-5 text-neutral-600">{data.job.description.trim()}</p>
+            </details>
+          )}
         </div>
 
         {data.allow_selections && (selectedCount > 0 || onlyPicks) && (
