@@ -157,8 +157,8 @@ export function PersonView({
                 type="button"
                 onClick={onOpenPicks}
                 aria-haspopup="dialog"
-                aria-label={`Your picks: ${picksCount}`}
-                title="Your picks"
+                aria-label={`Review picks: ${picksCount}`}
+                title="Review your picks"
                 className="inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium tabular-nums text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-nice-black"
               >
                 <HeartIcon filled={picksCount > 0} className={`size-4 ${picksCount > 0 ? "text-red-400" : ""}`} />

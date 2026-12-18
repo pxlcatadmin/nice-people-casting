@@ -407,6 +407,13 @@ function ClientLookbook() {
     }
   }, [activeId]);
 
+  // "Show only my picks" in the sheet: the grid is shorter now, so show it
+  // from the top with the Everyone / Your picks filter in view.
+  const [picksFilterShown, setPicksFilterShown] = useState(0);
+  useLayoutEffect(() => {
+    if (picksFilterShown) window.scrollTo(0, 0);
+  }, [picksFilterShown]);
+
   // A ?p= for someone who isn't on this shortlist: just show the grid.
   useEffect(() => {
     if (data && activeParam && !everyone.some((s) => s.id === activeParam)) {
@@ -600,6 +607,8 @@ function ClientLookbook() {
       onShowOnlyPicks={() => {
         setOnlyPicks(true);
         closePicks();
+        // The grid gets shorter: start it from the top, filter in view.
+        if (!active) setPicksFilterShown((n) => n + 1);
       }}
     />
   );
@@ -745,7 +754,7 @@ function ClientLookbook() {
           className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-30 inline-flex h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-nice-black px-5 text-sm font-medium text-white shadow-lg animate-fade-in hover:bg-neutral-800"
         >
           <HeartIcon filled className="size-4 text-red-400" />
-          Your picks · <span className="tabular-nums">{selectedCount}</span>
+          Review picks · <span className="tabular-nums">{selectedCount}</span>
         </button>
       )}
     </div>
