@@ -100,8 +100,12 @@ export async function POST() {
   try {
     ({ version, published } = await versions());
   } catch (e) {
+    // A sentence for the page, and the raw reason behind "Details".
     return NextResponse.json(
-      { error: `Could not read the board: ${(e as Error).message}` },
+      {
+        error: "Couldn't read the board, so nothing was published. Try again in a moment.",
+        detail: (e as Error).message,
+      },
       { status: 503 }
     );
   }
@@ -139,5 +143,16 @@ export async function POST() {
     });
   }
 
-  return NextResponse.json({ error: failed }, { status: 502 });
+  // GitHub's own reply is long and technical. Say what happened in a sentence,
+  // keep the raw text for "Details". Nothing about the build itself changes.
+  const unreachable = failed.startsWith("GitHub could not be reached");
+  return NextResponse.json(
+    {
+      error: unreachable
+        ? "Couldn't reach GitHub to start the build. The board is saved, so try again in a moment."
+        : "GitHub didn't accept the request to build the site. The board is saved, so try again, or check the publish settings if it keeps happening.",
+      detail: failed,
+    },
+    { status: 502 }
+  );
 }

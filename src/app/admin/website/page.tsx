@@ -26,6 +26,7 @@ import {
   looksTechnical,
   needsTestShoot,
   plural,
+  publicFingerprint,
   stripCm,
   today,
   withAgo,
@@ -116,6 +117,44 @@ async function shrinkForUpload(file: File): Promise<File> {
 
 type Draft = { full_name: string; measurements: Measurements };
 
+type PublishStatus = {
+  phase: "idle" | "starting" | "building" | "queued" | "slow" | "done" | "error";
+  message?: string;
+  /** The raw reason, behind "Details". */
+  detail?: string;
+  /** When it started (or finished, once done), for "since 14:02". */
+  at?: number;
+};
+
+/** A publish being waited on, kept so a reload (or another visit) picks it up again. */
+type PublishJob = { target: number; started: boolean; since: number; fp?: string };
+const PUBLISH_KEY = "np-website-publish";
+/**
+ * What the public site looked like at the last published version. The board's
+ * version also moves for things the site never shows (the spoke and shot
+ * dates, Pending people), so comparing what the site shows is what tells us
+ * whether there is anything to publish.
+ */
+const PUBLISHED_FP_KEY = "np-website-published-fp";
+
+function readJSON<T>(key: string): T | null {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : null;
+  } catch {
+    return null;
+  }
+}
+function writeJSON(key: string, value: unknown) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+/** The time now, for stamping publish events (only ever called from handlers and timers). */
+const nowMs = () => Date.now();
+const clock = (t: number) => new Date(t).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
+
 /** Where people were on the board when moved to Pending, so going live puts them back there. */
 const POSITIONS_KEY = "np-website-last-positions";
 function readPositions(): Record<string, number> {
@@ -159,8 +198,9 @@ export default function WebsitePage() {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState("");
   const [dirtyLocal, setDirtyLocal] = useState(false);
-  const [publishState, setPublishState] = useState<"idle" | "running" | "done" | "error">("idle");
-  const [publishMsg, setPublishMsg] = useState("");
+  /** Where a publish is up to. Shown in the header on every screen size. */
+  const [pub, setPub] = useState<PublishStatus>({ phase: "idle" });
+  const [showPublishDetail, setShowPublishDetail] = useState(false);
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   /** "Find a person": narrows the current tab by name. */
   const [query, setQuery] = useState("");
@@ -232,6 +272,7 @@ export default function WebsitePage() {
     return { ...m, models };
   }, []);
 
+  const loadAgain = useRef<(o?: { force?: boolean }) => Promise<void>>(async () => {});
   const load = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
     const stamp = changeStamp.current;
     let res: Response;
@@ -257,17 +298,33 @@ export default function WebsitePage() {
       return;
     }
     const data = await res.json();
+    // The server's board matches the live site: remember what the site shows,
+    // so a later change that the site never shows isn't called unpublished.
+    const m: Manifest | undefined = data.manifest;
+    if (m && m.version === m.published_version) {
+      writeJSON(PUBLISHED_FP_KEY, { version: m.version, fp: publicFingerprint(m) });
+    }
     // Something was changed on screen while this was loading: keep the screen.
     // The change's own save brings the board back in line.
     const busyNow =
       writesInFlight.current > 0 || boardDraft.current !== null || photoDrafts.current.size > 0;
-    if (!force && (changeStamp.current !== stamp || busyNow)) return;
+    if (changeStamp.current !== stamp) {
+      // Changed while this was on its way, so this copy is already out of date.
+      // A forced reload (putting a failed change back) tries again once things settle.
+      if (force) void writeChain.current.then(() => loadAgain.current({ force: true }));
+      return;
+    }
+    if (!force && busyNow) return;
     setLoadError(null);
     setManifest(withoutRemovals(data.manifest));
     setUrls(data.urls || {});
     setNewSignings(data.newSignings || []);
     setAuthed(true);
   }, [withoutRemovals]);
+
+  useEffect(() => {
+    loadAgain.current = load;
+  }, [load]);
 
   useEffect(() => {
     load();
@@ -693,7 +750,14 @@ export default function WebsitePage() {
     if (!manifest) return;
     const before = manifest.models[slug]?.[field];
     const now = today();
-    if (before === now) return;
+    if (before === now) {
+      toast(
+        field === "last_check_in"
+          ? `A chat with ${nameOf(slug)} is already logged for today`
+          : `A test shoot for ${nameOf(slug)} is already logged for today`
+      );
+      return;
+    }
     setDate(slug, field, now);
     toast(
       field === "last_check_in"
@@ -947,81 +1011,141 @@ export default function WebsitePage() {
    * Watch a build through to the end.
    *
    * The build records the board version it published, so the site is known to
-   * be up to date the moment that number reaches the one we asked for. Saying
-   * "publishing…" and stopping there is what let a broken pipeline look
-   * healthy for a day.
+   * be up to date the moment that number reaches the one we asked for. The job
+   * is kept in this browser, so leaving the page and coming back carries on
+   * watching instead of forgetting a publish was asked for.
    */
-  const watchPublish = (target: number, startedNow: boolean) => {
-    const startedAt = Date.now();
+  const watchPublish = (job: PublishJob) => {
+    writeJSON(PUBLISH_KEY, job);
     // Without a GitHub token nothing starts the build: it waits for GitHub's
     // scheduled check, which is set to every 5 minutes but measured at 29 to 53
     // minutes apart. So a long wait here is normal and must not be reported as
     // a fault. With a token the build starts at once and only needs minutes.
-    const limit = startedNow ? 20 : 75;
+    const limit = (job.started ? 20 : 75) * 60000;
+    setPub({
+      phase: job.started ? "building" : "queued",
+      at: job.since,
+      message: job.started
+        ? "Building the site. It takes about four minutes."
+        : "Queued. GitHub usually starts the build within the hour. You can leave this page.",
+    });
     if (poll.current) window.clearInterval(poll.current);
     const stop = () => {
       if (poll.current) window.clearInterval(poll.current);
       poll.current = null;
     };
-    poll.current = window.setInterval(async () => {
+    const check = async () => {
       let status: { published: number | null } | null = null;
       try {
-        const res = await fetch("/api/admin/website/publish");
+        const res = await fetch("/api/admin/website/publish", { cache: "no-store" });
+        if (res.status === 401) return window.location.replace("/admin?next=/admin/website");
         if (res.ok) status = await res.json();
       } catch {
-        return;   // a blip mid-build is not a failure; keep waiting
+        return; // a blip mid-build is not a failure; keep waiting
       }
-      if (status && typeof status.published === "number" && status.published >= target) {
+      if (status && typeof status.published === "number" && status.published >= job.target) {
         stop();
-        setPublishState("done");
-        setPublishMsg("Published. The site is live.");
+        writeJSON(PUBLISH_KEY, null);
+        if (status.published === job.target && job.fp) writeJSON(PUBLISHED_FP_KEY, { version: job.target, fp: job.fp });
+        setPub({ phase: "done", at: Date.now(), message: "Published. The site is up to date." });
         setDirtyLocal(false);
-        load();
+        const published = status.published;
+        setManifest((m) => (m ? { ...m, published_version: published } : m));
+        reloadWhenIdle();
         return;
       }
-      const mins = Math.floor((Date.now() - startedAt) / 60000);
-      if (mins >= limit) {
+      if (Date.now() - job.since >= limit) {
         stop();
-        // still not a fault: it publishes on its own once GitHub runs
-        setPublishState(startedNow ? "error" : "idle");
-        setPublishMsg(
-          startedNow
-            ? "The build has not finished after 20 minutes. Something is wrong with it."
-            : "Still waiting on GitHub. It will publish on its own; check back later."
-        );
-        return;
+        if (job.started) {
+          writeJSON(PUBLISH_KEY, null);
+          setPub({
+            phase: "error",
+            at: job.since,
+            message: "The build hasn't finished after 20 minutes, so something may be wrong with it. Try publishing again.",
+          });
+        } else {
+          // still not a fault: it publishes on its own once GitHub runs
+          setPub({ phase: "slow", at: job.since, message: "Still waiting on GitHub. It will publish on its own, so check back later." });
+        }
       }
-      const waiting = startedNow ? "Building the site" : "Waiting for GitHub to start the build";
-      setPublishMsg(mins < 1 ? `${waiting}…` : `${waiting}… ${mins} min`);
-    }, 10000);
+    };
+    void check();
+    poll.current = window.setInterval(check, 10000);
   };
 
   const publish = async () => {
-    setPublishState("running");
-    setPublishMsg("Starting the build…");
+    setShowPublishDetail(false);
+    setPub({ phase: "starting" });
+    // Anything still waiting to save goes first, so the build has it.
+    window.clearTimeout(boardTimer.current);
+    void flushBoard();
+    for (const slug of [...photoDrafts.current.keys()]) void flushPhotos(slug);
+    for (const key of [...removals.current.keys()]) commitRemoval(key);
+    await writeChain.current;
+    const fp = latestManifest.current ? publicFingerprint(latestManifest.current) : undefined;
     let res: Response;
     try {
       res = await fetch("/api/admin/website/publish", { method: "POST" });
     } catch {
-      setPublishState("error");
-      setPublishMsg("Could not reach the server. Check your connection.");
+      setPub({ phase: "error", message: "Couldn't reach the server. Check your connection and try again." });
+      return;
+    }
+    if (res.status === 401) {
+      window.location.replace("/admin?next=/admin/website");
       return;
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setPublishState("error");
-      setPublishMsg(data.error || "Could not publish. Please try again.");
+      const plain = typeof data.error === "string" && !looksTechnical(data.error) ? data.error : "";
+      const raw = data.detail || (plain ? "" : data.error) || "";
+      setPub({
+        phase: "error",
+        at: nowMs(),
+        message: plain || "Couldn't start the build. The board is saved, so try again in a moment.",
+        detail: raw ? `${raw} (${res.status})` : `The server answered ${res.status}.`,
+      });
       return;
     }
     if (data.upToDate) {
-      setPublishState("done");
-      setPublishMsg(data.message || "Everything is already on the site.");
+      setPub({ phase: "done", at: nowMs(), message: "Everything on the board is already on the site." });
       setDirtyLocal(false);
       return;
     }
-    setPublishMsg(data.message || "Building the site…");
-    watchPublish(data.version, Boolean(data.started));
+    watchPublish({ target: data.version, started: Boolean(data.started), since: nowMs(), fp });
   };
+
+  // A publish asked for earlier (or in another tab) is still being waited on: carry on watching it.
+  const watchRef = useRef(watchPublish);
+  useEffect(() => {
+    watchRef.current = watchPublish;
+  });
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!manifest || resumed.current) return;
+    const job = readJSON<PublishJob>(PUBLISH_KEY);
+    if (!job || typeof job.target !== "number") {
+      resumed.current = true;
+      return;
+    }
+    if ((manifest.published_version ?? -1) >= job.target) {
+      resumed.current = true;
+      writeJSON(PUBLISH_KEY, null);
+      if (manifest.published_version === job.target && job.fp) writeJSON(PUBLISHED_FP_KEY, { version: job.target, fp: job.fp });
+      return;
+    }
+    const t = window.setTimeout(() => {
+      resumed.current = true;
+      watchRef.current(job);
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [manifest]);
+
+  // "Published" stays long enough to be seen, then the header goes back to one row.
+  useEffect(() => {
+    if (pub.phase !== "done") return;
+    const t = window.setTimeout(() => setPub((p) => (p.phase === "done" ? { phase: "idle" } : p)), 30000);
+    return () => window.clearTimeout(t);
+  }, [pub.phase]);
 
   // never leave a build being watched, or an upload half sent, behind a closed tab
   useEffect(() => {
@@ -1150,7 +1274,13 @@ export default function WebsitePage() {
   }
 
   // a reload must not lose the fact that the live site is behind
-  const dirty = dirtyLocal || manifest.version !== (manifest.published_version ?? -1);
+  const behind = dirtyLocal || manifest.version !== (manifest.published_version ?? -1);
+  const publishedFp = readJSON<{ version: number; fp: string }>(PUBLISHED_FP_KEY);
+  // Only things the site shows count: a changed date or a Pending person alone is nothing to publish.
+  const dirty =
+    behind &&
+    !(publishedFp && publishedFp.version === manifest.published_version && publishedFp.fp === publicFingerprint(manifest));
+  const publishing = pub.phase === "starting" || pub.phase === "building" || pub.phase === "queued";
   const totalPhotos = manifest.board.reduce((n, s) => n + (manifest.models[s]?.photos.length || 0), 0);
 
   const isOverdue = (m?: Model) => !!m && (needsTestShoot(m) || goneQuiet(m));
@@ -1282,29 +1412,95 @@ export default function WebsitePage() {
       <AdminHeader
         current="/admin/website"
         actions={
-          <button
-            type="button"
-            onClick={publish}
-            disabled={publishState === "running"}
-            className={`btn btn-sm ${dirty ? "btn-primary" : "btn-secondary"}`}
-          >
-            {publishState === "running" ? "Publishing…" : "Publish"}
-          </button>
+          <>
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px]">
+              {publishing ? (
+                <>
+                  <Spinner />
+                  <span className="text-neutral-600">Publishing</span>
+                </>
+              ) : pub.phase === "error" ? (
+                <>
+                  <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+                  <span className="text-red-600">Publish failed</span>
+                </>
+              ) : dirty ? (
+                <>
+                  <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+                  <span className="text-amber-700">Unpublished changes</span>
+                </>
+              ) : (
+                <span className="text-neutral-500">Site up to date</span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={publish}
+              disabled={pub.phase === "starting"}
+              className={`btn btn-sm ${dirty && !publishing ? "btn-primary" : "btn-secondary"}`}
+            >
+              {pub.phase === "starting" && <Spinner />}
+              Publish
+            </button>
+          </>
         }
         subheader={
-          publishMsg ? (
-            <p
-              role="status"
-              className={`text-[12px] ${
-                publishState === "error"
-                  ? "text-red-600"
-                  : publishState === "done"
-                  ? "text-green-700"
-                  : "text-neutral-500"
-              }`}
-            >
-              {publishMsg}
-            </p>
+          pub.phase !== "idle" && pub.phase !== "starting" ? (
+            <div role="status" aria-live="polite" className="text-[13px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <p
+                  className={`min-w-0 flex-1 basis-60 ${
+                    pub.phase === "error" ? "text-red-600" : pub.phase === "done" ? "text-nice-black" : "text-neutral-600"
+                  }`}
+                >
+                  {pub.message}
+                  {pub.at && (
+                    <span className="text-neutral-500">
+                      {" "}
+                      {pub.phase === "done" || pub.phase === "error" ? `${clock(pub.at)}.` : `Since ${clock(pub.at)}.`}
+                    </span>
+                  )}
+                </p>
+                <div className="flex items-center gap-1">
+                  {pub.detail && (
+                    <button
+                      type="button"
+                      aria-expanded={showPublishDetail}
+                      onClick={() => setShowPublishDetail((v) => !v)}
+                      className="btn btn-ghost btn-sm"
+                    >
+                      Details
+                    </button>
+                  )}
+                  {(pub.phase === "error" || pub.phase === "slow") && (
+                    <button type="button" onClick={publish} className="btn btn-secondary btn-sm">
+                      Try again
+                    </button>
+                  )}
+                  {pub.phase === "done" && (
+                    <a href="https://nicepeople.au" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                      View the site <ExternalIcon />
+                    </a>
+                  )}
+                  {(pub.phase === "done" || pub.phase === "error" || pub.phase === "slow") && (
+                    <IconButton
+                      aria-label="Dismiss"
+                      onClick={() => {
+                        setPub({ phase: "idle" });
+                        if (pub.phase === "slow") writeJSON(PUBLISH_KEY, null);
+                      }}
+                    >
+                      <CrossIcon className="size-4" />
+                    </IconButton>
+                  )}
+                </div>
+              </div>
+              {showPublishDetail && pub.detail && (
+                <pre className="mt-2 max-h-28 overflow-auto sm:max-h-40 whitespace-pre-wrap break-words rounded-lg bg-neutral-50 p-3 font-mono text-xs text-neutral-600">
+                  {pub.detail}
+                </pre>
+              )}
+            </div>
           ) : undefined
         }
       />
@@ -1313,8 +1509,7 @@ export default function WebsitePage() {
         <div className="mb-6">
           <h1 className="text-2xl font-semibold">Website</h1>
           <p className="mt-1 text-[13px] text-neutral-500">
-            {manifest.board.length} live · {waiting.length} pending · {totalPhotos} photos live
-            {dirty && <span className="text-amber-700"> · not published yet</span>}
+            {manifest.board.length} live · {waiting.length} pending · {plural(totalPhotos, "photo")} on the site
           </p>
         </div>
 
