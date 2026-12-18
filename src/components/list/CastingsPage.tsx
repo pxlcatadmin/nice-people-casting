@@ -1,17 +1,19 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { Menu } from "@/components/ui/Menu";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/UIProvider";
+import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { CastingCard } from "./CastingCard";
 import { LoginForm } from "./LoginForm";
 import { DeleteCastingModal } from "./DeleteCastingModal";
 import { EditCastingModal, NewCastingModal, emptyDraft, type CastingDraft } from "./CastingFormModal";
-import { publicLink, submissionCount, type ListJob, type SortKey } from "./types";
+import { publicLink, submissionCount, type ListJob, type ShowKey, type SortKey } from "./types";
 
 type Job = ListJob;
 
@@ -37,6 +39,43 @@ function fetchJobList(): Promise<Job[]> {
     if (!res.ok) throw new Error(`GET /api/admin/jobs ${res.status}`);
     return res.json();
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Remembered between visits                                           */
+/* ------------------------------------------------------------------ */
+
+const SORT_KEY = "np_castings_sort";
+const SHOW_KEY = "np_castings_show";
+const QUERY_KEY = "np_castings_query";
+const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
+const SORT_LABELS: Record<SortKey, string> = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  title: "A–Z",
+  submissions: "Most submissions",
+};
+const SHOWS: ShowKey[] = ["all", "open", "closed", "registrations"];
+
+function readStored<T extends string>(storage: "local" | "session", key: string, allowed: readonly T[] | null, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const v = (storage === "local" ? localStorage : sessionStorage).getItem(key);
+    if (v === null) return fallback;
+    return !allowed || (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStored(storage: "local" | "session", key: string, value: string | null) {
+  try {
+    const s = storage === "local" ? localStorage : sessionStorage;
+    if (value === null || value === "") s.removeItem(key);
+    else s.setItem(key, value);
+  } catch {
+    /* private mode: nothing to remember */
+  }
 }
 
 /** Copies text, falling back to the old way for browsers that block the clipboard API. */
@@ -73,13 +112,16 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const toast = useToast();
   const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
   const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
-  const [sortBy, setSortBy] = useState<SortKey>("newest");
+  const [sortBy, setSortBy] = useState<SortKey>(() => readStored("local", SORT_KEY, SORTS, "newest"));
+  const [show, setShow] = useState<ShowKey>(() => readStored("local", SHOW_KEY, SHOWS, "all"));
+  const [query, setQuery] = useState(() => readStored<string>("session", QUERY_KEY, null, ""));
   const [newOpen, setNewOpen] = useState(false);
   const [draft, setDraft] = useState<CastingDraft>(emptyDraft);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [deletingJob, setDeletingJob] = useState<Job | null>(null);
   const [linkFor, setLinkFor] = useState<Job | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
   const fetchJobs = useCallback(() => {
@@ -116,6 +158,21 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   }, [signedIn, next, router, fetchJobs]);
 
   const openNew = useCallback(() => setNewOpen(true), []);
+
+  // /: search.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (shouldIgnoreHotkey(e)) return;
+      if (e.key === "/" && searchRef.current) {
+        e.preventDefault();
+        searchRef.current.focus();
+        searchRef.current.select();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [phase]);
 
   const retry = () => {
     setPhase("loading");
@@ -214,18 +271,48 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     fetchJobs();
   }
 
-  const sortedJobs = [...jobs].sort((a, b) => {
-    switch (sortBy) {
-      case "oldest":
-        return Date.parse(a.created_at) - Date.parse(b.created_at);
-      case "title":
-        return a.title.localeCompare(b.title, "en-AU", { sensitivity: "base" });
-      case "submissions":
-        return submissionCount(b) - submissionCount(a);
-      default:
-        return Date.parse(b.created_at) - Date.parse(a.created_at);
-    }
-  });
+  function changeSort(v: SortKey) {
+    setSortBy(v);
+    writeStored("local", SORT_KEY, v === "newest" ? null : v);
+  }
+  function changeShow(v: ShowKey) {
+    setShow(v);
+    writeStored("local", SHOW_KEY, v === "all" ? null : v);
+  }
+  function changeQuery(v: string) {
+    setQuery(v);
+    writeStored("session", QUERY_KEY, v || null);
+  }
+
+  /* ---------- what's on screen ---------- */
+
+  const counts = {
+    all: jobs.length,
+    open: jobs.filter((j) => j.type !== "registration" && j.status === "open").length,
+    closed: jobs.filter((j) => j.type !== "registration" && j.status !== "open").length,
+    registrations: jobs.filter((j) => j.type === "registration").length,
+  };
+  const q = query.trim().toLowerCase();
+  const visibleJobs = jobs
+    .filter((j) => {
+      if (show === "open" && (j.type === "registration" || j.status !== "open")) return false;
+      if (show === "closed" && (j.type === "registration" || j.status === "open")) return false;
+      if (show === "registrations" && j.type !== "registration") return false;
+      if (q && !j.title.toLowerCase().includes(q) && !j.slug.includes(q)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      switch (sortBy) {
+        case "oldest":
+          return Date.parse(a.created_at) - Date.parse(b.created_at);
+        case "title":
+          return a.title.localeCompare(b.title, "en-AU", { sensitivity: "base" });
+        case "submissions":
+          return submissionCount(b) - submissionCount(a);
+        default:
+          return Date.parse(b.created_at) - Date.parse(a.created_at);
+      }
+    });
 
   if (phase === "signed-out") {
     return <LoginForm onSignedIn={handleSignedIn} />;
@@ -241,6 +328,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     );
   }
 
+  const showToolbar = phase === "ready" && jobs.length > 1;
+  const filtered = show !== "all" || q !== "";
+
   return (
     <div className="min-h-screen bg-white">
       <AdminHeader
@@ -253,26 +343,93 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       />
 
       <main id="main" className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="mb-5 flex items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold">Castings</h1>
           {/* On phones the header has no room for it, so it sits next to the title. */}
           <button type="button" onClick={openNew} className="btn btn-primary btn-sm sm:hidden">
             + New casting
           </button>
-          {phase === "ready" && jobs.length > 1 && (
-            <select
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort castings"
-              className="field field-sm w-full sm:w-auto"
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="title">A–Z</option>
-              <option value="submissions">Most submissions</option>
-            </select>
-          )}
         </div>
+
+        {showToolbar && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
+            <div className="relative min-w-0 flex-1 sm:max-w-64">
+              <svg
+                className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-neutral-400"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5L14 14" />
+              </svg>
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => changeQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && query) {
+                    e.preventDefault();
+                    changeQuery("");
+                  }
+                }}
+                placeholder="Search castings"
+                aria-label="Search castings"
+                aria-keyshortcuts="/"
+                className="field field-sm pl-8"
+              />
+            </div>
+            <div className="shrink-0 sm:order-last sm:ml-auto">
+              <Menu
+                label="Sort castings"
+                items={SORTS.map((key) => ({
+                  label: (
+                    <span className="flex items-center gap-2">
+                      <span className="flex w-3.5 justify-center">
+                        {sortBy === key && (
+                          <svg className="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          </svg>
+                        )}
+                      </span>
+                      {SORT_LABELS[key]}
+                      {sortBy === key && <span className="sr-only">(current)</span>}
+                    </span>
+                  ),
+                  onSelect: () => changeSort(key),
+                }))}
+                trigger={(props) => (
+                  <button {...props} aria-label={`Sort: ${SORT_LABELS[sortBy]}`} title="Sort" className="btn btn-secondary btn-sm gap-1.5 px-3">
+                    <svg className="size-3.5 text-neutral-600" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 3v10M2.5 10.5L5 13l2.5-2.5M11 13V3M8.5 5.5L11 3l2.5 2.5" />
+                    </svg>
+                    <span className="max-sm:hidden">{SORT_LABELS[sortBy]}</span>
+                  </button>
+                )}
+              />
+            </div>
+            <div className="segmented w-full sm:w-auto" role="group" aria-label="Show">
+              {SHOWS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={show === key}
+                  onClick={() => changeShow(key)}
+                  className="flex-1 justify-center px-2.5 sm:flex-none"
+                >
+                  {key === "all" ? "All" : key === "open" ? "Open" : key === "closed" ? "Closed" : "Registrations"}
+                  {key !== "all" && counts[key] > 0 && (
+                    <span className={`ml-1 tabular-nums ${show === key ? "text-white/70" : "text-neutral-400"}`}>{counts[key]}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <NewCastingModal
           open={newOpen}
@@ -329,14 +486,42 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         ) : phase === "error" ? (
           <ErrorState title="Couldn't load castings." message="Check your connection and try again." onRetry={retry} className="card" />
         ) : jobs.length === 0 ? (
-          <div className="text-center py-16 text-gray-400">
-            <p className="text-lg mb-2">No callouts yet</p>
-            <p className="text-sm">Create your first casting callout to start receiving submissions.</p>
+          <div className="card flex flex-col items-center px-6 py-14 text-center">
+            <p className="text-base font-semibold text-nice-black">No castings yet</p>
+            <p className="mt-1 max-w-sm text-sm text-neutral-500">Create one and share its link. Applications will show up here.</p>
+            <button type="button" onClick={openNew} className="btn btn-primary btn-sm mt-5">
+              + New casting
+            </button>
+          </div>
+        ) : visibleJobs.length === 0 ? (
+          <div className="card flex flex-col items-center px-6 py-12 text-center">
+            <p className="text-sm text-neutral-600">
+              {q
+                ? `Nothing matches “${query.trim()}”${show !== "all" ? ` in ${show === "registrations" ? "registrations" : `${show} castings`}` : ""}.`
+                : show === "registrations"
+                  ? "No registrations yet."
+                  : `No ${show} castings.`}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                changeQuery("");
+                changeShow("all");
+              }}
+              className="btn btn-secondary btn-sm mt-4"
+            >
+              Show all castings
+            </button>
           </div>
         ) : (
           <>
+            {filtered && (
+              <p role="status" className="sr-only">
+                {visibleJobs.length} shown
+              </p>
+            )}
             <div className="space-y-3">
-              {sortedJobs.map((job) => (
+              {visibleJobs.map((job) => (
                 <CastingCard
                   key={job.id}
                   job={job}

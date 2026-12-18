@@ -20,6 +20,8 @@ export interface ListJob {
   active_links?: number;
 }
 
+export type ShowKey = "all" | "open" | "closed" | "registrations";
+
 export type SortKey = "newest" | "oldest" | "title" | "submissions";
 
 export const PUBLIC_ORIGIN = "https://casting.nicepeople.au";
