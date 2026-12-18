@@ -539,8 +539,14 @@ export default function SubmissionForm() {
   };
 
   const addDigiFiles = (files: File[]) => {
+    const max = config.digis?.max || 8;
+    const saved = savedDigiUrls.length;
     clearFieldError("digis");
-    setDigiFiles((prev) => [...prev, ...files]);
+    // Never more than the casting takes, however quickly photos are added.
+    setDigiFiles((prev) => {
+      const room = Math.max(0, max - saved - prev.length);
+      return room > 0 ? [...prev, ...files.slice(0, room)] : prev;
+    });
   };
 
   // Latest number of digitals, for Undo and the saved-photo tray (their
@@ -590,7 +596,10 @@ export default function SubmissionForm() {
   const addPortfolioFiles = (files: File[]) => {
     const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
     clearFieldError("portfolio");
-    setPortfolioFiles((prev) => [...prev, ...files].slice(0, max));
+    setPortfolioFiles((prev) => {
+      const room = Math.max(0, max - prev.length);
+      return room > 0 ? [...prev, ...files.slice(0, room)] : prev;
+    });
   };
 
   /** Removes a portfolio photo and returns a function that puts it back (for Undo). */

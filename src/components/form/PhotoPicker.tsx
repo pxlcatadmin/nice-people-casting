@@ -13,6 +13,8 @@ import { useToast } from "@/components/ui/UIProvider";
  * - Photos can be dropped onto the grid on a computer; a drop that misses the
  *   grid doesn't open the photo in the tab and lose the form.
  * - Removing a photo can be undone from the toast.
+ * - Picks and drops are checked one batch at a time, and the room left is
+ *   worked out after each check, so two quick drops can't go over the limit.
  */
 
 /** tag: a small label on the photo, e.g. "Saved" for one from a saved profile. */
@@ -83,6 +85,12 @@ export function PhotoPicker({
 
   const count = items.length;
   const room = Math.max(0, max - count);
+  // The latest count, for a batch that finishes checking after other changes.
+  const countRef = useRef(count);
+  useEffect(() => {
+    countRef.current = count;
+  }, [count]);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
   const need = required ? Math.max(0, min - count) : 0;
   const errorId = `${id}-error`;
   const noticeId = `${uid}-notice`;
@@ -102,15 +110,20 @@ export function PhotoPicker({
     };
   }, []);
 
-  const accept = async (picked: File[]) => {
+  const accept = (picked: File[]) => {
     if (picked.length === 0) return;
+    queueRef.current = queueRef.current.then(() => check(picked)).catch(() => setChecking(false));
+  };
+
+  const check = async (picked: File[]) => {
     setNotice("");
     setChecking(true);
     const results = await Promise.all(picked.map(opensAsImage));
     setChecking(false);
     const good = picked.filter((_, i) => results[i]);
     const bad = picked.filter((_, i) => !results[i]);
-    const added = good.slice(0, room);
+    const roomNow = Math.max(0, max - countRef.current);
+    const added = good.slice(0, roomNow);
     const left = good.length - added.length;
 
     const notes: string[] = [];
@@ -122,13 +135,17 @@ export function PhotoPicker({
     }
     if (left > 0) {
       notes.push(
-        room === 0
+        roomNow === 0
           ? `You've added the most we take (${max}). Remove one to add another.`
           : `You can add up to ${max}, so the last ${left} ${left === 1 ? "wasn't" : "weren't"} added.`
       );
     }
     setNotice(notes.join(" "));
-    if (added.length > 0) onAdd(added);
+    if (added.length > 0) {
+      // Count them now, so a batch queued behind this one sees them before the next render.
+      countRef.current += added.length;
+      onAdd(added);
+    }
   };
 
   const remove = (index: number) => {
