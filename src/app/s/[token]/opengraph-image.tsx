@@ -1,53 +1,41 @@
-import { ImageResponse } from "next/og";
+import { ogCard, OG_SIZE } from "../../_meta/og-card";
+import { clip, lookupShortlist } from "../../_meta/lookups";
 
-export const runtime = "edge";
-export const alt = "Nice People - Casting Shortlist";
-export const size = { width: 1200, height: 630 };
+export const alt = "Casting shortlist from Nice People";
+export const size = OG_SIZE;
 export const contentType = "image/png";
 
-export default function OGImage() {
-  return new ImageResponse(
-    (
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          width: "100%",
-          height: "100%",
-          backgroundColor: "#ffffff",
-          fontFamily: "system-ui, sans-serif",
-        }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="https://casting.nicepeople.au/nice-people-logo.png"
-          alt="Nice People"
-          width={225}
-          height={100}
-          style={{ marginBottom: 28 }}
-        />
-        <div
-          style={{
-            fontSize: 44,
-            fontWeight: 700,
-            color: "#111111",
-            marginBottom: 12,
-          }}
-        >
-          Nice People
-        </div>
-        <div
-          style={{
-            fontSize: 22,
-            color: "#999999",
-          }}
-        >
-          Casting Shortlist
-        </div>
-      </div>
-    ),
-    { ...size }
-  );
+// Never shows talent names or the client's name, only the casting.
+export default async function OGImage({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}) {
+  const { token } = await params;
+  const result = await lookupShortlist(token);
+
+  switch (result.kind) {
+    case "active":
+      return ogCard({
+        title: clip(result.jobTitle, 56) || "Casting shortlist",
+        subtitle: result.jobTitle ? "Casting shortlist" : undefined,
+      });
+    case "expired":
+      return ogCard({
+        subtitle: "Casting shortlist",
+        pill: { label: "Link expired", tone: "soft" },
+      });
+    case "off":
+      return ogCard({
+        subtitle: "Casting shortlist",
+        pill: { label: "Link no longer active", tone: "soft" },
+      });
+    case "missing":
+      return ogCard({
+        subtitle: "Casting shortlist",
+        pill: { label: "Link not found", tone: "soft" },
+      });
+    default:
+      return ogCard({ subtitle: "Casting shortlist" });
+  }
 }
