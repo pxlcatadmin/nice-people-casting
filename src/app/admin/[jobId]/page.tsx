@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Image from "next/image";
+import Link from "next/link";
+import { AdminHeader } from "@/components/ui/AdminHeader";
 import VideoEmbed from "@/components/VideoEmbed";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useToast } from "@/components/ui/UIProvider";
@@ -20,6 +21,8 @@ import {
 } from "@/components/job/model";
 import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/job/StatusControls";
 import { NotesField } from "@/components/job/NotesField";
+import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
+import { useMediaQuery } from "@/components/job/useMediaQuery";
 
 type ViewMode = "slideshow" | "grid" | "table";
 
@@ -27,6 +30,35 @@ export default function JobReview() {
   const { jobId } = useParams();
   const router = useRouter();
   const toast = useToast();
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  // Height of the sticky admin header plus the job bar, so the desktop slideshow
+  // fills exactly the rest of the screen.
+  const [chrome, setChrome] = useState(110);
+  const jobBarRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setChrome(57 + el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // The Castings link goes back in history when you came from the list, so the
+  // list keeps its sort and scroll position.
+  const backToCastings = (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    try {
+      // The Navigation API knows the previous page even after in-app navigation;
+      // document.referrer only knows the page this tab first loaded from.
+      const nav = (window as unknown as { navigation?: { currentEntry?: { index: number }; entries?: () => { url: string | null }[] } }).navigation;
+      const index = nav?.currentEntry?.index ?? -1;
+      const prevUrl = index > 0 ? nav?.entries?.()[index - 1]?.url : document.referrer || null;
+      const prev = prevUrl ? new URL(prevUrl) : null;
+      if (prev && prev.origin === window.location.origin && prev.pathname === "/admin") {
+        e.preventDefault();
+        router.back();
+      }
+    } catch {
+      /* fall through to the link */
+    }
+  };
   const [job, setJob] = useState<Job | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   // Who is on screen in the slideshow. Tracked by id so the same person stays up
@@ -255,16 +287,43 @@ export default function JobReview() {
     setSubmissions((prev) => prev.filter((s) => s.id !== id));
   };
 
-  const toggleJobStatus = async () => {
-    if (!job) return;
-    const newStatus = job.status === "open" ? "closed" : "open";
-    const res = await fetch("/api/admin/jobs", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: job.id, status: newStatus }),
-    });
-    if (res.ok) {
-      setJob({ ...job, status: newStatus });
+  // Closing or reopening applications: shows at once, Undo in the toast, rolls
+  // back with a message if the save fails.
+  const [savingJobStatus, setSavingJobStatus] = useState(false);
+  // The toast's Undo runs later, so read the job as it is then, not as it was.
+  const jobRef = useRef(job);
+  useEffect(() => {
+    jobRef.current = job;
+  });
+  const setJobStatus = async (status: "open" | "closed", { undoable = true } = {}) => {
+    const job = jobRef.current;
+    if (!job || job.status === status) return;
+    const prev = job.status;
+    setJob((j) => (j ? { ...j, status } : j));
+    setSavingJobStatus(true);
+    let ok = false;
+    try {
+      const res = await fetch("/api/admin/jobs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id, status }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    setSavingJobStatus(false);
+    if (!ok) {
+      setJob((j) => (j ? { ...j, status: prev } : j));
+      toast(status === "closed" ? "Couldn't close applications. Try again." : "Couldn't reopen applications. Try again.", {
+        tone: "error",
+      });
+      return;
+    }
+    if (undoable) {
+      toast(status === "closed" ? "Applications closed" : "Applications reopened", {
+        action: { label: "Undo", onClick: () => setJobStatus(prev === "closed" ? "closed" : "open", { undoable: false }) },
+      });
     }
   };
 
@@ -484,6 +543,37 @@ export default function JobReview() {
     a.click();
   };
 
+  const openShare = () => {
+    setShowShareModal(true);
+    fetchShareLinks();
+  };
+  const closedLabel = job?.status === "open" ? "Close applications" : "Reopen applications";
+  const pageActions = (
+    <>
+      <button type="button" onClick={openShare} className="btn btn-secondary btn-sm">
+        <ShareIcon />
+        <span className={isDesktop ? "" : "max-[359px]:sr-only"}>{isDesktop ? "Share shortlist" : "Share"}</span>
+      </button>
+      {isDesktop && (
+        <button type="button" onClick={exportCSV} className="btn btn-secondary btn-sm">
+          Export CSV
+        </button>
+      )}
+      <MoreMenu
+        label="More actions"
+        items={[
+          ...(isDesktop ? [] : [{ label: "Export CSV", onSelect: exportCSV }]),
+          ...(job
+            ? [
+                { label: closedLabel, onSelect: () => setJobStatus(job.status === "open" ? "closed" : "open") },
+                { label: "View application form", onSelect: () => window.open(`/${job.slug}`, "_blank", "noopener") },
+              ]
+            : []),
+        ]}
+      />
+    </>
+  );
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -493,55 +583,71 @@ export default function JobReview() {
   }
 
   return (
-    <div className="min-h-screen bg-white">
-      {/* Header */}
-      <div className="border-b border-nice-border sticky top-0 bg-white z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3">
-          {/* Top row: back, logo, title, status */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-              <button
-                onClick={() => router.push("/admin")}
-                className="text-gray-400 hover:text-gray-600 transition-colors flex-shrink-0"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                </svg>
-              </button>
-              <Image
-                src="/nice-people-logo.png"
-                alt="Nice People"
-                width={63}
-                height={28}
-                unoptimized
-                className="flex-shrink-0 hidden sm:block"
-              />
-              <div className="min-w-0">
-                <span className="text-sm font-medium truncate block">{job?.title}</span>
-                <span className="text-xs text-gray-400 whitespace-nowrap truncate block">
-                  {submissions.length} submission{submissions.length !== 1 ? "s" : ""}
-                </span>
+    <div className="min-h-screen bg-white" style={{ ["--chrome" as string]: `${chrome}px` }}>
+      <AdminHeader
+        current="/admin"
+        width="6xl"
+        actions={isDesktop ? pageActions : undefined}
+      />
+
+      {/* The casting: where you are, its status, and how you're looking at it.
+          Sticky under the admin header on desktop; scrolls away on phones. */}
+      <div ref={jobBarRef} className="border-b border-nice-border bg-white lg:sticky lg:top-14 lg:z-20">
+        <div className="mx-auto max-w-6xl px-5 sm:px-6 py-3 lg:py-2.5">
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-3 lg:items-center">
+            {/* Title block: never squeezed to nothing. Wraps to two lines on phones;
+                one line on desktop, with the full title on hover. */}
+            <div className="min-w-0 flex-1 basis-64">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1 lg:flex lg:h-8 lg:items-center lg:gap-3">
+                  <div className="min-w-0 lg:flex lg:items-baseline lg:gap-1.5">
+                    <nav aria-label="Breadcrumb" className="shrink-0 text-xs text-neutral-500 lg:text-sm">
+                      <Link href="/admin" onClick={backToCastings} className="hover:text-nice-black">
+                        Castings
+                      </Link>
+                      <span aria-hidden="true" className="mx-1.5 text-neutral-300">/</span>
+                    </nav>
+                    <h1
+                      className="mt-0.5 text-lg font-semibold leading-snug text-nice-black line-clamp-2 lg:mt-0 lg:block lg:truncate lg:text-base"
+                      title={job?.title}
+                    >
+                      {job?.title}
+                    </h1>
+                  </div>
+                  <div className="mt-1.5 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500 lg:mt-0">
+                    {job && (
+                      <JobStatusMenu status={job.status} slug={job.slug} saving={savingJobStatus} onSetStatus={setJobStatus} />
+                    )}
+                    <span>
+                      {submissions.length} applicant{submissions.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                </div>
+                {!isDesktop && <div className="flex shrink-0 items-center gap-2 pt-1">{pageActions}</div>}
               </div>
-              {job && (
-                <button
-                  onClick={toggleJobStatus}
-                  className={`text-xs px-2.5 py-1 rounded-full font-medium flex-shrink-0 hidden sm:block ${
-                    job.status === "open"
-                      ? "bg-green-50 text-green-600"
-                      : "bg-gray-100 text-gray-500"
-                  }`}
-                >
-                  {job.status === "open" ? "Open" : "Closed"} — click to {job.status === "open" ? "close" : "reopen"}
-                </button>
-              )}
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+            {/* Filters and view */}
+            <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
+              <select
+                aria-label="Filter by status"
+                value={filterStatus}
+                onChange={(e) => changeFilterStatus(e.target.value)}
+                className="field field-sm w-auto min-w-0 flex-1 sm:flex-none"
+              >
+                <option value="all">All ({roleFiltered.length})</option>
+                {STATUSES.map((st) => (
+                  <option key={st.value} value={st.value}>
+                    {st.label} ({statusCounts[st.value]})
+                  </option>
+                ))}
+              </select>
               {availableRoles.length > 0 && (
                 <select
+                  aria-label="Filter by role"
                   value={filterRole}
                   onChange={(e) => changeFilterRole(e.target.value)}
-                  className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
+                  className="field field-sm w-auto min-w-0 flex-1 sm:flex-none"
                 >
                   <option value="all">All roles</option>
                   {availableRoles.map((r) => (
@@ -551,55 +657,13 @@ export default function JobReview() {
                   ))}
                 </select>
               )}
-              <select
-                value={filterStatus}
-                onChange={(e) => changeFilterStatus(e.target.value)}
-                className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
-              >
-                <option value="all">All ({roleFiltered.length})</option>
-                {STATUSES.map((st) => (
-                  <option key={st.value} value={st.value}>
-                    {st.label} ({statusCounts[st.value]})
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex border border-nice-border rounded-lg overflow-hidden">
+              <div className="segmented ml-auto" role="group" aria-label="View">
                 {(["slideshow", "grid", "table"] as ViewMode[]).map((mode) => (
-                  <button
-                    key={mode}
-                    onClick={() => setViewMode(mode)}
-                    className={`px-2 sm:px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
-                      viewMode === mode
-                        ? "bg-nice-black text-white"
-                        : "text-gray-500 hover:bg-gray-50"
-                    }`}
-                  >
-                    {mode === "slideshow" ? (
-                      <span className="sm:hidden">Slide</span>
-                    ) : null}
-                    <span className={mode === "slideshow" ? "hidden sm:inline" : ""}>{mode}</span>
+                  <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}>
+                    {mode === "slideshow" ? "Slideshow" : mode === "grid" ? "Grid" : "Table"}
                   </button>
                 ))}
               </div>
-
-              {submissions.some((s) => s.status === "shortlisted") && (
-                <button
-                  onClick={() => { setShowShareModal(true); fetchShareLinks(); }}
-                  className="px-3 sm:px-4 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm font-medium hover:border-gray-400 transition-colors flex items-center gap-1.5"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
-                  </svg>
-                  <span className="hidden sm:inline">Share shortlist</span>
-                </button>
-              )}
-              <button
-                onClick={exportCSV}
-                className="px-3 sm:px-4 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm font-medium hover:border-gray-400 transition-colors hidden sm:block"
-              >
-                Export CSV
-              </button>
             </div>
           </div>
         </div>
@@ -613,7 +677,7 @@ export default function JobReview() {
         /* ========== SLIDESHOW VIEW ========== */
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
           {/* Desktop: side by side. Mobile: stacked */}
-          <div className="flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-[calc(100vh-120px)]">
+          <div className="flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-[calc(100dvh-var(--chrome)-3rem)]">
             {/* Media Section — video primary, photos as thumbnails below */}
             <div className="flex-1 flex flex-col min-h-0 gap-3">
               {/* Video — main focal point */}
