@@ -156,7 +156,15 @@ export function Input({
             aria-hidden="true"
             className="pointer-events-none absolute inset-y-0 left-4 right-16 flex items-center overflow-hidden whitespace-nowrap text-base sm:text-sm text-nice-black"
           >
-            {"•".repeat(Math.max(3, value.replace(/\s/g, "").length - 3))} {value.replace(/\s/g, "").slice(-3)}
+            {/* On a narrow field whole dots drop out first (onto a hidden second
+                line), so the last 3 digits always show. Laid out right to left:
+                the digits come first in the markup and the dots follow. */}
+            <span className="flex h-[1lh] min-w-0 flex-row-reverse flex-wrap justify-end overflow-hidden">
+              <span className="shrink-0 pl-[0.25em]">{value.replace(/\s/g, "").slice(-3)}</span>
+              {Array.from({ length: Math.max(3, value.replace(/\s/g, "").length - 3) }, (_, i) => (
+                <span key={i}>•</span>
+              ))}
+            </span>
           </span>
         )}
         {mask && value.length > 0 && (
