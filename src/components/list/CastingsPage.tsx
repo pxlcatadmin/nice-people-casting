@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/UIProvider";
 import { CastingCard } from "./CastingCard";
@@ -37,6 +38,30 @@ function fetchJobList(): Promise<Job[]> {
   });
 }
 
+/** Copies text, falling back to the old way for browsers that block the clipboard API. */
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+}
+
 /**
  * The castings list (/admin). `signedIn` comes from the server, which checked the
  * admin cookie, so a signed-in admin never sees the password form flash up.
@@ -52,6 +77,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [draft, setDraft] = useState<CastingDraft>(emptyDraft);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [linkFor, setLinkFor] = useState<Job | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
@@ -180,10 +206,18 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     );
   }
 
-  function copyLink(job: Job) {
-    navigator.clipboard.writeText(publicLink(job));
-    setCopiedId(job.id);
-    setTimeout(() => setCopiedId((id) => (id === job.id ? null : id)), 2000);
+  async function copyLink(job: Job, from: "button" | "menu") {
+    const ok = await copyText(publicLink(job));
+    if (!ok) {
+      setLinkFor(job);
+      return;
+    }
+    if (from === "button") {
+      setCopiedId(job.id);
+      setTimeout(() => setCopiedId((id) => (id === job.id ? null : id)), 2000);
+    } else {
+      toast("Link copied");
+    }
   }
 
   function onCreated() {
@@ -300,6 +334,8 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
           </div>
         )}
 
+        {linkFor && <LinkModal job={linkFor} onClose={() => setLinkFor(null)} />}
+
         {phase === "loading" ? (
           <ListSkeleton />
         ) : phase === "error" ? (
@@ -317,7 +353,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                   key={job.id}
                   job={job}
                   copied={copiedId === job.id}
-                  onCopy={() => copyLink(job)}
+                  onCopy={(from) => copyLink(job, from)}
                   onSetStatus={(status) => setStatus(job, status)}
                   onSetVisibility={(visibility) => setVisibility(job, visibility)}
                   onEdit={() => setEditingJob(job)}
@@ -329,6 +365,39 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         )}
       </main>
     </div>
+  );
+}
+
+/** Shown when the browser won't let us copy: the link, selected, ready to copy by hand. */
+function LinkModal({ job, onClose }: { job: Job; onClose: () => void }) {
+  const link = publicLink(job);
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Copy the link"
+      description="Your browser didn't let us copy it. Select it below and copy it yourself."
+      size="sm"
+      footer={
+        <>
+          <a href={`/${job.slug}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
+            Open page
+          </a>
+          <button type="button" className="btn btn-primary" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <input
+        readOnly
+        value={link}
+        data-autofocus=""
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label={`Link to ${job.title}`}
+        className="field"
+      />
+    </Modal>
   );
 }
 

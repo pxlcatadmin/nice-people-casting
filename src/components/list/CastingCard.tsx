@@ -96,7 +96,7 @@ export function CastingCard({
 }: {
   job: ListJob;
   copied: boolean;
-  onCopy: () => void;
+  onCopy: (from: "button" | "menu") => void;
   onSetStatus: (status: "open" | "closed") => void;
   onSetVisibility: (visibility: "public" | "private") => void;
   onEdit: () => void;
@@ -121,6 +121,12 @@ export function CastingCard({
 
   const menuItems: MenuItem[] = [
     { label: "Edit", onSelect: onEdit },
+    { label: "Copy link", onSelect: () => onCopy("menu") },
+    {
+      label: "Open public page",
+      hint: "↗",
+      onSelect: () => window.open(`/${job.slug}`, "_blank", "noopener,noreferrer"),
+    },
     "divider",
     { label: open ? "Close applications" : "Reopen applications", onSelect: () => onSetStatus(open ? "closed" : "open") },
     ...(isReg
@@ -203,7 +209,7 @@ export function CastingCard({
       <div className="[grid-area:actions] relative z-10 mt-3 flex flex-wrap items-center gap-1.5 sm:mt-0 sm:flex-nowrap sm:self-start">
         <button
           type="button"
-          onClick={onCopy}
+          onClick={() => onCopy("button")}
           aria-label={copied ? "Link copied" : `Copy link to ${job.title}`}
           className="btn btn-secondary btn-sm order-last ml-auto px-3 sm:order-first sm:ml-0 sm:mr-1.5"
         >
