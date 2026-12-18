@@ -1081,9 +1081,11 @@ export default function WebsitePage() {
         }
         const data = await res.json().catch(() => ({}));
         if (res.ok) return { saved: Array.isArray(data.added) && data.added[0] ? String(data.added[0]) : "" };
+        // the server's own words only when they read as a sentence, never a raw storage error
+        const said = typeof data.error === "string" && !looksTechnical(data.error) ? data.error : "";
         // anything below 500 is a refusal: trying again would only repeat it
-        if (res.status < 500) return failed(data.error || `${entry.file.name} was refused.`);
-        if (attempt) return failed(data.error || `${entry.file.name} did not upload.`);
+        if (res.status < 500) return failed(said || `${entry.file.name} was refused.`);
+        if (attempt) return failed(said || `${entry.file.name} did not upload. Try again in a moment.`);
       } catch {
         if (attempt) return failed(`${entry.file.name} did not upload. Check your connection.`);
       }
