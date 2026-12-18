@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
@@ -131,7 +131,7 @@ type PublishStatus = {
 };
 
 /** A publish being waited on, kept so a reload (or another visit) picks it up again. */
-type PublishJob = { target: number; started: boolean; since: number; fp?: string };
+type PublishJob = { target: number; started: boolean; since: number; fp?: string; hidden?: boolean };
 const PUBLISH_KEY = "np-website-publish";
 /**
  * What the public site looked like at the last published version. The board's
@@ -155,6 +155,20 @@ function writeJSON(key: string, value: unknown) {
     else localStorage.setItem(key, JSON.stringify(value));
   } catch {}
 }
+/** Phone width, the same line the shared styles use. */
+const PHONE = "(max-width: 639.98px)";
+function useIsPhone() {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(PHONE);
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(PHONE).matches,
+    () => false
+  );
+}
+
 /** The time now, for stamping publish events (only ever called from handlers and timers). */
 const nowMs = () => Date.now();
 const clock = (t: number) => new Date(t).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
@@ -216,6 +230,14 @@ export default function WebsitePage() {
   /** Where a publish is up to. Shown in the header on every screen size. */
   const [pub, setPub] = useState<PublishStatus>({ phase: "idle" });
   const [showPublishDetail, setShowPublishDetail] = useState(false);
+  /** The note under a queued or building publish, put away with ×. The spinner stays. */
+  const [publishNoteHidden, setPublishNoteHidden] = useState(false);
+  /**
+   * On phones the publish note sits at the top of the page rather than in the
+   * sticky header, where a long wait or error took a fifth of the screen.
+   */
+  const isPhone = useIsPhone();
+  const publishNoteSpot = useRef<HTMLDivElement>(null);
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   /** "Find a person": narrows the current tab by name. */
   const [query, setQuery] = useState("");
@@ -1143,6 +1165,7 @@ export default function WebsitePage() {
    */
   const watchPublish = (job: PublishJob) => {
     writeJSON(PUBLISH_KEY, job);
+    setPublishNoteHidden(!!job.hidden);
     // Without a GitHub token nothing starts the build: it waits for GitHub's
     // scheduled check, which is set to every 5 minutes but measured at 29 to 53
     // minutes apart. So a long wait here is normal and must not be reported as
@@ -1152,8 +1175,8 @@ export default function WebsitePage() {
       phase: job.started ? "building" : "queued",
       at: job.since,
       message: job.started
-        ? "Building the site. It takes about four minutes."
-        : "Queued. GitHub usually starts the build within the hour. You can leave this page.",
+        ? "The build takes about four minutes. You can leave this page."
+        : "GitHub usually starts the build within the hour, then it takes a few minutes. You can leave this page.",
     });
     if (poll.current) window.clearInterval(poll.current);
     const stop = () => {
@@ -1174,6 +1197,7 @@ export default function WebsitePage() {
         writeJSON(PUBLISH_KEY, null);
         if (status.published === job.target && job.fp) writeJSON(PUBLISHED_FP_KEY, { version: job.target, fp: job.fp });
         setPub({ phase: "done", at: Date.now(), message: "Published. The site is up to date." });
+        tellPhone("Published. The site is up to date.");
         setDirtyLocal(false);
         const published = status.published;
         setManifest((m) => (m ? { ...m, published_version: published } : m));
@@ -1189,6 +1213,7 @@ export default function WebsitePage() {
             at: job.since,
             message: "The build hasn't finished after 20 minutes, so something may be wrong with it. Try publishing again.",
           });
+          tellPhone("The build hasn't finished.", true);
         } else {
           // still not a fault: it publishes on its own once GitHub runs
           setPub({ phase: "slow", at: job.since, message: "Still waiting on GitHub. It will publish on its own, so check back later." });
@@ -1199,8 +1224,42 @@ export default function WebsitePage() {
     poll.current = window.setInterval(check, 10000);
   };
 
+  /** True when the publish note's spot, at the top of the page on a phone, is scrolled out of sight. */
+  const publishNoteOutOfSight = () => {
+    const spot = publishNoteSpot.current;
+    if (!spot) return false;
+    const header = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+    return spot.getBoundingClientRect().top < header;
+  };
+
+  /** Bring the publish note into view (on a phone it sits at the top of the page). */
+  const showPublishNote = () => {
+    setPublishNoteHidden(false);
+    const job = readJSON<PublishJob>(PUBLISH_KEY);
+    if (job?.hidden) writeJSON(PUBLISH_KEY, { ...job, hidden: false });
+    if (window.matchMedia(PHONE).matches) {
+      window.setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 0);
+    }
+  };
+
+  const hidePublishNote = () => {
+    setPublishNoteHidden(true);
+    const job = readJSON<PublishJob>(PUBLISH_KEY);
+    if (job) writeJSON(PUBLISH_KEY, { ...job, hidden: true });
+  };
+
+  /**
+   * On a phone, scrolled down the board, the note at the top can't be seen,
+   * so the outcome also shows as a toast. The header still says where it's up to.
+   */
+  const tellPhone = (text: string, failed = false) => {
+    if (!window.matchMedia(PHONE).matches || !publishNoteOutOfSight()) return;
+    toast(text, failed ? { tone: "error", action: { label: "See why", onClick: showPublishNote } } : undefined);
+  };
+
   const publish = async () => {
     setShowPublishDetail(false);
+    setPublishNoteHidden(false);
     setPub({ phase: "starting" });
     // Anything still waiting to save goes first, so the build has it.
     window.clearTimeout(boardTimer.current);
@@ -1214,6 +1273,7 @@ export default function WebsitePage() {
       res = await fetch("/api/admin/website/publish", { method: "POST" });
     } catch {
       setPub({ phase: "error", message: "Couldn't reach the server. Check your connection and try again." });
+      tellPhone("Couldn't publish.", true);
       return;
     }
     if (res.status === 401) {
@@ -1230,14 +1290,17 @@ export default function WebsitePage() {
         message: plain || "Couldn't start the build. The board is saved, so try again in a moment.",
         detail: raw ? `${raw} (${res.status})` : `The server answered ${res.status}.`,
       });
+      tellPhone("Couldn't publish.", true);
       return;
     }
     if (data.upToDate) {
       setPub({ phase: "done", at: nowMs(), message: "Everything on the board is already on the site." });
+      tellPhone("Everything on the board is already on the site.");
       setDirtyLocal(false);
       return;
     }
     watchPublish({ target: data.version, started: Boolean(data.started), since: nowMs(), fp });
+    tellPhone(data.started ? "Building the site. It takes about four minutes." : "Queued. GitHub usually starts the build within the hour.");
   };
 
   // A publish asked for earlier (or in another tab) is still being waited on: carry on watching it.
@@ -1564,32 +1627,119 @@ export default function WebsitePage() {
     />
   );
 
+  const waitingOnBuild = pub.phase === "queued" || pub.phase === "building";
+  /** What a publish is up to, in words, beside the Publish button. */
+  const publishLabel = publishing ? (
+    pub.phase === "starting" ? (
+      <span className="text-neutral-600">Publishing</span>
+    ) : (
+      // Queued or building: the note under it can be put away and brought back from here
+      <button
+        type="button"
+        onClick={() => (publishNoteHidden || isPhone ? showPublishNote() : hidePublishNote())}
+        aria-expanded={!publishNoteHidden}
+        aria-controls="publish-note"
+        title={publishNoteHidden ? "Show what's happening" : undefined}
+        className="relative -mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-neutral-600 hover:bg-neutral-100 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-y-1 max-sm:before:inset-x-0"
+      >
+        <Spinner />
+        {pub.phase === "queued" ? "Queued" : "Building"}
+        {pub.at && <span className="tabular-nums">since {clock(pub.at)}</span>}
+      </button>
+    )
+  ) : pub.phase === "error" ? (
+    isPhone ? (
+      <button
+        type="button"
+        onClick={showPublishNote}
+        className="relative -mx-1.5 flex items-center gap-1.5 rounded-md px-1.5 py-1 text-red-600 hover:bg-neutral-100 before:absolute before:-inset-y-1 before:inset-x-0"
+      >
+        <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+        Publish failed
+      </button>
+    ) : (
+      <>
+        <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+        <span className="text-red-600">Publish failed</span>
+      </>
+    )
+  ) : dirty ? (
+    <>
+      <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+      <span className="text-amber-700">Unpublished changes</span>
+    </>
+  ) : (
+    <span className="text-neutral-500">Site up to date</span>
+  );
+
+  const showNote = pub.phase !== "idle" && pub.phase !== "starting" && !(waitingOnBuild && publishNoteHidden);
+  /** The longer note: what's happening, what went wrong, and what to do next. */
+  const publishNote = showNote ? (
+    <div id="publish-note" className="text-[13px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <p
+          className={`min-w-0 flex-1 basis-60 ${
+            pub.phase === "error" ? "text-red-600" : pub.phase === "done" ? "text-nice-black" : "text-neutral-600"
+          }`}
+        >
+          {pub.message}
+          {pub.at && (pub.phase === "done" || pub.phase === "error" || pub.phase === "slow") && (
+            <span className="text-neutral-500">
+              {" "}
+              {pub.phase === "slow" ? `Since ${clock(pub.at)}.` : `${clock(pub.at)}.`}
+            </span>
+          )}
+        </p>
+        {/* on a phone these drop below the sentence: line a borderless first button up with it */}
+        <div className={`-my-1 flex items-center gap-1 ${pub.detail || pub.phase === "done" ? "max-sm:-ml-3" : ""}`}>
+          {pub.detail && (
+            <button
+              type="button"
+              aria-expanded={showPublishDetail}
+              onClick={() => setShowPublishDetail((v) => !v)}
+              className="btn btn-ghost btn-sm"
+            >
+              Details
+            </button>
+          )}
+          {(pub.phase === "error" || pub.phase === "slow") && (
+            <button type="button" onClick={publish} className="btn btn-secondary btn-sm">
+              Try again
+            </button>
+          )}
+          {pub.phase === "done" && (
+            <a href="https://nicepeople.au" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+              View the site <ExternalIcon />
+            </a>
+          )}
+          <IconButton
+            aria-label={waitingOnBuild ? "Hide this note" : "Dismiss"}
+            title={waitingOnBuild ? "Hide this note. It keeps going, and the header still shows it." : undefined}
+            onClick={() => {
+              if (waitingOnBuild) return hidePublishNote();
+              setPub({ phase: "idle" });
+              if (pub.phase === "slow") writeJSON(PUBLISH_KEY, null);
+            }}
+          >
+            <CrossIcon className="size-4" />
+          </IconButton>
+        </div>
+      </div>
+      {showPublishDetail && pub.detail && (
+        <pre className="mt-2 max-h-20 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-nice-border bg-white p-3 font-mono text-xs text-neutral-600 sm:max-h-40 sm:border-0 sm:bg-neutral-50">
+          {pub.detail}
+        </pre>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div className="min-h-screen bg-white text-nice-black">
       <AdminHeader
         current="/admin/website"
         actions={
           <>
-            <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px]">
-              {publishing ? (
-                <>
-                  <Spinner />
-                  <span className="text-neutral-600">Publishing</span>
-                </>
-              ) : pub.phase === "error" ? (
-                <>
-                  <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
-                  <span className="text-red-600">Publish failed</span>
-                </>
-              ) : dirty ? (
-                <>
-                  <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
-                  <span className="text-amber-700">Unpublished changes</span>
-                </>
-              ) : (
-                <span className="text-neutral-500">Site up to date</span>
-              )}
-            </span>
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-[13px]">{publishLabel}</span>
             <button
               type="button"
               onClick={publish}
@@ -1601,68 +1751,22 @@ export default function WebsitePage() {
             </button>
           </>
         }
-        subheader={
-          pub.phase !== "idle" && pub.phase !== "starting" ? (
-            <div role="status" aria-live="polite" className="text-[13px]">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <p
-                  className={`min-w-0 flex-1 basis-60 ${
-                    pub.phase === "error" ? "text-red-600" : pub.phase === "done" ? "text-nice-black" : "text-neutral-600"
-                  }`}
-                >
-                  {pub.message}
-                  {pub.at && (
-                    <span className="text-neutral-500">
-                      {" "}
-                      {pub.phase === "done" || pub.phase === "error" ? `${clock(pub.at)}.` : `Since ${clock(pub.at)}.`}
-                    </span>
-                  )}
-                </p>
-                <div className="flex items-center gap-1">
-                  {pub.detail && (
-                    <button
-                      type="button"
-                      aria-expanded={showPublishDetail}
-                      onClick={() => setShowPublishDetail((v) => !v)}
-                      className="btn btn-ghost btn-sm"
-                    >
-                      Details
-                    </button>
-                  )}
-                  {(pub.phase === "error" || pub.phase === "slow") && (
-                    <button type="button" onClick={publish} className="btn btn-secondary btn-sm">
-                      Try again
-                    </button>
-                  )}
-                  {pub.phase === "done" && (
-                    <a href="https://nicepeople.au" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
-                      View the site <ExternalIcon />
-                    </a>
-                  )}
-                  {(pub.phase === "done" || pub.phase === "error" || pub.phase === "slow") && (
-                    <IconButton
-                      aria-label="Dismiss"
-                      onClick={() => {
-                        setPub({ phase: "idle" });
-                        if (pub.phase === "slow") writeJSON(PUBLISH_KEY, null);
-                      }}
-                    >
-                      <CrossIcon className="size-4" />
-                    </IconButton>
-                  )}
-                </div>
-              </div>
-              {showPublishDetail && pub.detail && (
-                <pre className="mt-2 max-h-28 overflow-auto sm:max-h-40 whitespace-pre-wrap break-words rounded-lg bg-neutral-50 p-3 font-mono text-xs text-neutral-600">
-                  {pub.detail}
-                </pre>
-              )}
-            </div>
-          ) : undefined
-        }
+        subheader={!isPhone && publishNote ? publishNote : undefined}
       />
 
+      {/* Said aloud as it changes, wherever the note itself is showing */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {pub.phase !== "idle" && pub.phase !== "error" ? pub.message : ""}
+      </p>
+      <p className="sr-only" role="alert">
+        {pub.phase === "error" ? pub.message : ""}
+      </p>
+
       <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">
+        <div ref={publishNoteSpot} />
+        {isPhone && publishNote && (
+          <div className="-mt-3 mb-5 rounded-lg border border-nice-border bg-neutral-50 px-3 py-2.5">{publishNote}</div>
+        )}
         <div className="mb-6">
           <h1 className="text-2xl font-semibold">Website</h1>
           <p className="mt-1 text-[13px] text-neutral-500">
