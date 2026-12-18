@@ -26,6 +26,9 @@ type PublicSubmission = ShortlistPerson;
 /** Where a heart was tapped: decides whether Undo and errors need a toast. */
 type PickSource = "grid" | "person" | "sheet";
 
+/** Marks a history entry for a person opened from the grid (see openPerson). */
+const PERSON_ENTRY = "npPersonFromGrid";
+
 /** Takes back a message, wherever it ended up (toast or phone bar). */
 type Dismiss = { current: () => void };
 
@@ -355,38 +358,52 @@ function ClientLookbook() {
         : data?.job.title,
   );
 
-  // Grid scroll position to come back to, and whether opening the person
-  // added a history entry (a shared ?p= link opens straight into a person).
+  // Where the grid was scrolled to, to come back to after a person.
   const gridScroll = useRef(0);
-  const pushedPerson = useRef(false);
+  useEffect(() => {
+    if (activeId) return;
+    // Only while the grid is what's in the URL: the swap to a person can
+    // clamp the scroll a moment before this listener goes.
+    const onScroll = () => {
+      if (!new URLSearchParams(window.location.search).get("p")) gridScroll.current = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [activeId]);
 
+  // A person opened from the grid gets its own history entry, marked so that
+  // closing it (from wherever: a click, Back then Forward, a reload) steps
+  // back to the grid entry before it. A shared ?p= link has no grid entry
+  // behind it, so closing that one swaps the person for the grid in place.
   const openPerson = useCallback((id: string) => {
     gridScroll.current = window.scrollY;
-    pushedPerson.current = true;
-    window.history.pushState(null, "", `${pathname}?p=${encodeURIComponent(id)}`);
+    window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
   }, [pathname]);
 
   /** Previous / next person: replaces the entry, so one Back returns to the grid. */
   const showPerson = useCallback((id: string) => {
-    window.history.replaceState(null, "", `${pathname}?p=${encodeURIComponent(id)}`);
+    const fromGrid = Boolean(window.history.state?.[PERSON_ENTRY]);
+    window.history.replaceState({ [PERSON_ENTRY]: fromGrid }, "", `${pathname}?p=${encodeURIComponent(id)}`);
   }, [pathname]);
 
   const closePerson = useCallback(() => {
     moveBarNoticeToToast();
-    if (pushedPerson.current) window.history.back();
+    if (window.history.state?.[PERSON_ENTRY]) window.history.back();
     else window.history.replaceState(null, "", pathname);
   }, [pathname, moveBarNoticeToToast]);
 
-  // A person opens at the top; closing goes back to where the grid was.
-  const wasOpen = useRef(false);
+  // A person opens at the top; closing goes back to where the grid was, with
+  // keyboard focus on that person's card (not back at the top of the page).
+  const lastOpenId = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (activeId) {
       window.scrollTo(0, 0);
-      wasOpen.current = true;
-    } else if (wasOpen.current) {
-      wasOpen.current = false;
-      pushedPerson.current = false;
+      lastOpenId.current = activeId;
+    } else if (lastOpenId.current) {
+      const id = lastOpenId.current;
+      lastOpenId.current = null;
       window.scrollTo(0, gridScroll.current);
+      document.querySelector<HTMLElement>(`[data-open-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     }
   }, [activeId]);
 

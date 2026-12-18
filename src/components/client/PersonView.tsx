@@ -75,6 +75,13 @@ export function PersonView({
   const name = fullName(person);
   const handle = instagramHandle(person.instagram || "");
 
+  // Opening a person puts keyboard and screen reader focus on their name
+  // (moving between people keeps focus where it is; the counter announces them).
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+
   // Latest callbacks for the key listener.
   const keys = useRef({ onBack, onPrev, onNext, onTogglePick, canPick });
   useEffect(() => {
@@ -200,7 +207,9 @@ export function PersonView({
           <div className="min-w-0 space-y-6 md:sticky md:top-20 md:max-w-md md:flex-1">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-semibold text-nice-black">{name}</h1>
+                <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold text-nice-black">
+                  {name}
+                </h1>
                 {person.booked && <span className="badge badge-neutral">Booked</span>}
               </div>
               {handle && (

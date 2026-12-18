@@ -64,6 +64,8 @@ export function PersonCard({
         type="button"
         onClick={onOpen}
         aria-label={`Open ${name}`}
+        // Focus comes back here when their person view closes.
+        data-open-id={person.id}
         className="absolute inset-0 rounded-xl sm:rounded-2xl"
       />
 
