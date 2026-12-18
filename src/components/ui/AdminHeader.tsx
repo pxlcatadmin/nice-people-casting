@@ -1,7 +1,6 @@
 import Image from "next/image";
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { AdminNav } from "@/components/AdminNav";
+import { AdminLink, AdminNav } from "@/components/AdminNav";
 
 const WIDTHS = {
   "5xl": "max-w-5xl",
@@ -38,9 +37,9 @@ export function AdminHeader({
       <div className={`mx-auto px-5 sm:px-6 ${WIDTHS[width]}`}>
         <div className="flex min-h-14 flex-wrap items-center gap-x-4 sm:flex-nowrap">
           <div className="flex h-14 min-w-0 items-center gap-2 min-[380px]:gap-3 sm:gap-5">
-            <Link href="/admin" className="shrink-0 rounded-md">
+            <AdminLink href="/admin" className="shrink-0 rounded-md">
               <Image src="/nice-people-logo.png" alt="Nice People" width={72} height={32} unoptimized priority />
-            </Link>
+            </AdminLink>
             {/* Scrolls sideways only if the tabs can't fit (under ~320px). The padding keeps the
                 tabs' tap areas and focus rings inside the scroll box; the negative margin cancels it. */}
             <div className="-mx-1 -my-1.5 min-w-0 overflow-x-auto px-1 py-1.5 hide-scrollbar">
