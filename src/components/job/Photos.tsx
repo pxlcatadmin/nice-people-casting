@@ -278,7 +278,7 @@ export function PhotoStrip({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- storage URLs */}
                 <img src={photo} alt="" draggable={false} className="h-24 w-auto object-contain" />
-                <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[10px] text-white tabular-nums">
+                <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 text-xs text-white tabular-nums">
                   {i + 1}
                 </span>
               </button>

@@ -610,7 +610,7 @@ function JobReview() {
 
   const deleteSubmission = async (s: Submission) => {
     const ok = await confirm({
-      title: "Delete this submission?",
+      title: "Delete this applicant?",
       body: `${fullName(s)} and their photos will be gone from this casting. This can't be undone.`,
       confirmLabel: "Delete",
       danger: true,
@@ -942,7 +942,7 @@ function JobReview() {
       {!query && (
         <kbd
           aria-hidden="true"
-          className="pointer-events-none absolute right-2 top-1/2 hidden h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded border border-nice-border bg-neutral-50 px-1 font-sans text-[11px] text-neutral-500 lg:inline-flex"
+          className="pointer-events-none absolute right-2 top-1/2 hidden h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded border border-nice-border bg-neutral-50 px-1 font-sans text-xs text-neutral-500 lg:inline-flex"
         >
           /
         </kbd>
@@ -1051,7 +1051,9 @@ function JobReview() {
 
             {/* Filters and view */}
             <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
-              {!isDesktop && searchField("w-full")}
+              {/* Phones reviewing in the slideshow don't need the search taking a row;
+                  it's there in Grid and Table, or whenever a search is active. */}
+              {!isDesktop && searchField(`w-full sm:w-56 ${viewMode === "slideshow" && !query ? "max-sm:hidden" : ""}`)}
               <select
                 aria-label="Filter by status"
                 value={filterStatus}
@@ -1084,7 +1086,14 @@ function JobReview() {
                   ))}
                 </select>
               )}
-              <div className="segmented ml-auto max-sm:ml-0 max-sm:h-10 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center" role="group" aria-label="View">
+              {/* On phones the view switch gets its own row when there's a role filter too. */}
+              <div
+                className={`segmented ml-auto max-sm:h-10 ${
+                  availableRoles.length > 0 ? "max-sm:ml-0 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center" : ""
+                }`}
+                role="group"
+                aria-label="View"
+              >
                 {(["slideshow", "grid", "table"] as ViewMode[]).map((mode) => (
                   <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => changeView(mode)}>
                     {mode === "slideshow" ? "Slideshow" : mode === "grid" ? "Grid" : "Table"}
@@ -1324,7 +1333,7 @@ function JobReview() {
                       onClick={() => deleteSubmission(current)}
                       className="btn btn-ghost btn-sm w-full text-neutral-500 hover:bg-red-50 hover:text-red-600"
                     >
-                      Delete submission
+                      Delete applicant
                     </button>
                     <p className="mt-3 hidden text-center text-xs text-neutral-500 lg:block">
                       Arrows move between people, S shortlists.{" "}
@@ -1355,7 +1364,7 @@ function JobReview() {
           )}
         </div>
       ) : (
-        <div className="mx-auto max-w-6xl px-5 py-6 sm:px-6 max-lg:pb-28">
+        <div className={`mx-auto max-w-6xl px-5 py-6 sm:px-6 ${selectedPeople.length > 0 ? "pb-28" : ""}`}>
           {viewMode === "grid" ? (
             <ApplicantGrid
               list={filtered}

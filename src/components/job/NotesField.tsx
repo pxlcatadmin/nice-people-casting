@@ -108,7 +108,7 @@ export function NotesField({
         placeholder="Add notes. Type Role: Hero to group them on the client page."
         rows={3}
         aria-describedby={statusId}
-        className="field resize-y min-h-20"
+        className="field resize-y min-h-20 max-sm:text-base"
       />
       <div className="mt-1.5 flex min-h-5 items-start justify-between gap-3 text-xs">
         <span className="min-w-0 text-neutral-500">

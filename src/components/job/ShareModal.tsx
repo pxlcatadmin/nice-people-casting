@@ -189,7 +189,7 @@ export function ShareModal({
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder="e.g. Hair brand (Sarah)"
-              className="field"
+              className="field max-sm:text-base"
               maxLength={120}
               autoComplete="off"
               // Straight into the name with a mouse; on touch screens this would
@@ -201,7 +201,7 @@ export function ShareModal({
             <label htmlFor={`${ids}-expiry`} className="label">
               Link expires
             </label>
-            <select id={`${ids}-expiry`} value={expiry} onChange={(e) => setExpiry(e.target.value)} className="field">
+            <select id={`${ids}-expiry`} value={expiry} onChange={(e) => setExpiry(e.target.value)} className="field max-sm:text-base">
               {EXPIRY_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -373,7 +373,7 @@ export function ShareModal({
                         value={manualCopy.url}
                         onFocus={(e) => e.currentTarget.select()}
                         autoFocus
-                        className="field field-sm font-mono text-xs"
+                        className="field field-sm font-mono text-xs max-sm:text-base"
                       />
                       <p className="hint mt-1">Press {isMac ? "⌘C" : "Ctrl+C"} to copy.</p>
                     </div>

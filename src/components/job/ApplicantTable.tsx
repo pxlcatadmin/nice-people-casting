@@ -59,7 +59,7 @@ export function ApplicantTable({
           }`}
         >
           {label}
-          <span aria-hidden="true" className={`w-2.5 text-[10px] ${active ? "" : "opacity-0"}`}>
+          <span aria-hidden="true" className={`w-3 text-xs ${active ? "" : "opacity-0"}`}>
             {active && sort!.dir === "desc" ? "↓" : "↑"}
           </span>
         </button>
