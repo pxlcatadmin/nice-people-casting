@@ -46,8 +46,10 @@ export function AdminHeader({
               <AdminNav current={current} />
             </div>
           </div>
+          {/* The second-row spacing sits on the buttons themselves, so actions hidden on
+              this screen (max-sm:hidden) leave no empty strip under the tabs. */}
           {actions && (
-            <div className="ml-auto flex shrink-0 items-center gap-2 py-1 sm:py-0">{actions}</div>
+            <div className="ml-auto flex shrink-0 items-center gap-2 *:my-1 sm:*:my-0">{actions}</div>
           )}
         </div>
         {subheader && <div className="pb-3">{subheader}</div>}
