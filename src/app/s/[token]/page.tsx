@@ -4,6 +4,15 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Image from "next/image";
 import VideoEmbed from "@/components/VideoEmbed";
+import { StatePage } from "@/components/ui/StatePage";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { usePageTitle } from "@/components/ui/usePageTitle";
+import {
+  ShortlistHeader,
+  ShortlistSkeleton,
+  DeadLinkPage,
+  type DeadReason,
+} from "@/components/client/ShortlistStates";
 
 interface PublicSubmission {
   id: string;
@@ -45,32 +54,70 @@ interface ShareData {
   client_name: string;
 }
 
+type LoadResult =
+  | { kind: "ready"; data: ShareData }
+  | { kind: "dead"; reason: DeadReason }
+  | { kind: "error" };
+
+/**
+ * Only a 404 not_found or a 403 expired/revoked means the link is gone.
+ * A server error, an HTML error page or no signal is "error", so the client
+ * gets Try again instead of being told their link is dead.
+ */
+async function loadShortlist(token: string): Promise<LoadResult> {
+  try {
+    const res = await fetch(`/api/shortlist/${token}`, { cache: "no-store" });
+    if (res.ok) return { kind: "ready", data: (await res.json()) as ShareData };
+    const code = await res
+      .json()
+      .then((b: { error?: string }) => b?.error)
+      .catch(() => undefined);
+    if (res.status === 404 && code === "not_found") return { kind: "dead", reason: "not_found" };
+    if (res.status === 403 && (code === "expired" || code === "revoked")) return { kind: "dead", reason: code };
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
 export default function ClientLookbook() {
-  const { token } = useParams();
+  const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<ShareData | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  // "dead" only when the API says the link itself is gone. Anything else
+  // (server error, bad signal) is "error" and offers Try again.
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [dead, setDead] = useState<DeadReason | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [currentPhoto, setCurrentPhoto] = useState(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
+  usePageTitle(data?.job.title);
+
+  // Bumped by "Try again" to load the shortlist again.
+  const [loadKey, setLoadKey] = useState(0);
+
   useEffect(() => {
-    async function fetchData() {
-      try {
-        const res = await fetch(`/api/shortlist/${token}`);
-        if (!res.ok) {
-          const body = await res.json();
-          setError(body.error || "not_found");
-        } else {
-          setData(await res.json());
-        }
-      } catch {
-        setError("error");
+    let cancelled = false;
+    loadShortlist(token).then((result) => {
+      if (cancelled) return;
+      if (result.kind === "ready") {
+        setData(result.data);
+        setStatus("ready");
+      } else if (result.kind === "dead") {
+        setDead(result.reason);
+      } else {
+        setStatus("error");
       }
-      setLoading(false);
-    }
-    fetchData();
-  }, [token]);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, loadKey]);
+
+  const retry = useCallback(() => {
+    setStatus("loading");
+    setLoadKey((k) => k + 1);
+  }, []);
 
   // Keyboard navigation in detail view
   useEffect(() => {
@@ -151,35 +198,37 @@ export default function ClientLookbook() {
     touchStart.current = null;
   };
 
-  if (loading) {
+  if (dead) {
+    return <DeadLinkPage reason={dead} />;
+  }
+
+  if (status === "loading" && !data) {
+    return <ShortlistSkeleton />;
+  }
+
+  if (status === "error" || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-white">
-        <Image src="/nice-people-logo.png" alt="Nice People" width={90} height={40} unoptimized className="animate-pulse" />
+      <div className="min-h-dvh bg-white">
+        <ShortlistHeader />
+        <main id="main" className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+          <ErrorState
+            title="Couldn't load the shortlist."
+            message="Check your connection and try again."
+            onRetry={retry}
+          />
+        </main>
       </div>
     );
   }
 
-  if (error) {
+  if (data.submissions.length === 0) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image src="/nice-people-logo.png" alt="Nice People" width={108} height={48} unoptimized className="mb-6" />
-        <h1 className="text-xl font-semibold text-center mb-2">
-          {error === "not_found" ? "Link not found" : "This link is no longer active"}
-        </h1>
-        <p className="text-gray-400 text-sm text-center max-w-xs">
-          Please contact the agency for an updated link.
-        </p>
-      </div>
-    );
-  }
-
-  if (!data || data.submissions.length === 0) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image src="/nice-people-logo.png" alt="Nice People" width={108} height={48} unoptimized className="mb-6" />
-        <h1 className="text-xl font-semibold text-center mb-2">No talent shortlisted yet</h1>
-        <p className="text-gray-400 text-sm text-center max-w-xs">The agency is still reviewing submissions.</p>
-      </div>
+      <StatePage
+        logoHref={null}
+        title="No one on this shortlist yet"
+        message="We're still putting it together. Check back soon."
+        secondary={{ label: "Email Nice People", href: "mailto:info@nicepeople.au" }}
+      />
     );
   }
 
