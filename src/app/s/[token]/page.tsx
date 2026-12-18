@@ -7,6 +7,10 @@ import VideoEmbed from "@/components/VideoEmbed";
 import { StatePage } from "@/components/ui/StatePage";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { usePageTitle } from "@/components/ui/usePageTitle";
+import { shouldIgnoreHotkey } from "@/lib/hotkeys";
+import { NoteField } from "@/components/client/NoteField";
+import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
+import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import {
   ShortlistHeader,
   ShortlistSkeleton,
@@ -87,20 +91,39 @@ export default function ClientLookbook() {
   // (server error, bad signal) is "error" and offers Try again.
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [dead, setDead] = useState<DeadReason | null>(null);
+  // Set when a save fails because the link died while the page was open.
+  const [deadNote, setDeadNote] = useState<string | undefined>();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [currentPhoto, setCurrentPhoto] = useState(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
   usePageTitle(data?.job.title);
 
+  const { write, flushNow } = useShortlistWrites(token);
+
+  /** A save came back saying the link is gone or picks are off: show that. */
+  const handleWriteResult = useCallback((result: WriteResult) => {
+    if (result.ok) return;
+    if (result.dead) {
+      setDeadNote("Your last change wasn't saved.");
+      setDead(result.dead);
+    } else if (result.selectionsOff) {
+      setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
+    }
+  }, []);
+
+  const notes = useNoteDrafts({ write, flushNow, onResult: handleWriteResult });
+
   // Bumped by "Try again" to load the shortlist again.
   const [loadKey, setLoadKey] = useState(0);
 
+  const resetNotes = notes.reset;
   useEffect(() => {
     let cancelled = false;
     loadShortlist(token).then((result) => {
       if (cancelled) return;
       if (result.kind === "ready") {
+        resetNotes(result.data.submissions);
         setData(result.data);
         setStatus("ready");
       } else if (result.kind === "dead") {
@@ -112,7 +135,7 @@ export default function ClientLookbook() {
     return () => {
       cancelled = true;
     };
-  }, [token, loadKey]);
+  }, [token, loadKey, resetNotes]);
 
   const retry = useCallback(() => {
     setStatus("loading");
@@ -123,6 +146,8 @@ export default function ClientLookbook() {
   useEffect(() => {
     if (activeIndex === null || !data) return;
     const handleKey = (e: KeyboardEvent) => {
+      // Never while typing a note (arrows move the caret, Escape leaves the field).
+      if (shouldIgnoreHotkey(e)) return;
       if (e.key === "ArrowRight") {
         e.preventDefault();
         setActiveIndex((i) => Math.min((i ?? 0) + 1, data.submissions.length - 1));
@@ -139,6 +164,15 @@ export default function ClientLookbook() {
     return () => window.removeEventListener("keydown", handleKey);
   }, [activeIndex, data]);
 
+  // Save the note of the person being left (next, previous, back, Escape).
+  // Leaving removes the field without a blur, so this is what saves it.
+  const activeId = activeIndex !== null ? data?.submissions[activeIndex]?.id ?? null : null;
+  const commitNote = notes.commit;
+  useEffect(() => {
+    if (!activeId) return;
+    return () => commitNote(activeId);
+  }, [activeId, commitNote]);
+
   // Preload next submission photos
   useEffect(() => {
     if (activeIndex === null || !data) return;
@@ -151,10 +185,13 @@ export default function ClientLookbook() {
     }
   }, [activeIndex, data]);
 
-  const toggleSelection = useCallback(async (submissionId: string) => {
+  const toggleSelection = useCallback((submissionId: string) => {
     if (!data?.allow_selections) return;
     const sub = data.submissions.find((s) => s.id === submissionId);
     if (!sub) return;
+
+    // Save a half-typed note first: un-hearting hides the field.
+    notes.commit(submissionId);
 
     const newSelected = !sub.selected;
     // Optimistic update
@@ -165,20 +202,8 @@ export default function ClientLookbook() {
       ),
     } : prev);
 
-    await fetch(`/api/shortlist/${token}/select`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ submission_id: submissionId, selected: newSelected }),
-    });
-  }, [data, token]);
-
-  const saveNote = useCallback(async (submissionId: string, note: string) => {
-    await fetch(`/api/shortlist/${token}/select`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ submission_id: submissionId, selected: true, note }),
-    });
-  }, [token]);
+    write(submissionId, { selected: newSelected }).then(handleWriteResult);
+  }, [data, notes, write, handleWriteResult]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -199,7 +224,7 @@ export default function ClientLookbook() {
   };
 
   if (dead) {
-    return <DeadLinkPage reason={dead} />;
+    return <DeadLinkPage reason={dead} note={deadNote} />;
   }
 
   if (status === "loading" && !data) {
@@ -378,12 +403,16 @@ export default function ClientLookbook() {
                     {active.selected ? "Selected" : "Select"}
                   </button>
                   {active.selected && (
-                    <textarea
-                      defaultValue={active.selection_note}
-                      onBlur={(e) => saveNote(active.id, e.target.value)}
-                      placeholder="Add a note..."
-                      rows={2}
-                      className="w-full mt-2 px-3 py-2 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400 resize-none animate-fade-in"
+                    <NoteField
+                      key={active.id}
+                      id={active.id}
+                      firstName={active.first_name}
+                      value={notes.valueFor(active.id, active.selection_note)}
+                      status={notes.statusFor(active.id)}
+                      onChange={(text) => notes.change(active.id, text)}
+                      onCommit={() => notes.commit(active.id)}
+                      onRetry={() => notes.retry(active.id)}
+                      className="mt-4 animate-fade-in"
                     />
                   )}
                 </div>
