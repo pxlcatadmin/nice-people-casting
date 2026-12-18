@@ -41,12 +41,14 @@ export function ShortlistSkeleton() {
           Loading the shortlist…
         </p>
         <Skeleton className="h-7 w-64 max-w-full" />
-        <Skeleton className="mt-2 h-4 w-40" />
-        <ul className="mt-8 grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-6 lg:grid-cols-3">
+        <Skeleton className="mt-2 h-4 w-20" />
+        <Skeleton className="mt-4 h-4 w-full max-w-xl" />
+        <Skeleton className="mt-1.5 h-4 w-2/3 max-w-sm" />
+        <ul className="mt-8 grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-8 lg:grid-cols-3">
           {Array.from({ length: 6 }, (_, i) => (
             <li key={i}>
-              <Skeleton className="aspect-[3/4] rounded-2xl" />
-              <Skeleton className="mt-3 h-4 w-3/5" />
+              <Skeleton className="aspect-[3/4] rounded-xl sm:rounded-2xl" />
+              <Skeleton className="mt-2.5 h-4 w-3/5" />
               <Skeleton className="mt-1.5 h-3 w-2/5" />
             </li>
           ))}

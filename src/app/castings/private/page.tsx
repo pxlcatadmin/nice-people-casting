@@ -46,7 +46,7 @@ export default async function PrivateCastingsPage() {
         footerAside={<p>Private link, please don&apos;t share</p>}
       >
         {count === 0 ? (
-          <div className="rounded-lg border border-nice-border px-6 py-8 text-center">
+          <div className="rounded-xl border border-nice-border px-6 py-8 text-center">
             <p className="text-sm text-neutral-600">No private castings right now.</p>
           </div>
         ) : (

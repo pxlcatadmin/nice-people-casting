@@ -43,7 +43,7 @@ export default async function PublicCastingsPage() {
         footerAside={<InstagramLink />}
       >
         {count === 0 ? (
-          <div className="rounded-lg border border-nice-border px-6 py-8 text-center">
+          <div className="rounded-xl border border-nice-border px-6 py-8 text-center">
             <p className="text-sm text-neutral-600">We post new castings on Instagram first.</p>
             <a
               href="https://instagram.com/nicepeopleau"

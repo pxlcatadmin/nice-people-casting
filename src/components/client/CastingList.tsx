@@ -102,7 +102,7 @@ export function CastingCards({ castings }: { castings: ListedCasting[] }) {
         <li key={c.id}>
           <Link
             href={`/${c.slug}`}
-            className="group flex items-center gap-3 rounded-lg border border-nice-border px-4 py-3.5 transition-colors hover:border-neutral-400"
+            className="group flex items-center gap-3 rounded-xl border border-nice-border px-4 py-3.5 transition-colors hover:border-neutral-400"
           >
             <div className="min-w-0 flex-1">
               {c.shoot_date && (
