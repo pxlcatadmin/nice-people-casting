@@ -150,6 +150,9 @@ function ClientLookbook() {
   const noteToasts = useRef(new Map<string, number>());
   // Toasts about picks (Undo, couldn't save): they go when picks are switched off.
   const pickToasts = useRef(new Set<number>());
+  // Each person's "removed from your picks" toast (one at a time): any new
+  // tap on their heart closes it, and un-hearting again shows a fresh one.
+  const undoToasts = useRef(new Map<string, number>());
   // People whose last pick failed: that message's Try again sends their note too.
   const pickFailed = useRef(new Set<string>());
 
@@ -175,6 +178,7 @@ function ClientLookbook() {
       for (const shown of [...noteToasts.current.values(), ...pickToasts.current]) toast.dismiss(shown);
       noteToasts.current.clear();
       pickToasts.current.clear();
+      undoToasts.current.clear();
     }
   }, [toast]);
 
@@ -455,6 +459,14 @@ function ClientLookbook() {
     applyPick(id, selected);
     if (selected) setBounceId(id);
 
+    // Their last "removed" toast is out of date now (its Undo would do nothing).
+    const staleUndo = undoToasts.current.get(id);
+    if (staleUndo !== undefined) {
+      toast.dismiss(staleUndo);
+      pickToasts.current.delete(staleUndo);
+      undoToasts.current.delete(id);
+    }
+
     const name = sub.first_name;
     let undoToast: number | null = null;
     if (!selected && from === "grid") {
@@ -462,6 +474,7 @@ function ClientLookbook() {
         action: { label: "Undo", onClick: () => setPickRef.current(id, true, "grid", true) },
       });
       pickToasts.current.add(undoToast);
+      undoToasts.current.set(id, undoToast);
     }
 
     write(id, { selected }).then((result) => {
@@ -473,7 +486,10 @@ function ClientLookbook() {
         }
         return;
       }
-      if (undoToast !== null) toast.dismiss(undoToast);
+      if (undoToast !== null) {
+        toast.dismiss(undoToast);
+        if (undoToasts.current.get(id) === undoToast) undoToasts.current.delete(id);
+      }
       if (result.dead) {
         handleWriteResult(result);
         return;
