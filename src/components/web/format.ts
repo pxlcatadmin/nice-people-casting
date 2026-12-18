@@ -104,7 +104,8 @@ export const MEASUREMENT_FIELDS: {
   { key: "chest", label: "Chest", hint: "83", cm: true, numeric: true },
   { key: "waist", label: "Waist", hint: "62", cm: true, numeric: true },
   { key: "hips", label: "Hips", hint: "85", cm: true, numeric: true },
-  { key: "shoe", label: "Shoe", hint: "9", numeric: true },
+  // a full keyboard: sizes are often "6.5/7" or "7-8", which a number pad can't type
+  { key: "shoe", label: "Shoe", hint: "9" },
   { key: "hair", label: "Hair", hint: "blonde" },
   { key: "eyes", label: "Eyes", hint: "blue" },
 ];
