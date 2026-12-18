@@ -30,6 +30,10 @@ import {
   normaliseLinkLines,
   isLink,
   nonLinkLines,
+  isBsb,
+  isAccountNumber,
+  isTfn,
+  isAbn,
 } from "@/components/form/validation";
 import {
   type AssetConfig,
@@ -457,6 +461,15 @@ export default function SubmissionForm() {
     const raw = (form as Record<string, string>)[key] ?? "";
     const v = raw.trim().replace(/\s*cm$/i, "");
     if (v !== raw) setForm((prev) => ({ ...prev, [key]: v }));
+    const problem = measurementProblem(key, v);
+    if (problem) setFieldError(key, format(problem));
+  };
+
+  /** Same for the registration-only sizes (weight in kg, inseam in cm). */
+  const regMeasurementBlur = (key: "weight" | "inseam", unit: RegExp) => {
+    const raw = reg[key];
+    const v = raw.trim().replace(unit, "");
+    if (v !== raw) setReg((prev) => ({ ...prev, [key]: v }));
     const problem = measurementProblem(key, v);
     if (problem) setFieldError(key, format(problem));
   };
@@ -1785,7 +1798,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Measurements</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 We need accurate measurements for client briefs and wardrobe fitting.
               </p>
             </div>
@@ -1793,17 +1806,25 @@ export default function SubmissionForm() {
             <div className="grid grid-cols-2 gap-3">
               <Input
                 label="Height (cm)"
-                type="number"
+                name="height_cm"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.height_cm}
                 onChange={(v) => updateForm("height_cm", v)}
+                onBlur={() => measurementBlur("height_cm")}
+                error={errFor("height_cm")}
                 placeholder="e.g. 175"
                 required
               />
               <Input
                 label="Weight (kg)"
-                type="number"
+                name="weight"
+                inputMode="decimal"
+                autoComplete="off"
                 value={reg.weight}
                 onChange={(v) => updateReg("weight", v)}
+                onBlur={() => regMeasurementBlur("weight", /\s*kg$/i)}
+                error={errFor("weight")}
                 placeholder="e.g. 65"
               />
             </div>
@@ -1811,89 +1832,109 @@ export default function SubmissionForm() {
             <div className="grid grid-cols-3 gap-3">
               <Input
                 label="Bust (cm)"
-                type="number"
+                name="bust_cm"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.bust_cm}
                 onChange={(v) => updateForm("bust_cm", v)}
+                onBlur={() => measurementBlur("bust_cm")}
+                error={errFor("bust_cm")}
+                placeholder="e.g. 82"
               />
               <Input
                 label="Waist (cm)"
-                type="number"
+                name="waist_cm"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.waist_cm}
                 onChange={(v) => updateForm("waist_cm", v)}
+                onBlur={() => measurementBlur("waist_cm")}
+                error={errFor("waist_cm")}
+                placeholder="e.g. 62"
               />
               <Input
                 label="Hips (cm)"
-                type="number"
+                name="hips_cm"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.hips_cm}
                 onChange={(v) => updateForm("hips_cm", v)}
+                onBlur={() => measurementBlur("hips_cm")}
+                error={errFor("hips_cm")}
+                placeholder="e.g. 90"
               />
             </div>
 
             <Input
               label="Inseam (cm)"
-              type="number"
+              name="inseam"
+              inputMode="decimal"
+              autoComplete="off"
               value={reg.inseam}
               onChange={(v) => updateReg("inseam", v)}
+              onBlur={() => regMeasurementBlur("inseam", /\s*cm$/i)}
+              error={errFor("inseam")}
               placeholder="e.g. 80"
             />
 
-            <div className="grid grid-cols-3 gap-3">
+            {/* Two across on phones so "Shoe size (AU)" fits on one line; three from 640px. */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-start">
               <Input
                 label="Pants size"
+                name="pants_size"
+                autoComplete="off"
                 value={reg.pants_size}
                 onChange={(v) => updateReg("pants_size", v)}
                 placeholder="e.g. 30"
               />
               <Input
                 label="Top size"
+                name="top_size"
+                autoComplete="off"
                 value={reg.top_size}
                 onChange={(v) => updateReg("top_size", v)}
                 placeholder="e.g. M"
               />
               <Input
                 label="Shoe size (AU)"
+                name="shoe_size"
+                inputMode="decimal"
+                autoComplete="off"
                 value={form.shoe_size}
                 onChange={(v) => updateForm("shoe_size", v)}
+                error={errFor("shoe_size")}
                 placeholder="e.g. 9"
                 required
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {/* Hair length gets its own row on phones so the three options stay on one line. */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 sm:gap-3">
               <Input
                 label="Hair colour"
+                name="hair_color"
+                autoComplete="off"
                 value={form.hair_color}
                 onChange={(v) => updateForm("hair_color", v)}
+                error={errFor("hair_color")}
                 placeholder="e.g. Brown"
                 required
               />
-              <div>
-                <label className="block text-sm font-medium mb-2 text-gray-700">
-                  Hair length
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  {["Short", "Medium", "Long"].map((l) => (
-                    <button
-                      key={l}
-                      type="button"
-                      onClick={() => updateReg("hair_length", l)}
-                      className={`px-3 py-2 rounded-full text-sm border transition-colors ${
-                        reg.hair_length === l
-                          ? "bg-nice-black text-white border-nice-black"
-                          : "border-nice-border text-gray-600 hover:border-gray-400"
-                      }`}
-                    >
-                      {l}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <ChoiceGroup
+                label="Hair length"
+                options={["Short", "Medium", "Long"].map((l) => ({ value: l, label: l }))}
+                value={reg.hair_length}
+                onChange={(v) => updateReg("hair_length", v)}
+              />
             </div>
 
             <Input
               label="Eye colour"
+              name="eye_color"
+              autoComplete="off"
               value={form.eye_color}
               onChange={(v) => updateForm("eye_color", v)}
+              error={errFor("eye_color")}
               placeholder="e.g. Blue"
               required
             />
@@ -1905,40 +1946,28 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Experience & details</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Tell us about your experience and how to find you online.
               </p>
             </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Experience level
-              </label>
-              <div className="space-y-2">
-                {[
-                  { value: "none", label: "No experience - this is new for me" },
-                  { value: "some", label: "A little - done a few shoots or projects" },
-                  { value: "experienced", label: "Experienced - regular work in modelling/acting" },
-                  { value: "professional", label: "Professional - this is my career" },
-                ].map(({ value, label }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    onClick={() => updateForm("experience_level", value)}
-                    className={`w-full text-left px-4 py-3 rounded-lg border text-sm transition-colors ${
-                      form.experience_level === value
-                        ? "bg-nice-black text-white border-nice-black"
-                        : "border-nice-border text-gray-600 hover:border-gray-400"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <ChoiceGroup
+              label="Experience level"
+              variant="card"
+              options={[
+                { value: "none", label: "No experience - this is new for me" },
+                { value: "some", label: "A little - done a few shoots or projects" },
+                { value: "experienced", label: "Experienced - regular work in modelling/acting" },
+                { value: "professional", label: "Professional - this is my career" },
+              ]}
+              value={form.experience_level}
+              onChange={(v) => updateForm("experience_level", v)}
+            />
 
             <Input
               label="Notable clients or brands"
+              name="notable_clients"
+              autoComplete="off"
               value={reg.notable_clients}
               onChange={(v) => updateReg("notable_clients", v)}
               placeholder="e.g. Nike, Bonds, Country Road"
@@ -1946,6 +1975,8 @@ export default function SubmissionForm() {
 
             <Input
               label="Languages spoken"
+              name="languages"
+              autoComplete="off"
               value={reg.languages}
               onChange={(v) => updateReg("languages", v)}
               placeholder="e.g. English, Italian"
@@ -1953,6 +1984,8 @@ export default function SubmissionForm() {
 
             <Input
               label="Special talents"
+              name="special_talents"
+              autoComplete="off"
               value={reg.special_talents}
               onChange={(v) => updateReg("special_talents", v)}
               placeholder="e.g. Dancing, surfing, skateboarding"
@@ -1960,26 +1993,33 @@ export default function SubmissionForm() {
 
             <Input
               label="TikTok handle"
+              name="social_tiktok"
+              prefix="@"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={reg.social_tiktok}
               onChange={(v) => updateReg("social_tiktok", v)}
-              placeholder="@"
+              onBlur={() => {
+                const v = reg.social_tiktok.trim().replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, "").replace(/[/?#].*$/, "").replace(/^@+/, "");
+                if (v !== reg.social_tiktok) setReg((prev) => ({ ...prev, social_tiktok: v }));
+              }}
             />
 
-            <div>
-              <label className="block text-sm font-medium mb-2 text-gray-700">
-                Availability
-              </label>
-              <textarea
-                value={reg.availability}
-                onChange={(e) => updateReg("availability", e.target.value)}
-                placeholder="Any dates you're unavailable, or restrictions on your schedule..."
-                rows={3}
-                className="w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400 resize-none"
-              />
-            </div>
+            <TextArea
+              label="Availability"
+              name="availability"
+              value={reg.availability}
+              onChange={(v) => updateReg("availability", v)}
+              placeholder="Any dates you're unavailable, or restrictions on your schedule..."
+              rows={3}
+            />
 
             <Input
               label="How did you hear about Nice People?"
+              name="how_heard"
+              autoComplete="off"
               value={reg.how_heard}
               onChange={(v) => updateReg("how_heard", v)}
               placeholder="e.g. Instagram, referral, Google"
@@ -1992,31 +2032,46 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Emergency contact</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Someone we can contact in case of an emergency on set.
               </p>
             </div>
 
             <Input
               label="Contact name"
+              name="emergency_contact_name"
+              autoComplete="off"
+              autoCapitalize="words"
               value={reg.emergency_contact_name}
               onChange={(v) => updateReg("emergency_contact_name", v)}
+              error={errFor("emergency_contact_name")}
               required
             />
 
             <Input
               label="Relationship"
+              name="emergency_contact_relationship"
+              autoComplete="off"
               value={reg.emergency_contact_relationship}
               onChange={(v) => updateReg("emergency_contact_relationship", v)}
+              error={errFor("emergency_contact_relationship")}
               placeholder="e.g. Partner, parent, friend"
               required
             />
 
             <Input
               label="Phone number"
+              name="emergency_contact_phone"
               type="tel"
+              inputMode="tel"
+              autoComplete="off"
               value={reg.emergency_contact_phone}
               onChange={(v) => updateReg("emergency_contact_phone", v)}
+              onBlur={() => {
+                const v = reg.emergency_contact_phone.trim();
+                if (v && !isPhone(v)) setFieldError("emergency_contact_phone", format("Check the phone number, e.g. 0412 345 678."));
+              }}
+              error={errFor("emergency_contact_phone")}
               required
             />
           </div>
@@ -2027,47 +2082,80 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Payment details</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 So we can pay you. These details are kept confidential and only used for payment processing.
               </p>
             </div>
 
             <Input
               label="ABN"
+              name="abn"
+              inputMode="numeric"
+              autoComplete="off"
               value={reg.abn}
               onChange={(v) => updateReg("abn", v)}
+              onBlur={() => {
+                if (reg.abn.trim() && !isAbn(reg.abn)) setFieldError("abn", format("An ABN has 11 digits. Leave it blank if you don't have one."));
+              }}
+              error={errFor("abn")}
+              hint="Australian Business Number. Only if you have one."
               placeholder="11 digit ABN"
             />
 
             <Input
               label="TFN"
+              name="tfn"
+              inputMode="numeric"
+              autoComplete="off"
               value={reg.tfn}
               onChange={(v) => updateReg("tfn", v)}
+              onBlur={() => {
+                if (reg.tfn.trim() && !isTfn(reg.tfn)) setFieldError("tfn", format("A TFN has 8 or 9 digits. Leave it blank if you'd rather not give it now."));
+              }}
+              error={errFor("tfn")}
+              hint="Tax file number. Optional."
               placeholder="Tax file number"
             />
 
             <div className="pt-2">
-              <p className="text-sm font-medium text-gray-700 mb-3">Bank details</p>
+              <p className="text-xs text-neutral-500 uppercase tracking-wider font-medium mb-3">Bank details</p>
               <div className="space-y-3">
                 <Input
                   label="Bank name"
+                  name="bank_name"
+                  autoComplete="off"
                   value={reg.bank_name}
                   onChange={(v) => updateReg("bank_name", v)}
+                  error={errFor("bank_name")}
                   placeholder="e.g. Commonwealth Bank"
                   required
                 />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 items-start">
                   <Input
                     label="BSB"
+                    name="bank_bsb"
+                    inputMode="numeric"
+                    autoComplete="off"
                     value={reg.bank_bsb}
                     onChange={(v) => updateReg("bank_bsb", v)}
+                    onBlur={() => {
+                      if (reg.bank_bsb.trim() && !isBsb(reg.bank_bsb)) setFieldError("bank_bsb", format("A BSB is 6 digits, e.g. 063-000."));
+                    }}
+                    error={errFor("bank_bsb")}
                     placeholder="e.g. 063-000"
                     required
                   />
                   <Input
                     label="Account number"
+                    name="bank_account"
+                    inputMode="numeric"
+                    autoComplete="off"
                     value={reg.bank_account}
                     onChange={(v) => updateReg("bank_account", v)}
+                    onBlur={() => {
+                      if (reg.bank_account.trim() && !isAccountNumber(reg.bank_account)) setFieldError("bank_account", format("Use digits only for the account number."));
+                    }}
+                    error={errFor("bank_account")}
                     required
                   />
                 </div>
@@ -2081,34 +2169,34 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Code of Conduct</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Please read our code of conduct carefully. By proceeding you agree to uphold these standards.
               </p>
             </div>
 
-            <div className="space-y-5 text-sm text-gray-600 leading-relaxed max-h-[50vh] overflow-y-auto pr-2">
+            <div className="space-y-5 text-sm text-neutral-600 leading-relaxed max-h-[50vh] overflow-y-auto pr-2">
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">1. Punctuality & Reliability</h3>
+                <h3 className="font-semibold text-nice-black mb-1">1. Punctuality & Reliability</h3>
                 <p>Arrive on time to all bookings, call times, castings, and meetings. If unforeseen circumstances arise, communicate with Nice People Management as soon as possible. Repeated tardiness or no-shows may affect future booking opportunities and could result in termination of representation.</p>
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">2. Professional Presence</h3>
+                <h3 className="font-semibold text-nice-black mb-1">2. Professional Presence</h3>
                 <p>You are representing yourself and Nice People Management at every job. Please present yourself in a professional and respectful manner at all times. This includes appropriate grooming and clean digitals.</p>
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">3. Clear Communication</h3>
+                <h3 className="font-semibold text-nice-black mb-1">3. Clear Communication</h3>
                 <p>Respond to calls, texts, and emails from your booker promptly. If you are unavailable for a period, let your booker know in advance. Communication is key to a successful working relationship.</p>
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">4. Preparation and Awareness</h3>
+                <h3 className="font-semibold text-nice-black mb-1">4. Preparation and Awareness</h3>
                 <p>Read and understand your call sheet before arriving on set. Know the location, wardrobe brief, call time, and any special requirements. Being informed shows professionalism and respect for everyone on set.</p>
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">5. A Culture of Respect</h3>
+                <h3 className="font-semibold text-nice-black mb-1">5. A Culture of Respect</h3>
                 <p>Treat all crew, clients, and fellow talent with kindness and professionalism. Nice People has zero tolerance for discrimination, harassment, or bullying. If you experience or witness inappropriate behaviour on set, please report it to your booker immediately.</p>
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800 mb-1">6. Your Wellbeing is the Priority</h3>
+                <h3 className="font-semibold text-nice-black mb-1">6. Your Wellbeing is the Priority</h3>
                 <p>You should never feel pressured into anything that makes you uncomfortable. If at any point during a job you feel unsafe or unsure, contact your booker immediately. Your safety comes first, always.</p>
               </div>
             </div>
@@ -2130,7 +2218,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Talent Agreement</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Please review the agreement below and sign to complete your registration.
               </p>
             </div>
@@ -2140,10 +2228,10 @@ export default function SubmissionForm() {
               <div className="bg-nice-gray px-5 py-4 border-b border-nice-border">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-gray-400 uppercase tracking-wider font-medium">Talent Contract</p>
-                    <p className="text-sm font-semibold text-gray-800 mt-0.5">Nice People Talent Agency</p>
+                    <p className="text-xs text-neutral-500 uppercase tracking-wider font-medium">Talent Contract</p>
+                    <p className="text-sm font-semibold text-nice-black mt-0.5">Nice People Talent Agency</p>
                   </div>
-                  <div className="flex items-center gap-1.5 text-xs text-gray-400">
+                  <div className="flex items-center gap-1.5 text-xs text-neutral-500">
                     <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                     </svg>
@@ -2153,25 +2241,25 @@ export default function SubmissionForm() {
               </div>
 
               {/* Document body */}
-              <div className="px-5 py-5 max-h-[45vh] overflow-y-auto space-y-5 text-sm text-gray-600 leading-relaxed">
-                <div className="text-sm text-gray-700">
+              <div className="px-5 py-5 max-h-[45vh] overflow-y-auto space-y-5 text-sm text-neutral-600 leading-relaxed">
+                <div className="text-sm text-neutral-700">
                   <p>This agreement is made between:</p>
                   <div className="mt-2 grid grid-cols-2 gap-4">
                     <div className="p-3 bg-nice-gray rounded-lg">
-                      <p className="text-xs text-gray-400 mb-1">Performer</p>
-                      <p className="font-medium text-gray-800">{form.first_name} {form.last_name}</p>
+                      <p className="text-xs text-neutral-500 mb-1">Performer</p>
+                      <p className="font-medium text-nice-black">{form.first_name} {form.last_name}</p>
                     </div>
                     <div className="p-3 bg-nice-gray rounded-lg">
-                      <p className="text-xs text-gray-400 mb-1">Representative</p>
-                      <p className="font-medium text-gray-800">Nice People Talent Agency</p>
-                      <p className="text-xs text-gray-500">{AGENCY_ADDRESS}</p>
+                      <p className="text-xs text-neutral-500 mb-1">Representative</p>
+                      <p className="font-medium text-nice-black">Nice People Talent Agency</p>
+                      <p className="text-xs text-neutral-500">{AGENCY_ADDRESS}</p>
                     </div>
                   </div>
                 </div>
 
                 {AGREEMENT_CLAUSES.map((clause) => (
                   <div key={clause.number}>
-                    <h3 className="font-semibold text-gray-800 mb-1">
+                    <h3 className="font-semibold text-nice-black mb-1">
                       [{clause.number}] {clause.title}
                     </h3>
                     {clause.blocks.map((block, bi) =>
@@ -2180,7 +2268,7 @@ export default function SubmissionForm() {
                           {block.text}
                         </p>
                       ) : (
-                        <ul key={bi} className="space-y-1 text-gray-500 my-1.5 pl-1">
+                        <ul key={bi} className="space-y-1 text-neutral-500 my-1.5 pl-1">
                           {block.items.map((item, ii) => (
                             <li key={ii}>&bull;&nbsp; {item}</li>
                           ))}
@@ -2194,7 +2282,7 @@ export default function SubmissionForm() {
 
             {/* Signing area - DocuSign style */}
             <div className="border-2 border-dashed border-nice-border rounded-xl p-5 space-y-5 bg-nice-gray/30">
-              <div className="flex items-center gap-2 text-xs text-gray-400 uppercase tracking-wider font-medium">
+              <div className="flex items-center gap-2 text-xs text-neutral-500 uppercase tracking-wider font-medium">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                 </svg>

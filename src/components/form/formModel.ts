@@ -17,6 +17,10 @@ import {
   normaliseLink,
   isLink,
   countLinkLines,
+  isBsb,
+  isAccountNumber,
+  isTfn,
+  isAbn,
 } from "./validation";
 
 export interface FieldConfig {
@@ -349,6 +353,48 @@ export function validateStepWith(name: string, ctx: StepContext): Issues {
     } else if (!isLink(normaliseLink(v))) {
       out.self_tape_url = format("That doesn't look like a link. Copy the full address from your browser or the app's Share button.");
     }
+  }
+  if (name === "measurements_reg") {
+    const sizes: [string, string, string | null][] = [
+      ["height_cm", f.height_cm, "Enter your height."],
+      ["weight", reg.weight, null],
+      ["bust_cm", f.bust_cm, null],
+      ["waist_cm", f.waist_cm, null],
+      ["hips_cm", f.hips_cm, null],
+      ["inseam", reg.inseam, null],
+    ];
+    for (const [key, raw, missing] of sizes) {
+      const v = (raw ?? "").trim();
+      if (!v) {
+        if (missing) out[key] = required(missing);
+      } else {
+        const problem = measurementProblem(key, v);
+        if (problem) out[key] = format(problem);
+      }
+    }
+    const shoe = form.shoe_size.trim();
+    if (!shoe) out.shoe_size = required("Enter your shoe size.");
+    else if (!isShoeSize(shoe)) out.shoe_size = format("Enter your shoe size as a number, e.g. 9 or 9.5.");
+    if (!form.hair_color.trim()) out.hair_color = required("Enter your hair colour.");
+    if (!form.eye_color.trim()) out.eye_color = required("Enter your eye colour.");
+  }
+  if (name === "emergency") {
+    if (!reg.emergency_contact_name.trim()) out.emergency_contact_name = required("Enter a name.");
+    if (!reg.emergency_contact_relationship.trim()) {
+      out.emergency_contact_relationship = required("Say how you know them, e.g. parent or partner.");
+    }
+    const phone = reg.emergency_contact_phone.trim();
+    if (!phone) out.emergency_contact_phone = required("Enter their phone number.");
+    else if (!isPhone(phone)) out.emergency_contact_phone = format("Check the phone number, e.g. 0412 345 678.");
+  }
+  if (name === "payment") {
+    if (reg.abn.trim() && !isAbn(reg.abn)) out.abn = format("An ABN has 11 digits. Leave it blank if you don't have one.");
+    if (reg.tfn.trim() && !isTfn(reg.tfn)) out.tfn = format("A TFN has 8 or 9 digits. Leave it blank if you'd rather not give it now.");
+    if (!reg.bank_name.trim()) out.bank_name = required("Enter your bank's name.");
+    if (!reg.bank_bsb.trim()) out.bank_bsb = required("Enter your BSB.");
+    else if (!isBsb(reg.bank_bsb)) out.bank_bsb = format("A BSB is 6 digits, e.g. 063-000.");
+    if (!reg.bank_account.trim()) out.bank_account = required("Enter your account number.");
+    else if (!isAccountNumber(reg.bank_account)) out.bank_account = format("Use digits only for the account number.");
   }
   if (name === "code_of_conduct" && !reg.code_of_conduct_agreed) {
     out.code_of_conduct_agreed = required("Tick the box to agree to the Code of Conduct.");

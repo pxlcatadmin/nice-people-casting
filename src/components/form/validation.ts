@@ -38,6 +38,8 @@ const MEASUREMENT_RANGE: Record<string, [number, number]> = {
   bust_cm: [30, 200],
   waist_cm: [30, 200],
   hips_cm: [30, 200],
+  weight: [20, 250],
+  inseam: [30, 130],
 };
 
 const MEASUREMENT_HINT: Record<string, string> = {
@@ -45,6 +47,8 @@ const MEASUREMENT_HINT: Record<string, string> = {
   bust_cm: "Bust is in cm, e.g. 86.",
   waist_cm: "Waist is in cm, e.g. 70.",
   hips_cm: "Hips are in cm, e.g. 92.",
+  weight: "Weight is in kg, e.g. 65.",
+  inseam: "Inseam is in cm, e.g. 80.",
 };
 
 /** null when fine, otherwise what to say. Empty is fine here; required is checked separately. */
@@ -117,4 +121,29 @@ export function countLinkLines(text: string) {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && isLink(normaliseLink(l))).length;
+}
+
+/** Digits only, ignoring spaces and dashes people type to group them. */
+export function digitsOf(value: string) {
+  return value.replace(/[\s-]/g, "");
+}
+
+/** An Australian BSB: 6 digits, typed as 063000, 063-000 or 063 000. */
+export function isBsb(value: string) {
+  return /^\d{6}$/.test(digitsOf(value));
+}
+
+/** A bank account number: digits only, 5 to 10 of them. */
+export function isAccountNumber(value: string) {
+  return /^\d{5,10}$/.test(digitsOf(value));
+}
+
+/** A tax file number has 8 or 9 digits. */
+export function isTfn(value: string) {
+  return /^\d{8,9}$/.test(digitsOf(value));
+}
+
+/** An ABN has 11 digits. */
+export function isAbn(value: string) {
+  return /^\d{11}$/.test(digitsOf(value));
 }
