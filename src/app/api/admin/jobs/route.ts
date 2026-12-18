@@ -24,6 +24,11 @@ function failed(what: string, err: unknown, message: string) {
 
 class BadInput extends Error {}
 
+/** A JSON body must be an object ({...}), not null, a list or a bare value. */
+function isObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
 const TITLE_MAX = 200;
 const DESCRIPTION_MAX = 10_000;
 
@@ -225,7 +230,9 @@ export async function POST(request: NextRequest) {
       const file = form.get("brief");
       if (file instanceof File && file.size > 0) briefFile = file;
     } else {
-      fields = await request.json();
+      const body: unknown = await request.json();
+      if (!isObject(body)) return invalid("Couldn't read what was sent. Try again.");
+      fields = body;
     }
   } catch {
     return invalid("Couldn't read what was sent. Try again.");
@@ -303,8 +310,9 @@ export async function PATCH(request: NextRequest) {
       if (file instanceof File && file.size > 0) briefFile = file;
       removeBrief = form.get("remove_brief") === "true";
     } else {
-      const body = await request.json();
-      ({ id, ...fields } = body ?? {});
+      const body: unknown = await request.json();
+      if (!isObject(body)) return invalid("Couldn't read what was sent. Try again.");
+      ({ id, ...fields } = body);
     }
   } catch {
     return invalid("Couldn't read what was sent. Try again.");
@@ -348,7 +356,9 @@ export async function DELETE(request: NextRequest) {
 
   let id: unknown;
   try {
-    ({ id } = await request.json());
+    const body: unknown = await request.json();
+    if (!isObject(body)) return invalid("Couldn't read what was sent. Try again.");
+    ({ id } = body);
   } catch {
     return invalid("Couldn't read what was sent. Try again.");
   }
