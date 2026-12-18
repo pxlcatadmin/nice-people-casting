@@ -5,106 +5,27 @@ import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import VideoEmbed from "@/components/VideoEmbed";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
-
-interface Submission {
-  id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  phone: string;
-  instagram: string;
-  date_of_birth: string;
-  gender: string;
-  height_cm: number | null;
-  bust_cm: number | null;
-  waist_cm: number | null;
-  hips_cm: number | null;
-  shoe_size: string;
-  hair_color: string;
-  eye_color: string;
-  experience_level: string;
-  experience_notes: string;
-  digis: string[];
-  portfolio: string[];
-  photos: string[];
-  // Curated order shown to clients. null = never curated, fall back to
-  // digis + portfolio. Hiding removes from here only; digis/portfolio and the
-  // storage files are never touched, so anything hidden can be restored.
-  display_photos: string[] | null;
-  self_tape_url: string;
-  previous_work: string;
-  status: string;
-  admin_notes: string;
-  created_at: string;
-  registration_data: Record<string, unknown> | null;
-}
-
-interface AssetConfig {
-  digis: { enabled: boolean; required: boolean; min: number; max: number };
-  portfolio: { enabled: boolean; required: boolean; max: number };
-  self_tape: { enabled: boolean; required: boolean };
-}
-
-interface Job {
-  id: string;
-  title: string;
-  slug: string;
-  description: string;
-  status: string;
-  type: string;
-  asset_config: AssetConfig;
-}
+import { useToast } from "@/components/ui/UIProvider";
+import {
+  STATUSES,
+  fullName,
+  hiddenPhotos,
+  parseRoleFromNotes,
+  roleTheme,
+  shownPhotos,
+  statusMessage,
+  type Job,
+  type Status,
+  type Submission,
+} from "@/components/job/model";
+import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/job/StatusControls";
 
 type ViewMode = "slideshow" | "grid" | "table";
-
-// Pulls the role out of admin_notes (the ingest script writes "Role: <name>")
-// and collapses Supporting and Hero/Supporting into "Hero" so the talent pool
-// has three clear buckets: Hero, Mum, Brother.
-function parseRoleFromNotes(notes: string | undefined): string | null {
-  if (!notes) return null;
-  const match = notes.match(/Role:\s*([^\n]+)/i);
-  if (!match) return null;
-  const raw = match[1].trim();
-  const lower = raw.toLowerCase();
-  if (lower.includes("brother")) return "Brother";
-  if (lower.includes("mum") || lower.includes("mother")) return "Mum";
-  if (lower.includes("hero") || lower.includes("supporting")) return "Hero";
-  return raw;
-}
-
-function roleTheme(role: string | null): { bg: string; text: string; dot: string } {
-  switch (role) {
-    case "Hero":
-      return { bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-500" };
-    case "Mum":
-      return { bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-500" };
-    case "Brother":
-      return { bg: "bg-sky-50", text: "text-sky-700", dot: "bg-sky-500" };
-    default:
-      return { bg: "bg-gray-100", text: "text-gray-700", dot: "bg-gray-400" };
-  }
-}
-
-// ---- Photo curation -------------------------------------------------
-// Everything the applicant ever gave us, plus anything an admin added.
-function allPhotos(s: Submission): string[] {
-  return [...(s.digis || []), ...(s.portfolio || [])];
-}
-
-// What the client actually sees, in order.
-function shownPhotos(s: Submission): string[] {
-  return s.display_photos ?? allPhotos(s);
-}
-
-// Submitted but currently hidden from the client. Always restorable.
-function hiddenPhotos(s: Submission): string[] {
-  const shown = new Set(shownPhotos(s));
-  return allPhotos(s).filter((p) => !shown.has(p));
-}
 
 export default function JobReview() {
   const { jobId } = useParams();
   const router = useRouter();
+  const toast = useToast();
   const [job, setJob] = useState<Job | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   // Who is on screen in the slideshow. Tracked by id so the same person stays up
@@ -165,14 +86,23 @@ export default function JobReview() {
     fetchSubmissions();
   }, [fetchJob, fetchSubmissions]);
 
-  const filtered = useMemo(
+  const roleFiltered = useMemo(
     () =>
-      submissions.filter((s) => {
-        if (filterStatus !== "all" && s.status !== filterStatus) return false;
-        if (filterRole !== "all" && parseRoleFromNotes(s.admin_notes) !== filterRole) return false;
-        return true;
-      }),
-    [submissions, filterStatus, filterRole]
+      filterRole === "all"
+        ? submissions
+        : submissions.filter((s) => parseRoleFromNotes(s.admin_notes) === filterRole),
+    [submissions, filterRole]
+  );
+  const statusCounts = useMemo(() => {
+    const counts: Record<Status, number> = { new: 0, shortlisted: 0, booked: 0, rejected: 0 };
+    roleFiltered.forEach((s) => {
+      if (s.status in counts) counts[s.status] += 1;
+    });
+    return counts;
+  }, [roleFiltered]);
+  const filtered = useMemo(
+    () => (filterStatus === "all" ? roleFiltered : roleFiltered.filter((s) => s.status === filterStatus)),
+    [roleFiltered, filterStatus]
   );
 
   const currentIndex = useMemo(() => {
@@ -211,16 +141,53 @@ export default function JobReview() {
     setCursor({ id: null, index: 0 });
   };
 
-  const updateStatus = async (id: string, status: string) => {
-    await fetch("/api/admin/submissions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status }),
+  // Status changes show straight away and roll back if the save fails. A change
+  // made while an earlier one for the same person is still saving wins: only the
+  // newest request's answer is acted on.
+  const statusSeq = useRef(new Map<string, number>());
+  const [savingStatus, setSavingStatus] = useState<Set<string>>(() => new Set());
+  const changeStatus = async (s: Submission, status: Status, { undoable = true } = {}) => {
+    const prev = s.status;
+    if (prev === status) return;
+    const seq = (statusSeq.current.get(s.id) ?? 0) + 1;
+    statusSeq.current.set(s.id, seq);
+    const apply = (value: Status) =>
+      setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, status: value } : x)));
+    apply(status);
+    setSavingStatus((set) => new Set(set).add(s.id));
+
+    let ok = false;
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, status }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (statusSeq.current.get(s.id) !== seq) return; // a newer change took over
+    setSavingStatus((set) => {
+      const next = new Set(set);
+      next.delete(s.id);
+      return next;
     });
 
-    setSubmissions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, status } : s))
-    );
+    const name = fullName(s);
+    if (!ok) {
+      apply(prev);
+      toast(`Couldn't save ${name}'s status. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => changeStatus({ ...s, status: prev }, status, { undoable }) },
+      });
+      return;
+    }
+    if (undoable) {
+      toast(statusMessage(name, status), {
+        action: { label: "Undo", onClick: () => changeStatus({ ...s, status }, prev, { undoable: false }) },
+      });
+    }
   };
 
   const updateNotes = async (id: string, admin_notes: string) => {
@@ -390,10 +357,13 @@ export default function JobReview() {
       } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
         goToIndex(currentIndex - 1);
-      } else if (e.key === "s" || e.key === "S") {
-        if (current) {
-          updateStatus(current.id, current.status === "shortlisted" ? "new" : "shortlisted");
-        }
+      } else if (current && !e.repeat) {
+        const key = e.key.toLowerCase();
+        const toggle = (status: Status) => changeStatus(current, current.status === status ? "new" : status);
+        if (key === "s") toggle("shortlisted");
+        else if (key === "b") toggle("booked");
+        else if (key === "r") toggle("rejected");
+        else if (key === "n") changeStatus(current, "new");
       }
     };
 
@@ -539,9 +509,12 @@ export default function JobReview() {
                 onChange={(e) => changeFilterStatus(e.target.value)}
                 className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
               >
-                <option value="all">All</option>
-                <option value="new">New</option>
-                <option value="shortlisted">Shortlisted</option>
+                <option value="all">All ({roleFiltered.length})</option>
+                {STATUSES.map((st) => (
+                  <option key={st.value} value={st.value}>
+                    {st.label} ({statusCounts[st.value]})
+                  </option>
+                ))}
               </select>
 
               <div className="flex border border-nice-border rounded-lg overflow-hidden">
@@ -821,9 +794,12 @@ export default function JobReview() {
                       </div>
                     );
                   })()}
-                  <h2 className="text-xl font-semibold">
-                    {current.first_name} {current.last_name}
-                  </h2>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xl font-semibold">
+                      {current.first_name} {current.last_name}
+                    </h2>
+                    <StatusBadge status={current.status} />
+                  </div>
                   {current.instagram && (
                     <a
                       href={`https://instagram.com/${current.instagram.replace("@", "")}`}
@@ -835,35 +811,15 @@ export default function JobReview() {
                     </a>
                   )}
 
-                  {/* Shortlist Toggle */}
-                  <button
-                    onClick={() =>
-                      updateStatus(
-                        current.id,
-                        current.status === "shortlisted" ? "new" : "shortlisted"
-                      )
-                    }
-                    className={`mt-4 w-full py-3 rounded-full text-sm font-semibold transition-all flex items-center justify-center gap-2 ${
-                      current.status === "shortlisted"
-                        ? "bg-nice-green text-white shadow-[0_0_16px_rgba(34,197,94,0.4)]"
-                        : "bg-nice-black text-white hover:bg-black"
-                    }`}
-                  >
-                    <svg
-                      className="w-4 h-4"
-                      fill={current.status === "shortlisted" ? "currentColor" : "none"}
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"
-                      />
-                    </svg>
-                    {current.status === "shortlisted" ? "Shortlisted" : "Shortlist"}
-                  </button>
+                  {/* Status */}
+                  <div className="mt-4">
+                    <ShortlistButton
+                      status={current.status}
+                      saving={savingStatus.has(current.id)}
+                      onChange={(next) => changeStatus(current, next)}
+                    />
+                    <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
+                  </div>
 
                   {/* Details - compact grid on mobile */}
                   <div className="mt-6 space-y-4 text-sm">
@@ -998,8 +954,7 @@ export default function JobReview() {
 
                   <div className="mt-4 pt-4 border-t border-nice-border hidden lg:block">
                     <p className="text-xs text-gray-300 leading-relaxed">
-                      Keys: Arrow keys = navigate, S = toggle shortlist,
-                      1 = digis, 2 = portfolio, 3 = all photos
+                      Keys: Arrow keys = navigate, S = shortlist, B = book, R = reject, N = back to new
                     </p>
                   </div>
                 </>
@@ -1040,11 +995,9 @@ export default function JobReview() {
                       {s.first_name[0]}{s.last_name[0]}
                     </div>
                   )}
-                  {s.status === "shortlisted" && (
-                    <div className="absolute top-2 right-2 text-green-500">
-                      <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                        <path d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-                      </svg>
+                  {s.status !== "new" && (
+                    <div className="absolute top-2 right-2 flex items-center gap-1">
+                      <StatusBadge status={s.status} className="shadow-sm" />
                     </div>
                   )}
                 </div>
@@ -1104,13 +1057,7 @@ export default function JobReview() {
                   <td className="py-3 text-gray-500">{(s.digis || []).length}</td>
                   <td className="py-3 text-gray-500 hidden sm:table-cell">{(s.portfolio || []).length}</td>
                   <td className="py-3">
-                    {s.status === "shortlisted" ? (
-                      <svg className="w-5 h-5 text-green-500" fill="currentColor" viewBox="0 0 24 24">
-                        <path d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-                      </svg>
-                    ) : (
-                      <span className="text-xs text-gray-300">—</span>
-                    )}
+                    <StatusBadge status={s.status} />
                   </td>
                 </tr>
               ))}
