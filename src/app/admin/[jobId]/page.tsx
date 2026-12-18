@@ -230,19 +230,30 @@ function JobReview() {
 
   usePageTitle(job?.title);
 
-  // Client picks from every share link, by person ("Picked by Sarah").
+  // Client picks from every share link, by person ("Picked by Sarah"). A pick
+  // counts while that person is shortlisted (the only people a client link
+  // shows), going by their status here and now, so a change on this page shows
+  // at once and the numbers match the Share modal. Older picks stay, greyed out.
+  const shortlistedIds = useMemo(
+    () => new Set(submissions.filter((s) => s.status === "shortlisted").map((s) => s.id)),
+    [submissions]
+  );
   const picksBySubmission = useMemo(() => {
     const map = new Map<string, Pick[]>();
     shareLinks.forEach((link) =>
       link.selections.forEach((p) => {
         const list = map.get(p.submission_id) ?? [];
-        list.push({ client: link.client_name.trim() || "client", note: p.note });
+        list.push({ client: link.client_name.trim() || "client", note: p.note, current: shortlistedIds.has(p.submission_id) });
         map.set(p.submission_id, list);
       })
     );
     return map;
-  }, [shareLinks]);
-  const shortlistedTotal = useMemo(() => submissions.filter((s) => s.status === "shortlisted").length, [submissions]);
+  }, [shareLinks, shortlistedIds]);
+  const hasCurrentPick = useCallback(
+    (id: string) => !!picksBySubmission.get(id)?.some((p) => p.current),
+    [picksBySubmission]
+  );
+  const shortlistedTotal = shortlistedIds.size;
   const nameOf = useCallback(
     (id: string) => {
       const s = submissions.find((x) => x.id === id);
@@ -265,21 +276,18 @@ function JobReview() {
     });
     return counts;
   }, [roleFiltered]);
-  const pickedCount = useMemo(
-    () => roleFiltered.filter((s) => picksBySubmission.has(s.id)).length,
-    [roleFiltered, picksBySubmission]
-  );
+  const pickedCount = useMemo(() => roleFiltered.filter((s) => hasCurrentPick(s.id)).length, [roleFiltered, hasCurrentPick]);
   // What's on screen, in order: status/picks filter, then search, then sort.
   const filtered = useMemo(() => {
     const byStatus =
       filterStatus === "all"
         ? roleFiltered
         : filterStatus === "picked"
-          ? roleFiltered.filter((s) => picksBySubmission.has(s.id))
+          ? roleFiltered.filter((s) => hasCurrentPick(s.id))
           : roleFiltered.filter((s) => s.status === filterStatus);
     const q = query.trim();
     return sortList(q ? byStatus.filter((s) => matchesSearch(s, q)) : byStatus, sort);
-  }, [roleFiltered, filterStatus, picksBySubmission, query, sort]);
+  }, [roleFiltered, filterStatus, hasCurrentPick, query, sort]);
   const picksFor = useCallback((id: string) => picksBySubmission.get(id), [picksBySubmission]);
 
   const currentIndex = useMemo(() => {
@@ -1080,7 +1088,7 @@ function JobReview() {
                     {loadState === "ready" ? ` (${statusCounts[st.value]})` : ""}
                   </option>
                 ))}
-                {(picksBySubmission.size > 0 || filterStatus === "picked") && (
+                {(pickedCount > 0 || filterStatus === "picked") && (
                   <option value="picked">Picked by client ({pickedCount})</option>
                 )}
               </select>

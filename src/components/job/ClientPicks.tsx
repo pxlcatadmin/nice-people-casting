@@ -1,17 +1,32 @@
-/** One client's heart on a person, with the note they left (if any). */
-export type Pick = { client: string; note: string };
+/**
+ * One client's heart on a person, with the note they left (if any). `current`
+ * is false once that person is off the shortlist: client links only show
+ * shortlisted people, so the client can't see them any more.
+ */
+export type Pick = { client: string; note: string; current: boolean };
 
 function who(picks: Pick[]) {
   return picks.length === 1 ? picks[0].client : `${picks.length} clients`;
 }
 
-/** "♥ Picked by Sarah". Compact: just the heart (the words go to screen readers and the tooltip). */
+/**
+ * "♥ Picked by Sarah". Compact: just the heart (the words go to screen readers
+ * and the tooltip). Picks from before someone left the shortlist still show,
+ * greyed out as "Picked earlier", so the numbers match the Share modal while
+ * the client's choice isn't forgotten.
+ */
 export function PickBadge({ picks, compact = false, className = "" }: { picks?: Pick[]; compact?: boolean; className?: string }) {
   if (!picks || picks.length === 0) return null;
-  const label = `Picked by ${who(picks)}`;
+  const current = picks.filter((p) => p.current);
+  const earlier = current.length === 0;
+  const shown = earlier ? picks : current;
+  const label = earlier ? `Picked earlier by ${who(shown)}` : `Picked by ${who(shown)}`;
+  const title = earlier
+    ? `${label}. They're off the shortlist now, so ${shown.length === 1 ? "the client" : "clients"} can't see them.`
+    : label;
   return (
-    <span className={`badge badge-neutral gap-1 ${className}`} title={label}>
-      <span aria-hidden="true" className="text-red-500">
+    <span className={`badge badge-neutral gap-1 ${earlier ? "text-neutral-500" : ""} ${className}`} title={title}>
+      <span aria-hidden="true" className={earlier ? "text-neutral-400" : "text-red-500"}>
         ♥
       </span>
       {compact ? <span className="sr-only">{label}</span> : label}
@@ -28,7 +43,7 @@ export function PickNotes({ picks }: { picks?: Pick[] }) {
       {withNotes.map((p, i) => (
         <li key={i} className="break-words">
           <span className="text-neutral-500">{p.client}:</span>{" "}
-          <span className="whitespace-pre-line text-neutral-800">“{p.note.trim()}”</span>
+          <span className={`whitespace-pre-line ${p.current ? "text-neutral-800" : "text-neutral-500"}`}>“{p.note.trim()}”</span>
         </li>
       ))}
     </ul>
