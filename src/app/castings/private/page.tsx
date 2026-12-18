@@ -1,6 +1,10 @@
-import Image from "next/image";
-import Link from "next/link";
 import BoardVisitMarker from "@/components/BoardVisitMarker";
+import {
+  CastingCards,
+  CastingsPage,
+  sortByShootDate,
+  type ListedCasting,
+} from "@/components/client/CastingList";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
 export const revalidate = 60;
@@ -10,15 +14,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-interface ActiveCasting {
-  id: string;
-  title: string;
-  slug: string;
-  description: string;
-  shoot_date: string | null;
-}
-
-async function getPrivateCastings(): Promise<ActiveCasting[]> {
+async function getPrivateCastings(): Promise<ListedCasting[]> {
   const { data, error } = await supabaseAdmin
     .from("jobs")
     .select("id, title, slug, description, shoot_date")
@@ -27,17 +23,9 @@ async function getPrivateCastings(): Promise<ActiveCasting[]> {
     .eq("visibility", "private")
     .order("created_at", { ascending: false });
 
-  if (error || !data) return [];
-  return data;
-}
-
-function formatShootDate(date: string | null) {
-  if (!date) return null;
-  return new Date(date + "T00:00:00").toLocaleDateString("en-AU", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  // A failed lookup isn't "nothing here": show the error page (with Try again).
+  if (error) throw new Error(`Couldn't load private castings: ${error.message}`);
+  return sortByShootDate(data ?? []);
 }
 
 export default async function PrivateCastingsPage() {
@@ -45,108 +33,26 @@ export default async function PrivateCastingsPage() {
   const count = castings.length;
 
   return (
-    <div className="min-h-screen bg-white">
+    <>
       <BoardVisitMarker path="/castings/private" />
-      {/* Header */}
-      <header className="border-b border-nice-border">
-        <div className="max-w-2xl mx-auto px-5 py-3 flex items-center justify-between">
-          <Link href="/" className="flex items-center">
-            <Image
-              src="/nice-people-logo.png"
-              alt="Nice People"
-              width={59}
-              height={26}
-              unoptimized
-            />
-          </Link>
-          <span className="text-[11px] font-medium text-purple-700 bg-purple-50 rounded-full px-2 py-0.5">
-            Private
-          </span>
-        </div>
-      </header>
-
-      {/* Main */}
-      <main className="max-w-2xl mx-auto px-5 py-7">
-        <div className="mb-5">
-          <h1 className="text-base font-semibold mb-0.5">Private castings</h1>
-          <p className="text-xs text-gray-500">
-            {count === 0
-              ? "Nothing here right now."
-              : `${count} role${count === 1 ? "" : "s"} · unlisted, only visible to people with this link`}
-          </p>
-        </div>
-
+      <CastingsPage
+        heading="Private castings"
+        summary={
+          count === 0
+            ? "Nothing here right now."
+            : `${count} private casting${count === 1 ? "" : "s"}`
+        }
+        headerAside={<span className="badge badge-neutral">Private</span>}
+        footerAside={<p>Private link, please don&apos;t share</p>}
+      >
         {count === 0 ? (
-          <div className="border border-nice-border rounded-lg py-8 text-center">
-            <p className="text-xs text-gray-400">No private castings right now.</p>
+          <div className="rounded-lg border border-nice-border px-6 py-8 text-center">
+            <p className="text-sm text-neutral-600">No private castings right now.</p>
           </div>
         ) : (
-          <div className="space-y-2">
-            {castings.map((c) => (
-              <Link
-                key={c.id}
-                href={`/${c.slug}`}
-                className="block border border-nice-border rounded-lg px-4 py-3.5 hover:border-gray-400 transition-colors group"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-green-700">
-                        <span className="w-1.5 h-1.5 bg-green-500 rounded-full" />
-                        Live
-                      </span>
-                      <span className="text-gray-300 text-[11px]">·</span>
-                      <span className="text-[11px] font-medium text-purple-700">
-                        Private
-                      </span>
-                      {c.shoot_date && (
-                        <>
-                          <span className="text-gray-300 text-[11px]">·</span>
-                          <span className="text-[11px] text-gray-500">
-                            Shoot {formatShootDate(c.shoot_date)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                    <h2 className="text-sm font-semibold text-black leading-tight mb-0.5 truncate">
-                      {c.title}
-                    </h2>
-                    {c.description && (
-                      <p className="text-xs text-gray-500 line-clamp-1 leading-snug">
-                        {c.description}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex-shrink-0 flex items-center gap-1 text-xs font-medium text-black">
-                    <span className="hidden sm:inline">Apply</span>
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="group-hover:translate-x-0.5 transition-transform"
-                    >
-                      <path d="M5 12h14M13 5l7 7-7 7" />
-                    </svg>
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
+          <CastingCards castings={castings} />
         )}
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-nice-border mt-8">
-        <div className="max-w-2xl mx-auto px-5 py-4 flex items-center justify-between text-xs text-gray-400">
-          <p>Nice People · Talent &amp; casting</p>
-          <span>Unlisted dashboard</span>
-        </div>
-      </footer>
-    </div>
+      </CastingsPage>
+    </>
   );
 }
