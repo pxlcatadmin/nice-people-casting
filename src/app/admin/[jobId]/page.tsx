@@ -229,7 +229,7 @@ function JobReview() {
     [submissions, isNewSinceVisit]
   );
 
-  usePageTitle(job?.title);
+  usePageTitle(loadState === "notfound" ? "Casting not found" : job?.title);
 
   // Client picks from every share link, by person ("Picked by Sarah"). A pick
   // counts while that person is shortlisted (the only people a client link
@@ -1396,7 +1396,10 @@ function JobReview() {
                       </button>
                     </p>
                   </div>
-                  <div aria-hidden="true" className="pointer-events-none sticky bottom-0 -mt-6 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
+                  {/* The fade: stuck to the bottom while there's more below, and
+                      after the last line once you reach the end, so it never
+                      greys out the shortcuts hint. */}
+                  <div aria-hidden="true" className="pointer-events-none sticky bottom-0 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
                 </>
               )}
             </div>

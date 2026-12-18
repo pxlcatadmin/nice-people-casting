@@ -145,9 +145,11 @@ export function NotesField({
         }}
         onBlur={flush}
         placeholder="Add notes. Type Role: Hero to group them on the client page."
+        // Grows with the note up to about ten lines, then scrolls (where the
+        // browser can; elsewhere it stays three lines and can be dragged taller).
         rows={3}
         aria-describedby={statusId}
-        className="field resize-y min-h-20 max-sm:text-base"
+        className="field resize-y min-h-20 max-h-60 field-sizing-content max-sm:text-base"
       />
       <div className="mt-1.5 flex min-h-5 items-start justify-between gap-3 text-xs">
         <span className="min-w-0 text-neutral-500">
