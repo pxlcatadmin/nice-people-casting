@@ -94,6 +94,7 @@ export function CastingCard({
   onSetStatus,
   onSetVisibility,
   onEdit,
+  onDuplicate,
   onDelete,
   onOpen,
 }: {
@@ -107,6 +108,7 @@ export function CastingCard({
   onSetStatus: (status: "open" | "closed") => void;
   onSetVisibility: (visibility: "public" | "private") => void;
   onEdit: () => void;
+  onDuplicate: () => void;
   onDelete: () => void;
   /** Called as the casting is opened (to remember where the list was scrolled to). */
   onOpen: () => void;
@@ -130,6 +132,7 @@ export function CastingCard({
 
   const menuItems: MenuItem[] = [
     { label: "Edit", onSelect: onEdit },
+    ...(isReg ? [] : [{ label: "Duplicate", onSelect: onDuplicate }]),
     { label: "Copy link", onSelect: () => onCopy("menu") },
     {
       label: "Open public page",

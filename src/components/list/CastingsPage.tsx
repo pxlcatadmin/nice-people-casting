@@ -7,12 +7,12 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Menu } from "@/components/ui/Menu";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { useToast } from "@/components/ui/UIProvider";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { CastingCard } from "./CastingCard";
 import { LoginForm } from "./LoginForm";
 import { DeleteCastingModal } from "./DeleteCastingModal";
-import { EditCastingModal, NewCastingModal, emptyDraft, type CastingDraft } from "./CastingFormModal";
+import { EditCastingModal, NewCastingModal, draftFrom, emptyDraft, isDraftDirty, type CastingDraft } from "./CastingFormModal";
 import { publicLink, submissionCount, type ListJob, type ShowKey, type SortKey } from "./types";
 
 type Job = ListJob;
@@ -130,6 +130,7 @@ async function copyText(text: string) {
 export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: string | null }) {
   const router = useRouter();
   const toast = useToast();
+  const confirm = useConfirm();
   const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
   const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
   const [seen, setSeen] = useState(() => readSeen(cachedJobs));
@@ -305,6 +306,22 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     } else {
       toast("Link copied");
     }
+  }
+
+  async function duplicate(job: Job) {
+    if (
+      isDraftDirty(draft) &&
+      !(await confirm({
+        title: "Replace your unfinished casting?",
+        body: "You have a new casting you haven't created yet. Duplicating replaces it.",
+        confirmLabel: "Replace",
+        cancelLabel: "Keep it",
+      }))
+    ) {
+      return;
+    }
+    setDraft(draftFrom(job));
+    setNewOpen(true);
   }
 
   function onCreated(job: Job) {
@@ -586,6 +603,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                   onSetStatus={(status) => setStatus(job, status)}
                   onSetVisibility={(visibility) => setVisibility(job, visibility)}
                   onEdit={() => setEditingJob(job)}
+                  onDuplicate={() => duplicate(job)}
                   onDelete={() => setDeletingJob(job)}
                   onOpen={() => writeStored("session", SCROLL_KEY, String(Math.round(window.scrollY)))}
                 />

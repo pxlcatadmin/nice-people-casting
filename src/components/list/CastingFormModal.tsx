@@ -25,6 +25,8 @@ export interface CastingDraft {
   openNow: boolean;
   /** A link name the admin typed; empty means "made from the title". */
   slug: string;
+  /** Set when the draft is a copy of another casting. */
+  copiedFrom?: string;
 }
 
 export function emptyDraft(): CastingDraft {
@@ -41,6 +43,18 @@ export function emptyDraft(): CastingDraft {
   };
 }
 
+/** A new draft that copies a casting's words and form settings (not its dates, brief or link). */
+export function draftFrom(job: ListJob): CastingDraft {
+  return {
+    ...emptyDraft(),
+    title: `${job.title} (copy)`,
+    description: job.description || "",
+    config: mergeConfig(job.asset_config),
+    visibility: job.visibility === "private" ? "private" : "public",
+    copiedFrom: job.title,
+  };
+}
+
 export function isDraftDirty(d: CastingDraft) {
   return (
     d.type !== "casting" ||
@@ -51,6 +65,7 @@ export function isDraftDirty(d: CastingDraft) {
     d.visibility !== "public" ||
     !d.openNow ||
     d.slug !== "" ||
+    !!d.copiedFrom ||
     JSON.stringify(d.config) !== JSON.stringify(DEFAULT_ASSET_CONFIG)
   );
 }
@@ -184,6 +199,7 @@ export function NewCastingModal({
       open={open}
       onClose={close}
       title={isReg ? "New registration" : "New casting"}
+      description={draft.copiedFrom ? `A copy of “${draft.copiedFrom}”, with the same description and form settings.` : undefined}
       size="md"
       dismissible={!creating}
       className={PANEL}
