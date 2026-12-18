@@ -469,6 +469,20 @@ function JobReview() {
   // newest request's answer is acted on.
   const statusSeq = useRef(new Map<string, number>());
   const [savingStatus, setSavingStatus] = useState<Set<string>>(() => new Set());
+  // An Undo runs later, so it reads everyone as they are then. Each person has at
+  // most one status toast up: a newer change to them closes the older toast, so
+  // an old Undo can never wipe out a later change.
+  const submissionsRef = useRef(submissions);
+  useEffect(() => {
+    submissionsRef.current = submissions;
+  });
+  const statusToasts = useRef(new Map<string, number>());
+  const closeStatusToast = (id: string) => {
+    const earlier = statusToasts.current.get(id);
+    if (earlier === undefined) return;
+    toast.dismiss(earlier);
+    statusToasts.current.delete(id);
+  };
   const changeStatus = async (s: Submission, status: Status, { undoable = true } = {}) => {
     const prev = s.status;
     if (prev === status) return;
@@ -506,10 +520,20 @@ function JobReview() {
       });
       return;
     }
+    closeStatusToast(s.id);
     if (undoable) {
-      toast(statusMessage(name, status), {
-        action: { label: "Undo", onClick: () => changeStatus({ ...s, status }, prev, { undoable: false }) },
+      const toastId = toast(statusMessage(name, status), {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            if (statusToasts.current.get(s.id) === toastId) statusToasts.current.delete(s.id);
+            // Only if they're still what this toast set.
+            const now = submissionsRef.current.find((x) => x.id === s.id);
+            if (now && now.status === status) changeStatus(now, prev, { undoable: false });
+          },
+        },
       });
+      statusToasts.current.set(s.id, toastId);
     }
   };
 
@@ -552,9 +576,24 @@ function JobReview() {
     }
     const done =
       status === "shortlisted" ? `Shortlisted ${who}` : status === "booked" ? `Booked ${who}` : status === "rejected" ? `Rejected ${who}` : `Moved ${who} back to new`;
-    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before) } });
+    before.forEach((_, id) => closeStatusToast(id));
+    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before, status) } });
   };
-  const undoBulk = async (before: Map<string, Status>) => {
+  // Puts back only the people still at what the bulk change set. Anyone changed
+  // since keeps that later change.
+  const undoBulk = async (all: Map<string, Status>, status: Status) => {
+    const before = new Map(
+      [...all].filter(([id]) => submissionsRef.current.find((x) => x.id === id)?.status === status)
+    );
+    const changedSince = all.size - before.size;
+    if (changedSince > 0) {
+      toast(
+        before.size === 0
+          ? "Nothing to undo. They've all been changed since."
+          : `Undone, except ${changedSince} ${changedSince === 1 ? "person" : "people"} changed since.`
+      );
+    }
+    if (before.size === 0) return;
     setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
     const groups = new Map<Status, string[]>();
     before.forEach((st, id) => groups.set(st, [...(groups.get(st) ?? []), id]));
