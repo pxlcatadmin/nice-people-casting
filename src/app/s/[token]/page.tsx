@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Suspense } from "react";
+import { useParams, usePathname, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import VideoEmbed from "@/components/VideoEmbed";
 import { StatePage } from "@/components/ui/StatePage";
@@ -59,6 +59,36 @@ interface ShareData {
   client_name: string;
 }
 
+type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
+
+// Roles from an earlier job keep the order the agency used for it.
+const ROLE_ORDER = ["Hero", "Mum", "Brother"];
+
+/**
+ * People grouped by role, in the order the grid shows them. People without a
+ * role come last. The grid, the "2 of 8" counter, the arrows and the arrow
+ * keys all follow this one order.
+ */
+function groupByRole(people: PublicSubmission[]): RoleGroup[] {
+  const byRole = new Map<string, PublicSubmission[]>();
+  for (const p of people) {
+    const key = p.role || "";
+    if (!byRole.has(key)) byRole.set(key, []);
+    byRole.get(key)!.push(p);
+  }
+  const keys = [...byRole.keys()].sort((a, b) => {
+    if (!a) return 1;
+    if (!b) return -1;
+    const ai = ROLE_ORDER.indexOf(a);
+    const bi = ROLE_ORDER.indexOf(b);
+    if (ai !== -1 && bi !== -1) return ai - bi;
+    if (ai !== -1) return -1;
+    if (bi !== -1) return 1;
+    return a.localeCompare(b);
+  });
+  return keys.map((key) => ({ key: key || "_none", role: key || null, people: byRole.get(key)! }));
+}
+
 type LoadResult =
   | { kind: "ready"; data: ShareData }
   | { kind: "dead"; reason: DeadReason }
@@ -85,7 +115,16 @@ async function loadShortlist(token: string): Promise<LoadResult> {
   }
 }
 
-export default function ClientLookbook() {
+export default function ClientShortlistPage() {
+  // useSearchParams (the open person is ?p=<id>) needs a Suspense boundary.
+  return (
+    <Suspense fallback={<ShortlistSkeleton />}>
+      <ClientLookbook />
+    </Suspense>
+  );
+}
+
+function ClientLookbook() {
   const { token } = useParams<{ token: string }>();
   const [data, setData] = useState<ShareData | null>(null);
   // "dead" only when the API says the link itself is gone. Anything else
@@ -94,7 +133,11 @@ export default function ClientLookbook() {
   const [dead, setDead] = useState<DeadReason | null>(null);
   // Set when a save fails because the link died while the page was open.
   const [deadNote, setDeadNote] = useState<string | undefined>();
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  // The open person lives in the URL (?p=<id>), so browser Back and the
+  // phone's swipe-back close it instead of leaving the shortlist.
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const activeParam = searchParams.get("p");
   const [currentPhoto, setCurrentPhoto] = useState(0);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
@@ -157,48 +200,90 @@ export default function ClientLookbook() {
     setLoadKey((k) => k + 1);
   }, []);
 
+  const groups = useMemo(() => (data ? groupByRole(data.submissions) : []), [data]);
+  const ordered = useMemo(() => groups.flatMap((g) => g.people), [groups]);
+  const activeIndex = activeParam ? ordered.findIndex((s) => s.id === activeParam) : -1;
+  const active = activeIndex >= 0 ? ordered[activeIndex] : null;
+  const activeId = active?.id ?? null;
+
+  // Grid scroll position to come back to, and whether opening the person
+  // added a history entry (a shared ?p= link opens straight into a person).
+  const gridScroll = useRef(0);
+  const pushedPerson = useRef(false);
+
+  const openPerson = useCallback((id: string) => {
+    gridScroll.current = window.scrollY;
+    pushedPerson.current = true;
+    setCurrentPhoto(0);
+    window.history.pushState(null, "", `${pathname}?p=${encodeURIComponent(id)}`);
+  }, [pathname]);
+
+  /** Previous / next person: replaces the entry, so one Back returns to the grid. */
+  const showPerson = useCallback((id: string) => {
+    setCurrentPhoto(0);
+    window.history.replaceState(null, "", `${pathname}?p=${encodeURIComponent(id)}`);
+  }, [pathname]);
+
+  const closePerson = useCallback(() => {
+    if (pushedPerson.current) window.history.back();
+    else window.history.replaceState(null, "", pathname);
+  }, [pathname]);
+
+  // A person opens at the top; closing goes back to where the grid was.
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (activeId) {
+      window.scrollTo(0, 0);
+      wasOpen.current = true;
+    } else if (wasOpen.current) {
+      wasOpen.current = false;
+      pushedPerson.current = false;
+      window.scrollTo(0, gridScroll.current);
+    }
+  }, [activeId]);
+
+  // A ?p= for someone who isn't on this shortlist: just show the grid.
+  useEffect(() => {
+    if (data && activeParam && activeIndex === -1) window.history.replaceState(null, "", pathname);
+  }, [data, activeParam, activeIndex, pathname]);
+
   // Keyboard navigation in detail view
   useEffect(() => {
-    if (activeIndex === null || !data) return;
+    if (activeIndex === -1) return;
     const handleKey = (e: KeyboardEvent) => {
       // Never while typing a note (arrows move the caret, Escape leaves the field).
       if (shouldIgnoreHotkey(e)) return;
       if (e.key === "ArrowRight") {
         e.preventDefault();
-        setActiveIndex((i) => Math.min((i ?? 0) + 1, data.submissions.length - 1));
-        setCurrentPhoto(0);
+        if (activeIndex < ordered.length - 1) showPerson(ordered[activeIndex + 1].id);
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setActiveIndex((i) => Math.max((i ?? 0) - 1, 0));
-        setCurrentPhoto(0);
+        if (activeIndex > 0) showPerson(ordered[activeIndex - 1].id);
       } else if (e.key === "Escape") {
-        setActiveIndex(null);
+        closePerson();
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [activeIndex, data]);
+  }, [activeIndex, ordered, showPerson, closePerson]);
 
   // Save the note of the person being left (next, previous, back, Escape).
   // Leaving removes the field without a blur, so this is what saves it.
-  const activeId = activeIndex !== null ? data?.submissions[activeIndex]?.id ?? null : null;
   const commitNote = notes.commit;
   useEffect(() => {
     if (!activeId) return;
     return () => commitNote(activeId);
   }, [activeId, commitNote]);
 
-  // Preload next submission photos
+  // Preload the next person's photos
   useEffect(() => {
-    if (activeIndex === null || !data) return;
-    const next = data.submissions[activeIndex + 1];
-    if (next) {
-      next.photos.forEach((url) => {
-        const img = new window.Image();
-        img.src = url;
-      });
-    }
-  }, [activeIndex, data]);
+    if (activeIndex === -1) return;
+    const next = ordered[activeIndex + 1];
+    next?.photos.forEach((url) => {
+      const img = new window.Image();
+      img.src = url;
+    });
+  }, [activeIndex, ordered]);
 
   // Undo and Try again run later, from a toast: always use the latest setPick.
   const setPickRef = useRef<(id: string, selected: boolean) => void>(() => {});
@@ -322,33 +407,32 @@ export default function ClientLookbook() {
   }
 
   const selectedCount = data.submissions.filter((s) => s.selected).length;
-  const active = activeIndex !== null ? data.submissions[activeIndex] : null;
 
   // ========== DETAIL VIEW ==========
-  if (active && activeIndex !== null) {
+  if (active) {
     return (
       <div className="min-h-screen bg-white">
         {/* Header */}
         <div className="sticky top-0 bg-white/90 backdrop-blur-sm border-b border-nice-border z-20">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
-            <button onClick={() => setActiveIndex(null)} className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors">
+            <button onClick={closePerson} className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-800 transition-colors">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
               </svg>
               Back
             </button>
-            <span className="text-xs text-gray-400">{activeIndex + 1} of {data.submissions.length}</span>
+            <span className="text-xs text-gray-400">{activeIndex + 1} of {ordered.length}</span>
             <div className="flex gap-1">
               <button
-                onClick={() => { setActiveIndex(Math.max(0, activeIndex - 1)); setCurrentPhoto(0); }}
+                onClick={() => activeIndex > 0 && showPerson(ordered[activeIndex - 1].id)}
                 disabled={activeIndex === 0}
                 className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30 transition-colors"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
               </button>
               <button
-                onClick={() => { setActiveIndex(Math.min(data.submissions.length - 1, activeIndex + 1)); setCurrentPhoto(0); }}
-                disabled={activeIndex === data.submissions.length - 1}
+                onClick={() => activeIndex < ordered.length - 1 && showPerson(ordered[activeIndex + 1].id)}
+                disabled={activeIndex === ordered.length - 1}
                 className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30 transition-colors"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
@@ -369,7 +453,7 @@ export default function ClientLookbook() {
                     onTouchEnd={(e) => handleTouchEnd(e, active.photos.length)}
                   >
                     <img
-                      key={`${activeIndex}-${currentPhoto}`}
+                      key={`${active.id}-${currentPhoto}`}
                       src={active.photos[currentPhoto]}
                       alt={`${active.first_name} ${active.last_name}`}
                       className="w-full h-full object-contain animate-fade-image"
@@ -537,45 +621,26 @@ export default function ClientLookbook() {
       {/* Grid — grouped by role */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
         {(() => {
-          // Group by role and order Hero → Mum → Brother → Other
-          const groups: Record<string, { submissions: PublicSubmission[]; originalIndices: number[] }> = {};
-          data.submissions.forEach((s, idx) => {
-            const key = s.role || "Other";
-            if (!groups[key]) groups[key] = { submissions: [], originalIndices: [] };
-            groups[key].submissions.push(s);
-            groups[key].originalIndices.push(idx);
-          });
-          const order = ["Hero", "Mum", "Brother"];
-          const sortedKeys = Object.keys(groups).sort((a, b) => {
-            const ai = order.indexOf(a);
-            const bi = order.indexOf(b);
-            if (ai !== -1 && bi !== -1) return ai - bi;
-            if (ai !== -1) return -1;
-            if (bi !== -1) return 1;
-            return a.localeCompare(b);
-          });
-
-          return sortedKeys.map((roleKey) => {
-            const theme = roleTheme(roleKey === "Other" ? null : roleKey);
-            const group = groups[roleKey];
+          return groups.map((group) => {
+            const roleKey = group.role ?? "Other";
+            const theme = roleTheme(group.role);
             return (
-              <section key={roleKey} className="mb-12 last:mb-0">
+              <section key={group.key} className="mb-12 last:mb-0">
                 <div className="flex items-center gap-3 mb-5">
                   <span className={`w-2.5 h-2.5 rounded-full ${theme.dot}`} />
                   <h2 className={`text-2xl font-bold ${theme.text}`}>{roleKey}</h2>
                   <span className="text-sm text-gray-400">
-                    {group.submissions.length} {group.submissions.length === 1 ? "option" : "options"}
+                    {group.people.length} {group.people.length === 1 ? "option" : "options"}
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                  {group.submissions.map((s, i) => {
-                    const idx = group.originalIndices[i];
+                  {group.people.map((s, i) => {
                     return (
                       <div
                         key={s.id}
                         className="group cursor-pointer"
                         style={{ animationDelay: `${i * 60}ms` }}
-                        onClick={() => { setActiveIndex(idx); setCurrentPhoto(0); }}
+                        onClick={() => openPerson(s.id)}
                       >
                         <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-nice-gray animate-stagger-in">
                           {s.photos[0] ? (
