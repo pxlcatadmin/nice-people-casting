@@ -70,6 +70,8 @@ interface JobInfo {
   asset_config: AssetConfig;
   shoot_date: string | null;
   brief_url: string | null;
+  /** Registrations only: when this link was last used to register. */
+  registered_at?: string;
 }
 
 
@@ -251,6 +253,9 @@ export default function SubmissionForm() {
   >(null);
   // When this device last sent an application for this casting (castings only).
   const [appliedOn, setAppliedOn] = useState<string | null>(null);
+  // A registration link that's been used shows "already registered" first;
+  // Register again opens the form anyway.
+  const [registerAgain, setRegisterAgain] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [reg, setReg] = useState<RegState>(EMPTY_REG);
@@ -1124,6 +1129,31 @@ export default function SubmissionForm() {
       </button>
     </div>
   );
+
+  if (isRegistration && job.registered_at && !submitted && !registerAgain) {
+    const signedOn = new Date(job.registered_at).toLocaleDateString("en-AU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    return (
+      <StatePage
+        title="You're already registered"
+        message={`You signed your agreement with us on ${signedOn}. There's nothing more to do.`}
+        logoHref="https://nicepeople.au"
+        primary={{ label: "Visit nicepeople.au", href: "https://nicepeople.au" }}
+        secondary={{ label: "Register again", onClick: () => setRegisterAgain(true) }}
+      >
+        <p>
+          Need to change your details? Email{" "}
+          <a href="mailto:info@nicepeople.au" className="underline underline-offset-2 hover:text-nice-black">
+            info@nicepeople.au
+          </a>
+          .
+        </p>
+      </StatePage>
+    );
+  }
 
   if (submitted && !isRegistration) {
     const moreHref = backLink?.href.startsWith("/") ? backLink.href : "/castings";

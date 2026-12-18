@@ -24,5 +24,22 @@ export async function GET(
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
 
+  // A registration link is made for one person. If it has already been used,
+  // say when, so someone checking their link sees they're registered instead of
+  // a blank form. Read only; a failed lookup just leaves it out.
+  if (job.type === "registration") {
+    const { data: latest, error: latestError } = await supabase
+      .from("submissions")
+      .select("created_at")
+      .eq("job_id", job.id)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    if (latestError) {
+      console.error("[jobs] registration lookup failed:", latestError);
+    } else if (latest && latest.length > 0) {
+      return NextResponse.json({ ...job, registered_at: latest[0].created_at });
+    }
+  }
+
   return NextResponse.json(job);
 }
