@@ -48,6 +48,10 @@ interface PendingPhoto {
   file: File;
   preview: string;
   failed?: boolean;
+  /** The name it was saved under. The tile stays until a reload shows the real photo. */
+  savedAs?: string;
+  /** How many loads had started when it saved. Only a load started after that has it. */
+  savedSeq?: number;
 }
 
 interface NewSigning {
@@ -261,6 +265,13 @@ export default function WebsitePage() {
   const boardTimer = useRef<number | undefined>(undefined);
   const photoDrafts = useRef(new Map<string, string[]>());
   const photoTimers = useRef(new Map<string, number>());
+  /** Orders sent and not yet answered, so a reload that lands first doesn't undo them on screen. */
+  const boardSending = useRef<string[] | null>(null);
+  const photosSending = useRef(new Map<string, string[]>());
+  /** Counts loads as they start, so an uploaded photo's tile knows which reload will have it. */
+  const loadSeq = useRef(0);
+  /** Photos uploaded from this screen ("slug/file"), so they aren't mistaken for someone else's change. */
+  const uploadedHere = useRef(new Set<string>());
 
   /** A manifest with any photos waiting out their Undo taken out. */
   const withoutRemovals = useCallback((m: Manifest): Manifest => {
@@ -272,9 +283,40 @@ export default function WebsitePage() {
     return { ...m, models };
   }, []);
 
+  /**
+   * The server's board with this screen's own changes laid over it: orders
+   * waiting to save or on their way, and photos waiting out their Undo. A
+   * reload can land before a save does, and used to paint the old order back.
+   */
+  const withLocal = useCallback(
+    (m: Manifest): Manifest => {
+      const out = withoutRemovals(m);
+      const board = boardDraft.current ?? boardSending.current;
+      if (board && board.length === out.board.length && board.every((s) => out.board.includes(s))) {
+        out.board = board;
+      }
+      const photoOrders = new Map([...photosSending.current, ...photoDrafts.current]);
+      if (photoOrders.size) {
+        out.models = { ...out.models };
+        for (const [slug, order] of photoOrders) {
+          const model = out.models[slug];
+          if (!model) continue;
+          // the same rule the server uses: the order given, then anything it didn't mention
+          const known = new Set(model.photos);
+          const next = order.filter((p) => known.has(p));
+          for (const p of model.photos) if (!next.includes(p)) next.push(p);
+          out.models[slug] = { ...model, photos: next };
+        }
+      }
+      return out;
+    },
+    [withoutRemovals]
+  );
+
   const loadAgain = useRef<(o?: { force?: boolean }) => Promise<void>>(async () => {});
   const load = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
     const stamp = changeStamp.current;
+    const seq = ++loadSeq.current;
     let res: Response;
     try {
       res = await fetch("/api/admin/website", { cache: "no-store" });
@@ -316,11 +358,20 @@ export default function WebsitePage() {
     }
     if (!force && busyNow) return;
     setLoadError(null);
-    setManifest(withoutRemovals(data.manifest));
+    setManifest(withLocal(data.manifest));
     setUrls(data.urls || {});
     setNewSignings(data.newSignings || []);
     setAuthed(true);
-  }, [withoutRemovals]);
+    // Uploaded photos are on the board now, with their links: their faded tiles can go.
+    setPendingPhotos((p) => {
+      if (!p.some((x) => x.savedSeq !== undefined && x.savedSeq < seq)) return p;
+      return p.filter((x) => {
+        if (x.savedSeq === undefined || x.savedSeq >= seq) return true;
+        URL.revokeObjectURL(x.preview);
+        return false;
+      });
+    });
+  }, [withLocal]);
 
   useEffect(() => {
     loadAgain.current = load;
@@ -497,7 +548,9 @@ export default function WebsitePage() {
     const moved = boardMoved.current;
     boardMoved.current = null;
     return enqueueWrite(async () => {
+      boardSending.current = sent;
       const r = await sendPatch({ board: sent });
+      boardSending.current = null;
       if (!r.ok) {
         if (moved) flashRow(moved);
         toast(`Couldn't save the new order. ${r.message}`, {
@@ -694,7 +747,9 @@ export default function WebsitePage() {
     if (!sent) return Promise.resolve();
     photoDrafts.current.delete(slug);
     return enqueueWrite(async () => {
+      photosSending.current.set(slug, sent);
       const r = await sendPatch({ slug, photos: sent });
+      photosSending.current.delete(slug);
       if (!r.ok) {
         toast(`Couldn't save the photo order for ${nameOf(slug)}. ${r.message}`, {
           tone: "error",
@@ -714,8 +769,13 @@ export default function WebsitePage() {
       if (photoDrafts.current.has(slug) || !r.manifest?.models[slug]) return;
       const server = withoutRemovals(r.manifest).models[slug].photos;
       if (!sameList(server, sent)) {
-        setPhotos(slug, server);
-        toast(`${nameOf(slug)}'s photos changed elsewhere, so they have been refreshed.`);
+        // A photo uploaded from here that the screen doesn't show yet is not someone else's change.
+        const others = server.filter((p) => !sent.includes(p) && !uploadedHere.current.has(`${slug}/${p}`));
+        const missing = sent.filter((p) => !server.includes(p));
+        if (others.length || missing.length || !sameList(server.filter((p) => sent.includes(p)), sent)) {
+          setPhotos(slug, server);
+          toast(`${nameOf(slug)}'s photos changed elsewhere, so they have been refreshed.`);
+        }
       }
     });
   };
@@ -877,20 +937,21 @@ export default function WebsitePage() {
    * not need a person to notice and redo it, but a refusal (too large, wrong
    * type, not logged in) is reported immediately rather than retried.
    *
-   * Returns null on success, or the reason it failed.
+   * Returns the name it was saved under, or the reason it failed.
    */
-  const sendOne = async (entry: PendingPhoto): Promise<string | null> => {
+  const sendOne = async (entry: PendingPhoto): Promise<{ saved: string } | { failed: string }> => {
+    const failed = (reason: string) => ({ failed: reason });
     let ready: File;
     try {
       ready = await shrinkForUpload(entry.file);
     } catch (e) {
       if (e instanceof UnreadableImage && isHeic(entry.file)) {
-        return `${entry.file.name} is a HEIC photo this browser cannot open. On the iPhone, Settings › Camera › Formats › Most Compatible, or export it as a JPEG.`;
+        return failed(`${entry.file.name} is a HEIC photo this browser cannot open. On the iPhone, Settings › Camera › Formats › Most Compatible, or export it as a JPEG.`);
       }
-      return `${entry.file.name} could not be read.`;
+      return failed(`${entry.file.name} could not be read.`);
     }
     if (ready.size > MAX_UPLOAD_BYTES) {
-      return `${entry.file.name} is still ${(ready.size / 1024 / 1024).toFixed(1)}MB after shrinking. Export it as a JPEG and try again.`;
+      return failed(`${entry.file.name} is still ${(ready.size / 1024 / 1024).toFixed(1)}MB after shrinking. Export it as a JPEG and try again.`);
     }
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -900,20 +961,20 @@ export default function WebsitePage() {
       fd.append("files", ready);
       try {
         const res = await fetch("/api/admin/website", { method: "POST", body: fd });
-        if (res.ok) return null;
         if (res.status === 401) {
           window.location.replace("/admin?next=/admin/website");
-          return "Signed out.";
+          return failed("Signed out.");
         }
         const data = await res.json().catch(() => ({}));
+        if (res.ok) return { saved: Array.isArray(data.added) && data.added[0] ? String(data.added[0]) : "" };
         // anything below 500 is a refusal: trying again would only repeat it
-        if (res.status < 500) return data.error || `${entry.file.name} was refused.`;
-        if (attempt) return data.error || `${entry.file.name} did not upload.`;
+        if (res.status < 500) return failed(data.error || `${entry.file.name} was refused.`);
+        if (attempt) return failed(data.error || `${entry.file.name} did not upload.`);
       } catch {
-        if (attempt) return `${entry.file.name} did not upload. Check your connection.`;
+        if (attempt) return failed(`${entry.file.name} did not upload. Check your connection.`);
       }
     }
-    return `${entry.file.name} did not upload.`;
+    return failed(`${entry.file.name} did not upload.`);
   };
 
   /** Run a batch of already-queued tiles, one at a time. */
@@ -921,14 +982,19 @@ export default function WebsitePage() {
     const failures: string[] = [];
     let saved = 0;
     for (const entry of entries) {
-      const failure = await sendOne(entry);
-      if (failure) {
-        failures.push(failure);
+      const result = await sendOne(entry);
+      if ("failed" in result) {
+        failures.push(result.failed);
         setPendingPhotos((p) => p.map((x) => (x.id === entry.id ? { ...x, failed: true } : x)));
       } else {
         saved++;
-        URL.revokeObjectURL(entry.preview);
-        setPendingPhotos((p) => p.filter((x) => x.id !== entry.id));
+        if (result.saved) uploadedHere.current.add(`${entry.slug}/${result.saved}`);
+        // The faded tile stays until a reload brings the photo itself, so it
+        // never vanishes in between (a reload can be held back by another save).
+        const seq = loadSeq.current;
+        setPendingPhotos((p) =>
+          p.map((x) => (x.id === entry.id ? { ...x, savedAs: result.saved || x.id, savedSeq: seq } : x))
+        );
       }
     }
     if (failures.length) {
@@ -948,10 +1014,11 @@ export default function WebsitePage() {
       );
       flashRow(slug);
     }
-    // reload once for the whole batch, not once per photo
+    // Reload once for the whole batch, not once per photo. It goes after any
+    // save in progress and is never skipped, so the new photos always appear.
     if (saved) {
       setDirtyLocal(true);
-      await load();
+      reloadWhenIdle(true);
     }
   };
 
@@ -1209,7 +1276,7 @@ export default function WebsitePage() {
   }, [drafts, manifest]);
 
   useEffect(() => {
-    const pending = pendingPhotos.filter((x) => !x.failed).length;
+    const pending = pendingPhotos.filter((x) => !x.failed && !x.savedAs).length;
     if (!pending) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
@@ -2075,7 +2142,8 @@ export default function WebsitePage() {
                       ))}
 
                       {pendingPhotos
-                        .filter((up) => up.slug === slug)
+                        // once the real photo is showing, its faded tile steps aside
+                        .filter((up) => up.slug === slug && !(up.savedAs && m.photos.includes(up.savedAs) && urls[`models/${slug}/${up.savedAs}`]))
                         .map((up) => (
                           <div key={up.id} className="relative">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
