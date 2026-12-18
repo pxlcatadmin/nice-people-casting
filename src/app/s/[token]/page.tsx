@@ -30,6 +30,8 @@ type PickSource = "grid" | "person" | "sheet";
 
 /** Marks a history entry for a person opened from the grid (see openPerson). */
 const PERSON_ENTRY = "npPersonFromGrid";
+/** Marks the history entry the open picks sheet adds (see openPicks). */
+const PICKS_ENTRY = "npPicksSheet";
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
@@ -156,12 +158,27 @@ function ClientLookbook() {
   // People whose last pick failed: that message's Try again sends their note too.
   const pickFailed = useRef(new Set<string>());
 
+  // The open picks sheet has a history entry of its own (see openPicks), so
+  // Back closes it. Closing it any other way steps back off that entry, so
+  // the next Back leaves the page as usual. These run once that step is done.
+  const afterPicksEntry = useRef<(() => void)[] | null>(null);
+  const leavePicksEntry = useCallback((then?: () => void) => {
+    if (!afterPicksEntry.current) {
+      if (!window.history.state?.[PICKS_ENTRY]) return then?.();
+      afterPicksEntry.current = [];
+      window.history.back();
+    }
+    if (then) afterPicksEntry.current.push(then);
+  }, []);
+
   /** A save came back saying the link is gone or picks are off: show that. */
   const handleWriteResult = useCallback((result: WriteResult) => {
     if (result.ok) return;
     if (result.dead) {
       setDeadNote("Your last change wasn't saved.");
       setDead(result.dead);
+      setPicksOpen(false);
+      leavePicksEntry();
     } else if (result.selectionsOff) {
       if (!selectionsOffShown.current) {
         selectionsOffShown.current = true;
@@ -173,6 +190,7 @@ function ClientLookbook() {
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
       setOnlyPicks(false);
       setPicksOpen(false);
+      leavePicksEntry();
       setPickErrors({});
       pickFailed.current.clear();
       for (const shown of [...noteToasts.current.values(), ...pickToasts.current]) toast.dismiss(shown);
@@ -180,7 +198,7 @@ function ClientLookbook() {
       pickToasts.current.clear();
       undoToasts.current.clear();
     }
-  }, [toast]);
+  }, [toast, leavePicksEntry]);
 
   const firstNameOf = (id: string) =>
     onScreen.current.data?.submissions.find((s) => s.id === id)?.first_name ?? "this person";
@@ -384,15 +402,58 @@ function ClientLookbook() {
   }, [data, activeParam, everyone, pathname]);
 
   const commitAllNotes = notes.commitAll;
-  const openPicks = useCallback(() => {
+  const showPicks = useCallback(() => {
     setSheetIds(everyone.filter((s) => s.selected).map((s) => s.id));
     setPicksOpen(true);
   }, [everyone]);
-  const closePicks = useCallback(() => {
+  /** The picks sheet gets its own history entry, so Back or swiping back closes it first. */
+  const openPicks = useCallback(() => {
+    showPicks();
+    if (!window.history.state?.[PICKS_ENTRY]) {
+      window.history.pushState({ [PERSON_ENTRY]: Boolean(window.history.state?.[PERSON_ENTRY]), [PICKS_ENTRY]: true }, "");
+    }
+  }, [showPicks]);
+  /** X, Escape, a tap outside, Done...: `then` runs once its history entry is gone too. */
+  const closePicks = useCallback((then?: () => void) => {
     // Closing removes the note fields without a blur: save what was typed.
     commitAllNotes();
     setPicksOpen(false);
-  }, [commitAllNotes]);
+    leavePicksEntry(then);
+  }, [commitAllNotes, leavePicksEntry]);
+
+  // Back, Forward or a reload onto the sheet's entry opens it, and off it
+  // closes it (saving notes typed in it). If picks are off it can't open:
+  // step back off its entry instead.
+  const syncPicks = useRef(() => {});
+  useEffect(() => {
+    syncPicks.current = () => {
+      if (!data) return;
+      const wanted = Boolean(window.history.state?.[PICKS_ENTRY]);
+      if (wanted && !data.allow_selections) {
+        leavePicksEntry();
+      } else if (wanted && !picksOpen) {
+        showPicks();
+      } else if (!wanted && picksOpen) {
+        commitAllNotes();
+        setPicksOpen(false);
+      }
+    };
+  });
+  useEffect(() => {
+    const onPopState = () => {
+      const after = afterPicksEntry.current;
+      afterPicksEntry.current = null;
+      syncPicks.current();
+      // Not until the browser has put back the page's scroll for this entry
+      // (straight after this event), or it would undo going to the top.
+      if (after?.length) setTimeout(() => after.forEach((then) => then()));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+  useEffect(() => {
+    if (status === "ready") syncPicks.current();
+  }, [status]);
 
   // Save the note of the person being left (next, previous, back, Escape).
   // Leaving removes the field without a blur, so this is what saves it.
@@ -586,7 +647,7 @@ function ClientLookbook() {
   const picksSheet = (
     <PicksSheet
       open={picksOpen}
-      onClose={closePicks}
+      onClose={() => closePicks()}
       people={sheetIds
         .map((id) => everyone.find((s) => s.id === id))
         .filter((s): s is ShortlistPerson => Boolean(s))}
@@ -595,16 +656,14 @@ function ClientLookbook() {
       onTogglePick={(id) => toggleSelection(id, "sheet")}
       pickNoticeFor={(id) => pickNoticeFor(id, "sheet")}
       onOpenPerson={(id) => {
-        closePicks();
-        if (active) showPerson(id);
-        else openPerson(id);
+        // Once the sheet's history entry has gone, so one Back still goes to the grid.
+        closePicks(() => (active ? showPerson(id) : openPerson(id)));
       }}
       onlyPicks={onlyPicks}
       onShowOnlyPicks={() => {
         setOnlyPicks(true);
-        closePicks();
         // The grid gets shorter: start it from the top, filter in view.
-        if (!active) setPicksFilterShown((n) => n + 1);
+        closePicks(active ? undefined : () => setPicksFilterShown((n) => n + 1));
       }}
     />
   );
