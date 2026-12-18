@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
-import Image from "next/image";
 import VideoEmbed from "@/components/VideoEmbed";
 import { StatePage } from "@/components/ui/StatePage";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -12,6 +11,8 @@ import { useToast } from "@/components/ui/UIProvider";
 import { NoteField } from "@/components/client/NoteField";
 import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
+import { type ShortlistPerson, type ShareData } from "@/components/client/types";
+import { PersonCard } from "@/components/client/PersonCard";
 import {
   ShortlistHeader,
   ShortlistSkeleton,
@@ -19,45 +20,7 @@ import {
   type DeadReason,
 } from "@/components/client/ShortlistStates";
 
-interface PublicSubmission {
-  id: string;
-  first_name: string;
-  last_name: string;
-  instagram: string;
-  gender: string;
-  height_cm: number | null;
-  hair_color: string;
-  eye_color: string;
-  experience_level: string;
-  experience_notes: string;
-  photos: string[];
-  self_tape_url: string;
-  role: string | null;
-  /** Booked by the agency for this casting. Still shown, with a tag. */
-  booked?: boolean;
-  selected: boolean;
-  selection_note: string;
-}
-
-function roleTheme(role: string | null): { bg: string; text: string; dot: string } {
-  switch (role) {
-    case "Hero":
-      return { bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-500" };
-    case "Mum":
-      return { bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-500" };
-    case "Brother":
-      return { bg: "bg-sky-50", text: "text-sky-700", dot: "bg-sky-500" };
-    default:
-      return { bg: "bg-gray-100", text: "text-gray-700", dot: "bg-gray-400" };
-  }
-}
-
-interface ShareData {
-  job: { title: string; description: string };
-  submissions: PublicSubmission[];
-  allow_selections: boolean;
-  client_name: string;
-}
+type PublicSubmission = ShortlistPerson;
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
@@ -504,22 +467,6 @@ function ClientLookbook() {
             {/* Details */}
             <div className="lg:w-80 space-y-6 pb-8">
               <div>
-                {active.role && (() => {
-                  const theme = roleTheme(active.role);
-                  return (
-                    <div className={`mb-4 px-4 py-3 rounded-xl ${theme.bg}`}>
-                      <div className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${theme.dot}`} />
-                        <span className={`text-[10px] uppercase tracking-[0.2em] font-semibold ${theme.text} opacity-70`}>
-                          Casting for
-                        </span>
-                      </div>
-                      <p className={`text-2xl font-bold mt-0.5 ${theme.text}`}>
-                        {active.role}
-                      </p>
-                    </div>
-                  );
-                })()}
                 <h1 className="text-2xl font-semibold">{active.first_name} {active.last_name}</h1>
                 {active.booked && <span className="badge badge-neutral mt-2">Booked</span>}
                 {active.instagram && (
@@ -577,6 +524,7 @@ function ClientLookbook() {
               {/* Details grid */}
               <div className="space-y-4 text-sm">
                 <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+                  {active.role && <DetailPair label="Role" value={active.role} />}
                   {active.height_cm && <DetailPair label="Height" value={`${active.height_cm}cm`} />}
                   {active.gender && <DetailPair label="Gender" value={active.gender} />}
                   {active.hair_color && <DetailPair label="Hair" value={active.hair_color} />}
@@ -608,96 +556,62 @@ function ClientLookbook() {
   }
 
   // ========== GRID VIEW ==========
+  // Role headings only when people are split into roles.
+  const showRoleHeadings = groups.length > 1 || groups[0]?.role !== null;
+  const peopleCount = data.submissions.length;
+
   return (
-    <div className="min-h-screen bg-white">
-      {/* Header */}
-      <div className="sticky top-0 bg-white/90 backdrop-blur-sm border-b border-nice-border z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between">
-          <Image src="/nice-people-logo.png" alt="Nice People" width={54} height={24} unoptimized />
-          <span className="text-sm font-medium text-gray-700">{data.job.title}</span>
+    <div className="min-h-dvh bg-white">
+      <ShortlistHeader />
+
+      <main
+        id="main"
+        className={`mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-8 ${
+          data.allow_selections && selectedCount > 0 ? "pb-[calc(7rem+env(safe-area-inset-bottom))]" : "pb-12"
+        }`}
+      >
+        <div className="mb-6 sm:mb-8">
+          <h1 className="text-xl font-semibold text-nice-black">{data.job.title}</h1>
+          <p className="mt-1 text-[13px] text-neutral-500">
+            {peopleCount} {peopleCount === 1 ? "person" : "people"}
+          </p>
         </div>
-      </div>
 
-      {/* Grid — grouped by role */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-        {(() => {
-          return groups.map((group) => {
-            const roleKey = group.role ?? "Other";
-            const theme = roleTheme(group.role);
-            return (
-              <section key={group.key} className="mb-12 last:mb-0">
-                <div className="flex items-center gap-3 mb-5">
-                  <span className={`w-2.5 h-2.5 rounded-full ${theme.dot}`} />
-                  <h2 className={`text-2xl font-bold ${theme.text}`}>{roleKey}</h2>
-                  <span className="text-sm text-gray-400">
-                    {group.people.length} {group.people.length === 1 ? "option" : "options"}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-                  {group.people.map((s, i) => {
-                    return (
-                      <div
-                        key={s.id}
-                        className="group cursor-pointer"
-                        style={{ animationDelay: `${i * 60}ms` }}
-                        onClick={() => openPerson(s.id)}
-                      >
-                        <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-nice-gray animate-stagger-in">
-                          {s.photos[0] ? (
-                            <img
-                              src={s.photos[0]}
-                              alt={`${s.first_name} ${s.last_name}`}
-                              loading="lazy"
-                              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-gray-300 text-4xl font-light">
-                              {s.first_name[0]}{s.last_name[0]}
-                            </div>
-                          )}
-
-                          {/* Selection heart */}
-                          {data.allow_selections && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); toggleSelection(s.id); }}
-                              className="absolute bottom-3 right-3 w-10 h-10 rounded-full bg-black/30 backdrop-blur-sm flex items-center justify-center transition-all hover:bg-black/50"
-                            >
-                              <svg
-                                className={`w-5 h-5 transition-colors ${s.selected ? "text-red-400" : "text-white"} ${bounceId === s.id && s.selected ? "motion-safe:animate-[heartBounce_0.3s_ease]" : ""}`}
-                                onAnimationEnd={() => setBounceId(null)}
-                                aria-hidden="true"
-                                fill={s.selected ? "currentColor" : "none"}
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
-                                strokeWidth={2}
-                              >
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                        <div className="mt-3 px-1">
-                          <p className="text-sm font-medium">
-                            {s.first_name} {s.last_name}
-                            {s.booked && <span className="badge badge-neutral ml-2 align-middle">Booked</span>}
-                          </p>
-                          <p className="text-xs text-gray-400 mt-0.5">
-                            {[s.height_cm && `${s.height_cm}cm`, s.instagram && (s.instagram.startsWith("@") ? s.instagram : `@${s.instagram}`)].filter(Boolean).join(" - ")}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          });
-        })()}
-      </div>
+        {groups.map((group) => (
+          <section
+            key={group.key}
+            aria-labelledby={showRoleHeadings ? `role-${group.key}` : undefined}
+            className="mb-10 last:mb-0 sm:mb-12"
+          >
+            {showRoleHeadings && (
+              <h2 id={`role-${group.key}`} className="mb-4 text-base font-semibold text-nice-black">
+                {group.role ?? "Other"}
+                <span className="ml-2 text-[13px] font-normal text-neutral-500">
+                  {group.people.length} {group.people.length === 1 ? "person" : "people"}
+                </span>
+              </h2>
+            )}
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-8 lg:grid-cols-3">
+              {group.people.map((s, i) => (
+                <PersonCard
+                  key={s.id}
+                  person={s}
+                  index={i}
+                  canPick={data.allow_selections}
+                  bounce={bounceId === s.id}
+                  onOpen={() => openPerson(s.id)}
+                  onTogglePick={() => toggleSelection(s.id)}
+                  onBounceEnd={() => setBounceId(null)}
+                />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </main>
 
       {/* Floating selection counter */}
       {data.allow_selections && selectedCount > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-nice-black text-white text-sm font-medium px-5 py-2.5 rounded-full shadow-lg animate-fade-in z-30">
+        <div className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 bg-nice-black text-white text-sm font-medium px-5 py-2.5 rounded-full shadow-lg animate-fade-in z-30">
           {selectedCount} selected
         </div>
       )}
