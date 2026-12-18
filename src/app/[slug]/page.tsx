@@ -215,7 +215,9 @@ export default function SubmissionForm() {
   // photos goes back to the photo step, not past it.
   const restoredRef = useRef(false);
   const hasDraftRef = useRef(false);
-  const [restoredNote, setRestoredNote] = useState<{ when: string; photos: number } | null>(null);
+  const [restoredNote, setRestoredNote] = useState<
+    { kind: "draft"; when: string; photos: number } | { kind: "profile"; found: boolean; photos: number } | null
+  >(null);
   // When this device last sent an application for this casting (castings only).
   const [appliedOn, setAppliedOn] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -291,8 +293,10 @@ export default function SubmissionForm() {
     setReg(nextReg);
     setSavedDigiUrls(saved);
     setStep(target);
-    if (draft && !autofill && (target > 1 || nextForm.first_name)) {
-      setRestoredNote({ when: whenSaved(draft.savedAt), photos: draft.photoCount ?? 0 });
+    if (autofill) {
+      setRestoredNote({ kind: "profile", found: Boolean(autofill.first_name), photos: saved.length });
+    } else if (draft && (target > 1 || nextForm.first_name)) {
+      setRestoredNote({ kind: "draft", when: whenSaved(draft.savedAt), photos: draft.photoCount ?? 0 });
     }
   }, [slug]);
 
@@ -1143,7 +1147,14 @@ export default function SubmissionForm() {
         <form noValidate onSubmit={onFormSubmit}>
         <fieldset disabled={submitting} className="m-0 min-w-0 border-0 p-0">
         <div key={step} ref={stepRef} className="animate-fade-in">
-        {restoredNote && (
+        {restoredNote?.kind === "profile" && (
+          <div role="status" className="mb-6 rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
+            {restoredNote.found
+              ? `We've filled in your details from your profile. Check they're still right.${restoredNote.photos > 0 ? ` Your ${restoredNote.photos} saved digitals are ready on the Digitals step.` : ""}`
+              : "You're signed in. When you send this, we'll save your details for next time."}
+          </div>
+        )}
+        {restoredNote?.kind === "draft" && (
           <div role="status" className="mb-6 flex items-start justify-between gap-3 rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
             <p>
               Welcome back. We&apos;ve kept your answers{restoredNote.when ? ` from ${restoredNote.when}` : ""}.

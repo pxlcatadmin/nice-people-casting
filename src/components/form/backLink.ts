@@ -62,12 +62,16 @@ export function resolveBackLink(slug: string, visibility: string | undefined): B
   if (cameInApp) {
     const board = readBoardPath();
     found = board ? boardLink(board, visibility) : null;
-  } else if (ref && ref.origin === location.origin) {
+  } else if (ref && ref.origin === location.origin && !ref.pathname.startsWith("/auth/")) {
     found = boardLink(ref.pathname, visibility);
   } else if (ref && ref.hostname.replace(/^www\./, "") === "nicepeople.au") {
     found = { href: "https://nicepeople.au", label: "Back to nicepeople.au" };
-  } else if (nav && (nav.type === "reload" || nav.type === "back_forward")) {
-    // A reload loses the in-app trail, so use what we worked out on the first visit.
+  } else if (
+    (nav && (nav.type === "reload" || nav.type === "back_forward")) ||
+    (ref && ref.origin === location.origin && ref.pathname.startsWith("/auth/"))
+  ) {
+    // A reload, or coming back from Google sign-in, loses the in-app trail,
+    // so use what we worked out on the first visit.
     try {
       const saved = sessionStorage.getItem(rememberKey(slug));
       if (saved) found = JSON.parse(saved) as BackLink;

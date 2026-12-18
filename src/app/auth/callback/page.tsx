@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import Image from "next/image";
+import { StatePage } from "@/components/ui/StatePage";
+import { Spinner } from "@/components/ui/Spinner";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -12,15 +14,27 @@ const supabase = createClient(
 export default function AuthCallback() {
   const [status, setStatus] = useState<"loading" | "saving" | "done" | "error">("loading");
   const [message, setMessage] = useState("");
+  const [title, setTitle] = useState("");
+  // Where "Back" goes: the casting they came from, if we know it.
+  const [backSlug, setBackSlug] = useState<string | null>(null);
 
   useEffect(() => {
     async function handleCallback() {
       // Supabase handles the OAuth token exchange automatically
       const { data: { session }, error } = await supabase.auth.getSession();
 
+      const slugBeforeSignIn = localStorage.getItem("np_auth_return");
       if (error || !session) {
+        localStorage.removeItem("np_auth_action");
+        localStorage.removeItem("np_auth_return");
+        setBackSlug(slugBeforeSignIn);
         setStatus("error");
-        setMessage("Sign-in failed. Please try again.");
+        setTitle("We couldn't sign you in");
+        setMessage(
+          slugBeforeSignIn
+            ? "Google didn't finish signing you in. Go back to the casting and try again, or fill in your details by hand."
+            : "Google didn't finish signing you in. Please try again."
+        );
         return;
       }
 
@@ -34,7 +48,8 @@ export default function AuthCallback() {
       if (action === "save_profile") {
         // Save profile from last submission data
         setStatus("saving");
-        setMessage("Saving your profile...");
+        setMessage("Saving your profile");
+        let saved = false;
 
         const savedData = localStorage.getItem("np_profile_data");
         if (savedData) {
@@ -65,6 +80,8 @@ export default function AuthCallback() {
 
           if (profileError) {
             console.error("Profile save error:", profileError);
+          } else {
+            saved = true;
           }
 
           // Send welcome email for new profiles (fire and forget)
@@ -92,13 +109,20 @@ export default function AuthCallback() {
         localStorage.removeItem("np_submission_id");
         localStorage.removeItem("np_auth_return");
 
-        setStatus("done");
-        setMessage("Profile saved! Next time you apply, sign in to autofill your details.");
+        if (saved) {
+          setStatus("done");
+          setTitle("Your profile is saved");
+          setMessage("Next time you apply, choose \u201cFill in my details with Google\u201d and we'll fill in the form for you.");
+        } else {
+          setStatus("error");
+          setTitle("We couldn't save your profile");
+          setMessage("Your application was still sent. You can save your profile next time you apply.");
+        }
 
       } else if (action === "autofill") {
         // Fetch profile and store for autofill
         setStatus("saving");
-        setMessage("Loading your profile...");
+        setMessage("Getting your details");
 
         const { data: profile } = await supabase
           .from("profiles")
@@ -126,45 +150,37 @@ export default function AuthCallback() {
         localStorage.removeItem("np_auth_action");
         localStorage.removeItem("np_auth_return");
         setStatus("done");
-        setMessage("Signed in successfully.");
+        setTitle("You're signed in");
+        setMessage("");
       }
     }
 
     handleCallback();
   }, []);
 
-  return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-      <Image
-        src="/nice-people-logo.png"
-        alt="Nice People"
-        width={135}
-        height={60}
-        className="mb-6"
-        unoptimized
+  if (status === "done" || status === "error") {
+    const back = backSlug ? `/${backSlug}` : null;
+    return (
+      <StatePage
+        title={title}
+        message={message || undefined}
+        primary={back ? { label: "Back to the casting", href: back } : { label: "See open castings", href: "/castings" }}
+        secondary={back ? { label: "See open castings", href: "/castings" } : undefined}
       />
+    );
+  }
 
-      {status === "loading" && (
-        <p className="text-gray-400 text-sm animate-pulse">Signing in...</p>
-      )}
-
-      {status === "saving" && (
-        <p className="text-gray-400 text-sm animate-pulse">{message}</p>
-      )}
-
-      {status === "done" && (
-        <div className="text-center max-w-sm">
-          <h1 className="text-xl font-semibold mb-2">You&apos;re all set</h1>
-          <p className="text-gray-500 text-sm">{message}</p>
-        </div>
-      )}
-
-      {status === "error" && (
-        <div className="text-center max-w-sm">
-          <h1 className="text-xl font-semibold mb-2">Something went wrong</h1>
-          <p className="text-gray-500 text-sm">{message}</p>
-        </div>
-      )}
-    </div>
+  return (
+    <main
+      id="main"
+      aria-busy="true"
+      className="min-h-dvh flex flex-col items-center justify-center px-6 bg-white"
+    >
+      <Image src="/nice-people-logo.png" alt="Nice People" width={108} height={48} unoptimized priority />
+      <p role="status" className="mt-10 flex items-center gap-2 text-sm text-neutral-500">
+        <Spinner />
+        {status === "loading" ? "Signing you in" : message}
+      </p>
+    </main>
   );
 }
