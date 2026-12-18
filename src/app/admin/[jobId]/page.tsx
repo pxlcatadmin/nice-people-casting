@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
@@ -30,6 +30,23 @@ import { PhotoStrip, PhotoViewer } from "@/components/job/Photos";
 import { PhoneReviewBar } from "@/components/job/PhoneReviewBar";
 import { ShareModal } from "@/components/job/ShareModal";
 import { PickBadge, PickNotes, type Pick } from "@/components/job/ClientPicks";
+import { ApplicantGrid } from "@/components/job/ApplicantGrid";
+import { ApplicantTable } from "@/components/job/ApplicantTable";
+import { BulkBar } from "@/components/job/BulkBar";
+import { ShortcutsSheet } from "@/components/job/ShortcutsSheet";
+import { NewDot } from "@/components/job/NewDot";
+import {
+  buildCsv,
+  downloadCsv,
+  localDate,
+  matchesSearch,
+  parseSort,
+  slugPart,
+  sortList,
+  sortParam,
+  type Sort,
+  type SortKey,
+} from "@/components/job/list";
 import type { VideoShape } from "@/components/VideoEmbed";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -37,9 +54,23 @@ import { StatePage } from "@/components/ui/StatePage";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 
 type ViewMode = "slideshow" | "grid" | "table";
+const VIEWS: ViewMode[] = ["slideshow", "grid", "table"];
+const parseView = (v: string | null): ViewMode => (VIEWS.includes(v as ViewMode) ? (v as ViewMode) : "slideshow");
 
-export default function JobReview() {
+// useSearchParams needs a Suspense boundary above it.
+export default function JobReviewPage() {
+  return (
+    <Suspense fallback={null}>
+      <JobReview />
+    </Suspense>
+  );
+}
+
+function JobReview() {
   const jobId = String(useParams().jobId ?? "");
+  // View, person, filters, search and sort live in the address, so a reload or a
+  // link sent to a colleague opens exactly here. Read once; written back below.
+  const searchParams = useSearchParams();
   const router = useRouter();
   const toast = useToast();
   const confirm = useConfirm();
@@ -60,13 +91,18 @@ export default function JobReview() {
     try {
       // The Navigation API knows the previous page even after in-app navigation;
       // document.referrer only knows the page this tab first loaded from.
+      // Switching views adds entries for this page, so step back over those too.
       const nav = (window as unknown as { navigation?: { currentEntry?: { index: number }; entries?: () => { url: string | null }[] } }).navigation;
       const index = nav?.currentEntry?.index ?? -1;
-      const prevUrl = index > 0 ? nav?.entries?.()[index - 1]?.url : document.referrer || null;
+      const entries = nav?.entries?.() ?? [];
+      let back = index - 1;
+      while (back >= 0 && entries[back]?.url && new URL(entries[back].url!).pathname === window.location.pathname) back -= 1;
+      const prevUrl = back >= 0 ? entries[back]?.url : index === -1 ? document.referrer || null : null;
       const prev = prevUrl ? new URL(prevUrl) : null;
       if (prev && prev.origin === window.location.origin && prev.pathname === "/admin") {
         e.preventDefault();
-        router.back();
+        if (back >= 0) window.history.go(back - index);
+        else router.back();
       }
     } catch {
       /* fall through to the link */
@@ -78,7 +114,10 @@ export default function JobReview() {
   // when the list around them changes; the index is the fallback for when they
   // drop out of the list (un-shortlisted under the Shortlisted filter, deleted):
   // the slideshow then shows whoever took their place, or the new last person.
-  const [cursor, setCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
+  const [cursor, setCursor] = useState<{ id: string | null; index: number }>(() => ({
+    id: searchParams.get("p"),
+    index: 0,
+  }));
   // Which photo of which person is in the main viewer.
   const [photoCursor, setPhotoCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
   // Photo upload in progress (one at a time), and the last upload message,
@@ -90,9 +129,15 @@ export default function JobReview() {
   const [mediaTab, setMediaTab] = useState<{ id: string; tab: "video" | "photos" } | null>(null);
   // Portrait / Landscape picked for a self tape, by submission, for this visit.
   const [tapeShapes, setTapeShapes] = useState<Record<string, VideoShape>>({});
-  const [viewMode, setViewMode] = useState<ViewMode>("slideshow");
-  const [filterStatus, setFilterStatus] = useState("all");
-  const [filterRole, setFilterRole] = useState("all");
+  const [viewMode, setViewMode] = useState<ViewMode>(() => parseView(searchParams.get("view")));
+  const [filterStatus, setFilterStatus] = useState(() => searchParams.get("status") || "all");
+  const [filterRole, setFilterRole] = useState(() => searchParams.get("role") || "all");
+  const [query, setQuery] = useState(() => searchParams.get("q") || "");
+  const [sort, setSort] = useState<Sort>(() => parseSort(searchParams.get("sort")));
+  // Ticked in Grid or Table, for the bulk bar.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const availableRoles = useMemo(() => {
     const roles = new Set<string>();
@@ -219,15 +264,18 @@ export default function JobReview() {
     () => roleFiltered.filter((s) => picksBySubmission.has(s.id)).length,
     [roleFiltered, picksBySubmission]
   );
-  const filtered = useMemo(
-    () =>
+  // What's on screen, in order: status/picks filter, then search, then sort.
+  const filtered = useMemo(() => {
+    const byStatus =
       filterStatus === "all"
         ? roleFiltered
         : filterStatus === "picked"
           ? roleFiltered.filter((s) => picksBySubmission.has(s.id))
-          : roleFiltered.filter((s) => s.status === filterStatus),
-    [roleFiltered, filterStatus, picksBySubmission]
-  );
+          : roleFiltered.filter((s) => s.status === filterStatus);
+    const q = query.trim();
+    return sortList(q ? byStatus.filter((s) => matchesSearch(s, q)) : byStatus, sort);
+  }, [roleFiltered, filterStatus, picksBySubmission, query, sort]);
+  const picksFor = useCallback((id: string) => picksBySubmission.get(id), [picksBySubmission]);
 
   const currentIndex = useMemo(() => {
     if (filtered.length === 0) return 0;
@@ -275,15 +323,131 @@ export default function JobReview() {
     const next = typeof update === "function" ? update(currentPhoto) : update;
     setPhotoCursor({ id: current.id, index: next });
   };
-  // A filter change starts again from the first person.
+  // A filter or search change starts again from the first person, and drops the
+  // selection so a bulk action never hits people you can't see.
   const changeFilterStatus = (value: string) => {
     setFilterStatus(value);
     setCursor({ id: null, index: 0 });
+    setSelected(new Set());
   };
   const changeFilterRole = (value: string) => {
     setFilterRole(value);
     setCursor({ id: null, index: 0 });
+    setSelected(new Set());
   };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setCursor({ id: null, index: 0 });
+    setSelected(new Set());
+  };
+  const changeSort = (key: SortKey) => {
+    // Ascending, then descending, then back to newest applicant first.
+    setSort((prev) => (prev?.key !== key ? { key, dir: "asc" } : prev.dir === "asc" ? { key, dir: "desc" } : null));
+  };
+
+  // ---- Address bar ----------------------------------------------------------
+  // Switching view adds a history entry (Back returns to the grid you came
+  // from); everything else just updates the current one.
+  const pushNextUrl = useRef(false);
+  const changeView = (mode: ViewMode) => {
+    if (mode === viewMode) return;
+    pushNextUrl.current = true;
+    setViewMode(mode);
+    if (mode === "slideshow") {
+      setSelected(new Set());
+      window.scrollTo(0, 0);
+    }
+  };
+  // This page puts the scroll back itself (see below); the browser's own restore
+  // would jump to wherever the slideshow was.
+  useEffect(() => {
+    const before = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = before;
+    };
+  }, []);
+  const openPerson = (index: number) => {
+    goToIndex(index);
+    changeView("slideshow");
+  };
+  useEffect(() => {
+    if (loadState !== "ready") return;
+    const params = new URLSearchParams();
+    if (viewMode !== "slideshow") params.set("view", viewMode);
+    if (currentId) params.set("p", currentId);
+    if (filterStatus !== "all") params.set("status", filterStatus);
+    if (filterRole !== "all") params.set("role", filterRole);
+    if (query.trim()) params.set("q", query.trim());
+    const sortValue = sortParam(sort);
+    if (sortValue) params.set("sort", sortValue);
+    const search = params.toString();
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+    const push = pushNextUrl.current;
+    pushNextUrl.current = false;
+    if (url === window.location.pathname + window.location.search) return;
+    if (push) window.history.pushState(null, "", url);
+    else window.history.replaceState(null, "", url);
+  }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort]);
+  // Back and Forward between this page's own entries.
+  useEffect(() => {
+    const onPop = () => {
+      const p = new URLSearchParams(window.location.search);
+      const view = parseView(p.get("view"));
+      setViewMode(view);
+      if (view === "slideshow") window.scrollTo(0, 0);
+      setFilterStatus(p.get("status") || "all");
+      setFilterRole(p.get("role") || "all");
+      setQuery(p.get("q") || "");
+      setSort(parseSort(p.get("sort")));
+      // Back to Grid or Table keeps the person you last opened (and scrolls to
+      // them); back into the slideshow opens whoever that entry had.
+      const id = p.get("p");
+      if (id && view === "slideshow") setCursor((c) => (c.id === id ? c : { id, index: 0 }));
+      setSelected(new Set());
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // Coming back to Grid or Table: put the person you last had open in view.
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (loadState !== "ready" || viewMode === "slideshow" || !currentId) {
+      if (viewMode === "slideshow") scrolledFor.current = null;
+      return;
+    }
+    const key = `${viewMode}:${currentId}`;
+    if (scrolledFor.current === key) return;
+    scrolledFor.current = key;
+    const el = document.querySelector<HTMLElement>(`[data-card="${currentId}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < chrome || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" });
+  }, [loadState, viewMode, currentId, chrome]);
+
+  // ---- Selection (Grid and Table) ---------------------------------------------
+  const lastToggled = useRef<number | null>(null);
+  const toggleSelect = (id: string, index: number, range: boolean) => {
+    const from = lastToggled.current;
+    lastToggled.current = index;
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const on = !prev.has(id);
+      // Shift-click ticks (or unticks) everyone between the last box and this one.
+      const ids =
+        range && from !== null
+          ? filtered.slice(Math.min(from, index), Math.max(from, index) + 1).map((s) => s.id)
+          : [id];
+      ids.forEach((x) => (on ? next.add(x) : next.delete(x)));
+      return next;
+    });
+  };
+  const selectAll = () => setSelected(new Set(filtered.map((s) => s.id)));
+  const clearSelection = () => {
+    setSelected(new Set());
+    lastToggled.current = null;
+  };
+  const selectedPeople = useMemo(() => filtered.filter((s) => selected.has(s.id)), [filtered, selected]);
 
   // Status changes show straight away and roll back if the save fails. A change
   // made while an earlier one for the same person is still saving wins: only the
@@ -332,6 +496,58 @@ export default function JobReview() {
         action: { label: "Undo", onClick: () => changeStatus({ ...s, status }, prev, { undoable: false }) },
       });
     }
+  };
+
+  // Several people at once from the bulk bar: one request, all or nothing, with Undo.
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const patchStatuses = async (ids: string[], status: Status) => {
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, status }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+  const bulkSetStatus = async (people: Submission[], status: Status) => {
+    const targets = people.filter((s) => s.status !== status);
+    const label = STATUSES.find((st) => st.value === status)!.label.toLowerCase();
+    if (targets.length === 0) {
+      toast(people.length === 1 ? `Already ${label}` : `They're all ${label} already`);
+      return;
+    }
+    const before = new Map(targets.map((s) => [s.id, s.status]));
+    setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status } : x)));
+    clearSelection();
+    setBulkSaving(true);
+    const ok = await patchStatuses([...before.keys()], status);
+    setBulkSaving(false);
+    const n = targets.length;
+    const who = `${n} ${n === 1 ? "person" : "people"}`;
+    if (!ok) {
+      setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
+      toast(`Couldn't update ${who}. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => bulkSetStatus(targets, status) },
+      });
+      return;
+    }
+    const done =
+      status === "shortlisted" ? `Shortlisted ${who}` : status === "booked" ? `Booked ${who}` : status === "rejected" ? `Rejected ${who}` : `Moved ${who} back to new`;
+    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before) } });
+  };
+  const undoBulk = async (before: Map<string, Status>) => {
+    setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
+    const groups = new Map<Status, string[]>();
+    before.forEach((st, id) => groups.set(st, [...(groups.get(st) ?? []), id]));
+    const results = await Promise.all([...groups].map(([st, ids]) => patchStatuses(ids, st)));
+    if (results.every(Boolean)) return;
+    // Put back what the server actually has.
+    toast("Couldn't undo all of that. Reloading the list.", { tone: "error" });
+    load();
   };
 
   // ---- Notes ------------------------------------------------------------
@@ -568,13 +784,27 @@ export default function JobReview() {
     });
   }, [currentIndex, filtered, viewMode]);
 
-  // Keyboard navigation for slideshow. Never while typing, with a modifier held
-  // (Cmd+S is "save", not "shortlist") or with a dialog open.
+  // Keyboard. Never while typing, with a modifier held (Cmd+S is "save", not
+  // "shortlist") or with a dialog open. The list of keys is in ShortcutsSheet.
   useEffect(() => {
-    if (viewMode !== "slideshow") return;
-
     const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selected.size > 0 && !document.querySelector('[aria-modal="true"], [role="menu"]')) {
+        clearSelection();
+        return;
+      }
       if (shouldIgnoreHotkey(e)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcuts(true);
+        return;
+      }
+      if (viewMode !== "slideshow") return;
 
       if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
         // Shift + arrows: through this person's photos.
@@ -583,14 +813,23 @@ export default function JobReview() {
         const step = e.key === "ArrowRight" ? 1 : -1;
         setPhotoCursor({ id: current.id, index: Math.max(0, Math.min(currentPhotos.length - 1, currentPhoto + step)) });
         if (current.self_tape_url) setMediaTab({ id: current.id, tab: "photos" });
-      } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        return;
+      }
+      if (e.shiftKey) return;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === "ArrowRight" || key === "ArrowDown" || key === "j") {
         e.preventDefault();
         goToIndex(currentIndex + 1);
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      } else if (key === "ArrowLeft" || key === "ArrowUp" || key === "k") {
         e.preventDefault();
         goToIndex(currentIndex - 1);
+      } else if (key === "Home") {
+        e.preventDefault();
+        goToIndex(0);
+      } else if (key === "End") {
+        e.preventDefault();
+        goToIndex(filtered.length - 1);
       } else if (current && !e.repeat) {
-        const key = e.key.toLowerCase();
         const toggle = (status: Status) => changeStatus(current, current.status === status ? "new" : status);
         if (key === "s") toggle("shortlisted");
         else if (key === "b") toggle("booked");
@@ -625,59 +864,39 @@ export default function JobReview() {
     touchStart.current = null;
   };
 
-  const exportCSV = () => {
-    const headers = [
-      "First Name", "Last Name", "Role", "Email", "Phone", "Instagram",
-      "DOB", "Gender", "Height", "Bust", "Waist", "Hips",
-      "Shoe Size", "Hair", "Eyes", "Experience", "Notes",
-      "Status", "Admin Notes", "Digitals", "Portfolio", "Self Tape", "Previous Work",
-    ];
-
-    // Export what's currently visible (respects role + status filters) so
-    // "filter → Shortlisted → export" produces a shortlist CSV, and
-    // "filter → Hero → export" produces a Hero-only CSV, etc.
-    const rows = filtered.map((s) => [
-      s.first_name, s.last_name, parseRoleFromNotes(s.admin_notes) || "",
-      s.email, s.phone, s.instagram,
-      s.date_of_birth, s.gender, s.height_cm || "", s.bust_cm || "",
-      s.waist_cm || "", s.hips_cm || "", s.shoe_size, s.hair_color,
-      s.eye_color, s.experience_level, s.experience_notes, s.status,
-      s.admin_notes,
-      (s.digis || []).join(" | "),
-      (s.portfolio || []).join(" | "),
-      s.self_tape_url || "",
-      s.previous_work || "",
-    ]);
-
-    const csv = [headers, ...rows]
-      .map((row) =>
-        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
-      )
-      .join("\n");
-
-    // Name the file based on active filters so multiple exports are distinguishable.
-    const suffixParts = [];
-    if (filterRole !== "all") suffixParts.push(filterRole.toLowerCase());
-    if (filterStatus !== "all") suffixParts.push(filterStatus);
-    const suffix = suffixParts.length ? `-${suffixParts.join("-")}` : "";
-
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${job?.slug || "submissions"}${suffix}-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
+  // Exports what you're looking at (filters, search and sort), or just the ticked people.
+  const exportCSV = (people: Submission[] = filtered, { selection = false } = {}) => {
+    if (people.length === 0) {
+      toast("Nothing to export for this filter");
+      return;
+    }
+    const csv = buildCsv(people, (id) => (picksBySubmission.get(id) ?? []).map((p) => p.client));
+    // Name the file after the filters so several exports are easy to tell apart.
+    const parts = [job?.slug || "applicants"];
+    if (selection) parts.push("selected");
+    else {
+      if (filterRole !== "all") parts.push(slugPart(filterRole));
+      if (filterStatus !== "all") parts.push(filterStatus);
+      if (query.trim()) parts.push(slugPart(query.trim()));
+    }
+    parts.push(localDate());
+    downloadCsv(`${parts.filter(Boolean).join("-")}.csv`, csv);
+    toast(`Exported ${people.length} ${people.length === 1 ? "applicant" : "applicants"}`);
   };
 
   const clearFilters = () => {
     setFilterStatus("all");
     setFilterRole("all");
+    setQuery("");
     setCursor({ id: null, index: 0 });
+    setSelected(new Set());
   };
   const emptyFilterMessage = (() => {
     const status = STATUSES.find((st) => st.value === filterStatus)?.label.toLowerCase();
     const who =
       filterStatus === "picked" ? "applicants picked by a client" : status ? `${status} applicants` : "applicants";
+    const q = query.trim();
+    if (q) return `No ${who}${filterRole !== "all" ? ` for ${filterRole}` : ""} match “${q}”.`;
     return `No ${who}${filterRole !== "all" ? ` for ${filterRole}` : ""}.`;
   })();
 
@@ -685,28 +904,76 @@ export default function JobReview() {
     setShowShareModal(true);
     loadShareLinks();
   };
+  // Search: in the top bar on desktop, above the filters on phones and tablets.
+  const searchField = (className: string) => (
+    <div className={`relative ${className}`}>
+      <svg
+        className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-neutral-400"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <input
+        ref={searchRef}
+        type="search"
+        value={query}
+        onChange={(e) => changeQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (query) changeQuery("");
+            else e.currentTarget.blur();
+          } else if (e.key === "Enter" && viewMode !== "slideshow" && filtered.length === 1) {
+            openPerson(0);
+          }
+        }}
+        placeholder="Search name or Instagram"
+        aria-label="Search applicants"
+        aria-keyshortcuts="/"
+        autoComplete="off"
+        spellCheck={false}
+        className="field field-sm w-full pl-8 max-sm:h-10 max-sm:text-base lg:pr-8"
+      />
+      {!query && (
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2 top-1/2 hidden h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded border border-nice-border bg-neutral-50 px-1 font-sans text-[11px] text-neutral-500 lg:inline-flex"
+        >
+          /
+        </kbd>
+      )}
+    </div>
+  );
+
   const closedLabel = job?.status === "open" ? "Close applications" : "Reopen applications";
   const pageActions = (
     <>
+      {isDesktop && searchField("w-64")}
       <button type="button" onClick={openShare} className="btn btn-secondary btn-sm">
         <ShareIcon />
         <span className={isDesktop ? "" : "max-[359px]:sr-only"}>{isDesktop ? "Share shortlist" : "Share"}</span>
       </button>
       {isDesktop && (
-        <button type="button" onClick={exportCSV} className="btn btn-secondary btn-sm">
+        <button type="button" onClick={() => exportCSV()} className="btn btn-secondary btn-sm">
           Export CSV
         </button>
       )}
       <MoreMenu
         label="More actions"
         items={[
-          ...(isDesktop ? [] : [{ label: "Export CSV", onSelect: exportCSV }]),
+          ...(isDesktop ? [] : [{ label: "Export CSV", onSelect: () => exportCSV() }]),
           ...(job
             ? [
                 { label: closedLabel, onSelect: () => setJobStatus(job.status === "open" ? "closed" : "open") },
                 { label: "View application form", onSelect: () => window.open(`/${job.slug}`, "_blank", "noopener") },
               ]
             : []),
+          ...(isDesktop ? [{ label: "Keyboard shortcuts", hint: "?", onSelect: () => setShowShortcuts(true) }] : []),
         ]}
       />
     </>
@@ -761,13 +1028,15 @@ export default function JobReview() {
                     )}
                     {loadState === "ready" ? (
                       <>
-                        <span>
-                          {submissions.length} applicant{submissions.length === 1 ? "" : "s"}
+                        <span aria-live="polite">
+                          {filtered.length !== submissions.length
+                            ? `Showing ${filtered.length} of ${submissions.length}`
+                            : `${submissions.length} applicant${submissions.length === 1 ? "" : "s"}`}
                         </span>
                         {newSinceVisitCount > 0 && (
                           <span className="inline-flex items-center gap-1.5">
                             <span aria-hidden="true" className="size-1.5 rounded-full bg-nice-black" />
-                            {newSinceVisitCount} since your last visit
+                            {newSinceVisitCount} since last visit
                           </span>
                         )}
                       </>
@@ -782,11 +1051,12 @@ export default function JobReview() {
 
             {/* Filters and view */}
             <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
+              {!isDesktop && searchField("w-full")}
               <select
                 aria-label="Filter by status"
                 value={filterStatus}
                 onChange={(e) => changeFilterStatus(e.target.value)}
-                className="field field-sm w-auto min-w-0 flex-1 sm:flex-none"
+                className="field field-sm w-auto min-w-0 flex-1 max-sm:h-10 max-sm:text-base sm:flex-none"
               >
                 <option value="all">All{loadState === "ready" ? ` (${roleFiltered.length})` : ""}</option>
                 {STATUSES.map((st) => (
@@ -804,7 +1074,7 @@ export default function JobReview() {
                   aria-label="Filter by role"
                   value={filterRole}
                   onChange={(e) => changeFilterRole(e.target.value)}
-                  className="field field-sm w-auto min-w-0 flex-1 sm:flex-none"
+                  className="field field-sm w-auto min-w-0 flex-1 max-sm:h-10 max-sm:text-base sm:flex-none"
                 >
                   <option value="all">All roles</option>
                   {availableRoles.map((r) => (
@@ -814,9 +1084,9 @@ export default function JobReview() {
                   ))}
                 </select>
               )}
-              <div className="segmented ml-auto" role="group" aria-label="View">
+              <div className="segmented ml-auto max-sm:ml-0 max-sm:h-10 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center" role="group" aria-label="View">
                 {(["slideshow", "grid", "table"] as ViewMode[]).map((mode) => (
-                  <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}>
+                  <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => changeView(mode)}>
                     {mode === "slideshow" ? "Slideshow" : mode === "grid" ? "Grid" : "Table"}
                   </button>
                 ))}
@@ -846,7 +1116,7 @@ export default function JobReview() {
             <>
               <p className="text-sm text-neutral-600">{emptyFilterMessage}</p>
               <button type="button" onClick={clearFilters} className="btn btn-secondary btn-sm mt-4">
-                Clear filters
+                {query.trim() && filterStatus === "all" && filterRole === "all" ? "Clear search" : "Clear filters"}
               </button>
             </>
           )}
@@ -864,6 +1134,15 @@ export default function JobReview() {
                   {currentIndex + 1} of {filtered.length}
                 </span>
                 <div className="hidden gap-1 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => setShowShortcuts(true)}
+                    aria-label="Keyboard shortcuts"
+                    title="Keyboard shortcuts (?)"
+                    className="btn btn-ghost btn-icon size-8 p-0 text-sm text-neutral-500"
+                  >
+                    ?
+                  </button>
                   <button
                     type="button"
                     onClick={() => goToIndex(currentIndex - 1)}
@@ -1047,8 +1326,15 @@ export default function JobReview() {
                     >
                       Delete submission
                     </button>
-                    <p className="mt-3 hidden text-xs leading-relaxed text-neutral-500 lg:block">
-                      Keys: ← → people, Shift + ← → photos, S shortlist, B book, R reject, N back to new
+                    <p className="mt-3 hidden text-center text-xs text-neutral-500 lg:block">
+                      Arrows move between people, S shortlists.{" "}
+                      <button
+                        type="button"
+                        onClick={() => setShowShortcuts(true)}
+                        className="underline decoration-neutral-300 underline-offset-2 hover:text-nice-black hover:decoration-nice-black"
+                      >
+                        All shortcuts
+                      </button>
                     </p>
                   </div>
                   <div aria-hidden="true" className="pointer-events-none sticky bottom-0 -mt-6 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
@@ -1068,119 +1354,46 @@ export default function JobReview() {
             />
           )}
         </div>
-      ) : viewMode === "grid" ? (
-        /* ========== GRID VIEW ========== */
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-            {filtered.map((s, idx) => (
-              <button
-                key={s.id}
-                onClick={() => {
-                  goToIndex(idx);
-                  setViewMode("slideshow");
-                }}
-                className="group text-left"
-              >
-                <div className="aspect-[3/4] rounded-xl overflow-hidden bg-nice-gray relative">
-                  {(s.digis || [])[0] ? (
-                    <img
-                      src={s.digis[0]}
-                      alt={`${s.first_name} ${s.last_name}`}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  ) : (s.photos || [])[0] ? (
-                    <img
-                      src={s.photos[0]}
-                      alt={`${s.first_name} ${s.last_name}`}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-gray-300 text-3xl font-light">
-                      {s.first_name[0]}{s.last_name[0]}
-                    </div>
-                  )}
-                  <PickBadge picks={picksBySubmission.get(s.id)} compact className="absolute left-2 top-2 shadow-sm" />
-                  {s.status !== "new" && (
-                    <div className="absolute top-2 right-2 flex items-center gap-1">
-                      <StatusBadge status={s.status} className="shadow-sm" />
-                    </div>
-                  )}
-                </div>
-                <p className="mt-2 flex items-center gap-1.5 text-sm font-medium">
-                  {isNewSinceVisit(s) && <NewDot />}
-                  <span className="truncate">
-                    {s.first_name} {s.last_name}
-                  </span>
-                </p>
-                <p className="text-xs text-gray-400">
-                  {s.height_cm ? `${s.height_cm}cm` : ""}
-                  {s.instagram && ` · ${s.instagram}`}
-                </p>
-                <p className="text-xs text-gray-300 mt-0.5">
-                  {(s.digis || []).length}d / {(s.portfolio || []).length}p
-                </p>
-              </button>
-            ))}
-          </div>
-        </div>
       ) : (
-        /* ========== TABLE VIEW ========== */
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-nice-border text-left">
-                <th className="pb-3 font-medium text-gray-500">Name</th>
-                <th className="pb-3 font-medium text-gray-500">Instagram</th>
-                <th className="pb-3 font-medium text-gray-500">Height</th>
-                <th className="pb-3 font-medium text-gray-500 hidden sm:table-cell">Measurements</th>
-                <th className="pb-3 font-medium text-gray-500 hidden sm:table-cell">Experience</th>
-                <th className="pb-3 font-medium text-gray-500">Digis</th>
-                <th className="pb-3 font-medium text-gray-500 hidden sm:table-cell">Portfolio</th>
-                <th className="pb-3 font-medium text-gray-500">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((s, idx) => (
-                <tr
-                  key={s.id}
-                  onClick={() => {
-                    goToIndex(idx);
-                    setViewMode("slideshow");
-                  }}
-                  className="border-b border-nice-border hover:bg-gray-50 cursor-pointer transition-colors"
-                >
-                  <td className="py-3 font-medium">
-                    <span className="inline-flex items-center gap-1.5">
-                      {isNewSinceVisit(s) && <NewDot />}
-                      {s.first_name} {s.last_name}
-                      <PickBadge picks={picksBySubmission.get(s.id)} compact />
-                    </span>
-                  </td>
-                  <td className="py-3 text-gray-500">{s.instagram}</td>
-                  <td className="py-3 text-gray-500">
-                    {s.height_cm ? `${s.height_cm}cm` : "-"}
-                  </td>
-                  <td className="py-3 text-gray-500 hidden sm:table-cell">
-                    {[s.bust_cm && `B${s.bust_cm}`, s.waist_cm && `W${s.waist_cm}`, s.hips_cm && `H${s.hips_cm}`]
-                      .filter(Boolean)
-                      .join(" / ") || "-"}
-                  </td>
-                  <td className="py-3 text-gray-500 capitalize hidden sm:table-cell">{s.experience_level}</td>
-                  <td className="py-3 text-gray-500">{(s.digis || []).length}</td>
-                  <td className="py-3 text-gray-500 hidden sm:table-cell">{(s.portfolio || []).length}</td>
-                  <td className="py-3">
-                    <StatusBadge status={s.status} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="mx-auto max-w-6xl px-5 py-6 sm:px-6 max-lg:pb-28">
+          {viewMode === "grid" ? (
+            <ApplicantGrid
+              list={filtered}
+              selected={selected}
+              onToggle={toggleSelect}
+              onOpen={openPerson}
+              isNew={isNewSinceVisit}
+              picksFor={picksFor}
+            />
+          ) : (
+            <ApplicantTable
+              list={filtered}
+              selected={selected}
+              onToggle={toggleSelect}
+              onToggleAll={() => (filtered.every((s) => selected.has(s.id)) ? clearSelection() : selectAll())}
+              onOpen={openPerson}
+              isNew={isNewSinceVisit}
+              picksFor={picksFor}
+              sort={sort}
+              onSort={changeSort}
+            />
+          )}
+          {selectedPeople.length > 0 && (
+            <BulkBar
+              count={selectedPeople.length}
+              total={filtered.length}
+              busy={bulkSaving}
+              onSelectAll={selectAll}
+              onClear={clearSelection}
+              onStatus={(status) => bulkSetStatus(selectedPeople, status)}
+              onExport={() => exportCSV(selectedPeople, { selection: true })}
+            />
+          )}
         </div>
       )}
       </main>
 
+      <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
       <ShareModal
         open={showShareModal}
         onClose={() => setShowShareModal(false)}
@@ -1192,14 +1405,5 @@ export default function JobReview() {
         nameOf={nameOf}
       />
     </div>
-  );
-}
-
-/** A small dot for people who applied since you last opened this casting. */
-function NewDot() {
-  return (
-    <span title="Applied since your last visit" className="inline-flex size-1.5 shrink-0 rounded-full bg-nice-black">
-      <span className="sr-only">Applied since your last visit</span>
-    </span>
   );
 }

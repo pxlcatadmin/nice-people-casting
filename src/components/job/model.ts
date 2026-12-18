@@ -243,3 +243,12 @@ export function linkState(link: Pick<ShareLink, "is_active" | "expires_at">, now
 export function linkLabel(link: Pick<ShareLink, "client_name">) {
   return link.client_name.trim() || "Untitled link";
 }
+
+/** "rowan.k" from "@rowan.k", "rowan.k" or an instagram.com link. Null if empty. */
+export function instagramHandle(raw: string | null | undefined): string | null {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  const fromUrl = /instagram\.com\/([A-Za-z0-9._]+)/i.exec(text);
+  const handle = (fromUrl ? fromUrl[1] : text.replace(/^@+/, "")).trim();
+  return handle && !/\s/.test(handle) ? handle : null;
+}
