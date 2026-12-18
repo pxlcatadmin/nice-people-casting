@@ -4,7 +4,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { DateMenu } from "@/components/web/DateMenu";
-import { ChevronIcon, ExternalIcon, GripIcon } from "@/components/web/icons";
+import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
+import { PhotoTile } from "@/components/web/PhotoTile";
 import { useRowDrag } from "@/components/web/useRowDrag";
 import { useToast } from "@/components/ui/UIProvider";
 import {
@@ -105,6 +106,9 @@ async function shrinkForUpload(file: File): Promise<File> {
   }
 }
 
+/** How long a removed photo can be brought back before it is deleted. A little longer than the toast. */
+const REMOVE_DELAY = 8000;
+
 export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
@@ -143,6 +147,18 @@ export default function WebsitePage() {
   const queue = useRef<Promise<void>>(Promise.resolve());
   const poll = useRef<number | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
+  /** Where a dragged photo would land, for the line between photos. */
+  const [photoDrop, setPhotoDrop] = useState<{ slug: string; file: string; side: "before" | "after" } | null>(null);
+  /**
+   * Photos removed on screen but not yet deleted, so Undo can bring them back.
+   * The delete goes through after REMOVE_DELAY, or straight away if the page is closed.
+   */
+  const removals = useRef(new Map<string, { slug: string; file: string; timer: number }>());
+  /** The board as it is now, for actions that run later (Undo) and must not use an old copy. */
+  const latestManifest = useRef<Manifest | null>(null);
+  useEffect(() => {
+    latestManifest.current = manifest;
+  });
 
   /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
   const [loadError, setLoadError] = useState<{ message: string; detail?: string } | null>(null);
@@ -163,6 +179,16 @@ export default function WebsitePage() {
   const boardTimer = useRef<number | undefined>(undefined);
   const photoDrafts = useRef(new Map<string, string[]>());
   const photoTimers = useRef(new Map<string, number>());
+
+  /** A manifest with any photos waiting out their Undo taken out. */
+  const withoutRemovals = useCallback((m: Manifest): Manifest => {
+    if (removals.current.size === 0) return m;
+    const models = { ...m.models };
+    for (const { slug, file } of removals.current.values()) {
+      if (models[slug]) models[slug] = { ...models[slug], photos: models[slug].photos.filter((p) => p !== file) };
+    }
+    return { ...m, models };
+  }, []);
 
   const load = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
     const stamp = changeStamp.current;
@@ -195,11 +221,11 @@ export default function WebsitePage() {
       writesInFlight.current > 0 || boardDraft.current !== null || photoDrafts.current.size > 0;
     if (!force && (changeStamp.current !== stamp || busyNow)) return;
     setLoadError(null);
-    setManifest(data.manifest);
+    setManifest(withoutRemovals(data.manifest));
     setUrls(data.urls || {});
     setNewSignings(data.newSignings || []);
     setAuthed(true);
-  }, []);
+  }, [withoutRemovals]);
 
   useEffect(() => {
     load();
@@ -503,7 +529,7 @@ export default function WebsitePage() {
       }
       noteWrite(r.manifest);
       if (photoDrafts.current.has(slug) || !r.manifest?.models[slug]) return;
-      const server = r.manifest.models[slug].photos;
+      const server = withoutRemovals(r.manifest).models[slug].photos;
       if (!sameList(server, sent)) {
         setPhotos(slug, server);
         toast(`${nameOf(slug)}'s photos changed elsewhere, so they have been refreshed.`);
@@ -511,12 +537,16 @@ export default function WebsitePage() {
     });
   };
 
-  const dropPhoto = (slug: string, target: string) => {
+  /** Drop a dragged photo before or after another one. */
+  const dropPhoto = (slug: string, target: string, side: "before" | "after") => {
     const held = dragPhoto.current;
     dragPhoto.current = null;
+    setPhotoDrop(null);
     if (!manifest || !held || held.slug !== slug || held.file === target) return;
-    const photos = manifest.models[slug].photos.filter((p) => p !== held.file);
-    photos.splice(photos.indexOf(target), 0, held.file);
+    const current = manifest.models[slug].photos;
+    const photos = current.filter((p) => p !== held.file);
+    photos.splice(photos.indexOf(target) + (side === "after" ? 1 : 0), 0, held.file);
+    if (sameList(photos, current)) return;
     setPhotos(slug, photos);
     queuePhotos(slug, photos, 0);
   };
@@ -554,24 +584,23 @@ export default function WebsitePage() {
     queuePhotos(slug, photos, 0);
   };
 
-  /**
-   * Remove a photo.
-   *
-   * It disappears at once and the others close the gap, because waiting on a
-   * round trip to see whether a click worked makes tidying up a set of photos
-   * feel broken. If the server refuses, it comes back and says why.
-   */
-  const removePhoto = (slug: string, file: string) => {
-    if (!manifest) return;
-    const before = manifest.models[slug].photos;
-    void flushPhotos(slug);
-    setPhotos(slug, before.filter((p) => p !== file));
+  /** Actually delete a removed photo, once its Undo has run out. */
+  const commitRemoval = (key: string) => {
+    const r = removals.current.get(key);
+    if (!r) return;
+    window.clearTimeout(r.timer);
+    removals.current.delete(key);
+    const { slug, file } = r;
     void enqueueWrite(async () => {
       let failed = "";
       try {
-        const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, {
+        const res = await fetch(`/api/admin/website?slug=${encodeURIComponent(slug)}&file=${encodeURIComponent(file)}`, {
           method: "DELETE",
         });
+        if (res.status === 401) {
+          window.location.replace("/admin?next=/admin/website");
+          return;
+        }
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
           failed =
@@ -584,9 +613,49 @@ export default function WebsitePage() {
         noteWrite();
         return;
       }
+      // It's still there, so the reload brings it back on screen.
       toast(`Couldn't remove that photo of ${nameOf(slug)}. ${failed}`, { tone: "error" });
       flashRow(slug);
       reloadWhenIdle(true);
+    });
+  };
+
+  /**
+   * Remove a photo. It goes from the screen at once, with an Undo. The file
+   * itself is only deleted once the Undo has had time to run out, because
+   * a deleted photo can't be brought back.
+   */
+  const removePhoto = (slug: string, file: string) => {
+    if (!manifest) return;
+    const key = `${slug}/${file}`;
+    if (removals.current.has(key)) return;
+    // Any reorder still waiting goes first, while the photo is still in it.
+    void flushPhotos(slug);
+    const before = manifest.models[slug].photos;
+    const at = before.indexOf(file);
+    setPhotos(slug, before.filter((p) => p !== file));
+    const timer = window.setTimeout(() => commitRemoval(key), REMOVE_DELAY);
+    removals.current.set(key, { slug, file, timer });
+    toast(`Removed a photo of ${nameOf(slug)}`, {
+      action: {
+        label: "Undo",
+        onClick: () => {
+          const r = removals.current.get(key);
+          if (!r) {
+            toast("That photo has already been deleted.", { tone: "error" });
+            return;
+          }
+          window.clearTimeout(r.timer);
+          removals.current.delete(key);
+          const now = latestManifest.current?.models[slug]?.photos || [];
+          const restored = now.filter((p) => p !== file);
+          restored.splice(Math.min(at, restored.length), 0, file);
+          setPhotos(slug, restored);
+          // The server never lost it. Only if the order was changed in the meantime
+          // does it need telling where the photo now sits.
+          if (!sameList(restored, before)) queuePhotos(slug, restored, 0);
+        },
+      },
     });
   };
 
@@ -840,11 +909,22 @@ export default function WebsitePage() {
       }).catch(() => {});
     const drafts = boardDraft;
     const photos = photoDrafts;
+    const removed = removals;
     const flushNow = () => {
       if (drafts.current) sendNow({ board: drafts.current });
       drafts.current = null;
       for (const [slug, list] of photos.current) sendNow({ slug, photos: list });
       photos.current.clear();
+      // Removed photos whose Undo hasn't run out are gone as far as the person
+      // is concerned, so delete them now rather than leave them on the site.
+      for (const { slug, file, timer } of removed.current.values()) {
+        window.clearTimeout(timer);
+        fetch(`/api/admin/website?slug=${encodeURIComponent(slug)}&file=${encodeURIComponent(file)}`, {
+          method: "DELETE",
+          keepalive: true,
+        }).catch(() => {});
+      }
+      removed.current.clear();
     };
     window.addEventListener("beforeunload", warn);
     window.addEventListener("pagehide", flushNow);
@@ -1424,64 +1504,45 @@ export default function WebsitePage() {
                       }`}
                     >
                       {m.photos.map((file, pi) => (
-                        <div
+                        <PhotoTile
                           key={file}
-                          draggable
-                          onDragStart={() => (dragPhoto.current = { slug, file })}
-                          onDragOver={(e) => e.preventDefault()}
-                          onDrop={() => dropPhoto(slug, file)}
-                          className="relative group/photo"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={urls[`models/${slug}/${file}`]}
-                            alt=""
-                            className={`w-[72px] h-[100px] object-cover rounded-[4px] bg-neutral-100 cursor-move ${
-                              pi === 0 ? "ring-2 ring-neutral-800 ring-offset-1" : ""
-                            } ${busy === `${slug}/${file}` ? "opacity-40" : ""}`}
-                          />
-                          {pi === 0 && (
-                            <span className="absolute bottom-1 left-1 bg-neutral-900/80 text-white text-[9px] px-1.5 py-0.5 rounded">
-                              board
-                            </span>
-                          )}
-                          <div className="absolute top-1 left-1 flex gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/photo:opacity-100 transition-opacity">
-                            <button
-                              onClick={() => movePhoto(slug, file, -1)}
-                              disabled={pi === 0}
-                              aria-label="move photo earlier"
-                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900 disabled:opacity-20"
-                            >
-                              ‹
-                            </button>
-                            <button
-                              onClick={() => movePhoto(slug, file, 1)}
-                              disabled={pi === m.photos.length - 1}
-                              aria-label="move photo later"
-                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900 disabled:opacity-20"
-                            >
-                              ›
-                            </button>
-                          </div>
-                          <div className="absolute top-1 right-1 flex gap-0.5 opacity-100 sm:opacity-0 sm:group-hover/photo:opacity-100 transition-opacity">
-                            {pi !== 0 && (
-                              <button
-                                onClick={() => makeFirst(slug, file)}
-                                title="use as board photo"
-                                className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-neutral-900"
-                              >
-                                ★
-                              </button>
-                            )}
-                            <button
-                              onClick={() => removePhoto(slug, file)}
-                              title="remove photo"
-                              className="w-6 h-6 rounded bg-neutral-900/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-red-600"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
+                          src={urls[`models/${slug}/${file}`]}
+                          index={pi}
+                          count={m.photos.length}
+                          personName={name}
+                          live={boardIndex >= 0}
+                          dropSide={photoDrop?.slug === slug && photoDrop.file === file ? photoDrop.side : null}
+                          onMoveEarlier={() => movePhoto(slug, file, -1)}
+                          onMoveLater={() => movePhoto(slug, file, 1)}
+                          onMakeFirst={() => makeFirst(slug, file)}
+                          onRemove={() => removePhoto(slug, file)}
+                          onDragStart={(e) => {
+                            dragPhoto.current = { slug, file };
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", file);
+                          }}
+                          onDragOver={(e) => {
+                            // files from the computer are for the whole set, not this photo
+                            if (dragPhoto.current?.slug !== slug) return;
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            const box = e.currentTarget.getBoundingClientRect();
+                            const side = e.clientX < box.left + box.width / 2 ? "before" : "after";
+                            if (photoDrop?.slug !== slug || photoDrop.file !== file || photoDrop.side !== side) {
+                              setPhotoDrop({ slug, file, side });
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (dragPhoto.current?.slug !== slug) return;
+                            e.preventDefault();
+                            const box = e.currentTarget.getBoundingClientRect();
+                            dropPhoto(slug, file, e.clientX < box.left + box.width / 2 ? "before" : "after");
+                          }}
+                          onDragEnd={() => {
+                            dragPhoto.current = null;
+                            setPhotoDrop(null);
+                          }}
+                        />
                       ))}
 
                       {pendingPhotos
@@ -1500,8 +1561,8 @@ export default function WebsitePage() {
                               {up.failed ? (
                                 <button
                                   onClick={() => retryPending(up.id)}
-                                  title={`${up.file.name} did not upload. Tap to try again.`}
-                                  className="text-[10px] text-red-600 bg-white/90 px-1.5 py-0.5 rounded hover:bg-white"
+                                  title={`${up.file.name} did not upload`}
+                                  className="rounded bg-white/90 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-white"
                                 >
                                   try again
                                 </button>
@@ -1512,22 +1573,27 @@ export default function WebsitePage() {
                             {up.failed && (
                               <button
                                 onClick={() => discardPending(up.id)}
+                                aria-label={`Discard ${up.file.name}`}
                                 title="Discard this photo"
-                                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white border border-neutral-200 text-neutral-400 text-[11px] leading-none hover:text-neutral-800 hover:border-neutral-400"
+                                className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border border-neutral-200 bg-white text-neutral-500 hover:border-neutral-400 hover:text-nice-black before:absolute before:-inset-1.5"
                               >
-                                ×
+                                <CrossIcon className="size-3" />
                               </button>
                             )}
                           </div>
                         ))}
 
-                      <label className="w-[72px] h-[100px] rounded-[4px] border border-dashed border-neutral-200 flex items-center justify-center text-[18px] text-neutral-300 cursor-pointer hover:border-neutral-400 hover:text-neutral-600 transition-colors">
-                        +
+                      <label
+                        title="Add photos, or drop them here"
+                        className="grid h-[100px] w-[72px] cursor-pointer place-items-center rounded-[4px] border border-dashed border-neutral-300 text-neutral-400 transition-colors hover:border-neutral-500 hover:text-nice-black has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-nice-black"
+                      >
+                        <PlusIcon className="size-5" />
+                        <span className="sr-only">Add photos of {name}</span>
                         <input
                           type="file"
                           multiple
                           accept="image/*"
-                          className="hidden"
+                          className="sr-only"
                           onChange={(e) => {
                             upload(slug, e.target.files);
                             e.target.value = "";   // so the same file can be picked again
