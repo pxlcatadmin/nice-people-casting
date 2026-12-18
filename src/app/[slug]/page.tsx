@@ -1113,7 +1113,9 @@ export default function SubmissionForm() {
   useEffect(() => {
     if (!formIsOpen) return;
     if (step > 1 && !historyGuardRef.current) {
-      window.history.pushState({ npFormStep: true }, "");
+      // After a reload (or Forward) we're already on the entry added last time:
+      // use that one, or Back would need an extra press that does nothing.
+      if (!window.history.state?.npFormStep) window.history.pushState({ npFormStep: true }, "");
       historyGuardRef.current = true;
     }
   }, [step, formIsOpen]);
