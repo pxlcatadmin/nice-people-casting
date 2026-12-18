@@ -4,17 +4,22 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { DateMenu } from "@/components/web/DateMenu";
+import { ChevronIcon, ExternalIcon, GripIcon } from "@/components/web/icons";
+import { useRowDrag } from "@/components/web/useRowDrag";
 import { useToast } from "@/components/ui/UIProvider";
 import {
   type DateField,
+  CHECK_IN_DAYS,
   type Manifest,
   type Measurements,
   type Model,
   MEASUREMENT_FIELDS,
   daysSince,
   goneQuiet,
+  longDate,
   looksTechnical,
   needsTestShoot,
+  plural,
   withAgo,
 } from "@/components/web/format";
 
@@ -137,7 +142,6 @@ export default function WebsitePage() {
   // concurrent writes then fight over the board version.
   const queue = useRef<Promise<void>>(Promise.resolve());
   const poll = useRef<number | null>(null);
-  const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
   /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
@@ -439,16 +443,28 @@ export default function WebsitePage() {
     if (r.ok) reloadWhenIdle();
   };
 
-  const dropModel = (target: string) => {
-    const from = dragModel.current;
-    dragModel.current = null;
-    if (!manifest || !from || from === target) return;
-    if (onlyOverdue || tab !== "live") return;
-    const next = manifest.board.filter((s) => s !== from);
-    next.splice(next.indexOf(target), 0, from);
+  /** Put someone at a given place on the board (0 is first). */
+  const moveTo = (slug: string, index: number) => {
+    if (onlyOverdue || tab !== "live" || !manifest) return;
+    const next = manifest.board.filter((s) => s !== slug);
+    next.splice(Math.max(0, Math.min(index, next.length)), 0, slug);
+    if (sameList(next, manifest.board)) return;
     applyLocal((m) => ({ ...m, board: next }));
-    queueBoard(next, 0, from);
+    queueBoard(next, 0, slug);
   };
+
+  const {
+    listRef: rowListRef,
+    dragging: draggingRow,
+    line: dropLine,
+    rowProps,
+    handleProps,
+    justDragged,
+  } = useRowDrag({
+    ids: manifest?.board || [],
+    enabled: tab === "live" && !onlyOverdue,
+    onDrop: moveTo,
+  });
 
   // ---- photo order ----
 
@@ -915,42 +931,50 @@ export default function WebsitePage() {
   const overdue = [...manifest.board, ...(manifest.waiting || [])].filter((s) =>
     isOverdue(manifest.models[s])
   );
-  // longest-neglected first, so the list itself does the remembering
   /**
-   * The two dates, shown inline and editable from the row itself.
-   * Opening someone just to say "spoke to them" was too much friction, and
-   * friction is what stops this kind of tracking being kept up.
+   * The two dates, shown on the row and editable from it. Opening someone just
+   * to say "spoke to them" was too much friction, and friction is what stops
+   * this kind of tracking being kept up. Both are always there, so a first test
+   * shoot can be logged from the normal board.
    */
-  const props = (slug: string, m: Model) => {
-    const cell = (field: DateField, text: string, warn: boolean) => (
+  const dateCell = (slug: string, m: Model, field: DateField) => {
+    const spoke = field === "last_check_in";
+    const d = m[field];
+    const warn = spoke ? goneQuiet(m) : needsTestShoot(m);
+    const text = spoke
+      ? d ? `spoke ${withAgo(d)}` : "not contacted yet"
+      : d ? `shot ${withAgo(d)}` : "not shot yet";
+    const title = spoke
+      ? warn
+        ? `Over ${CHECK_IN_DAYS} days since we last spoke (${longDate(d)})`
+        : d
+        ? `Last spoke ${longDate(d)}`
+        : "No catch-up logged yet"
+      : !d
+      ? "No test shoot logged yet"
+      : warn
+      ? `Over 6 months since their last test shoot (${longDate(d)})`
+      : `Last test shoot ${longDate(d)}`;
+    return (
       <DateMenu
         key={field}
         label={text}
-        value={m[field]}
-        question={field === "last_check_in" ? "When did we last speak?" : "When did they last shoot?"}
-        ariaLabel={`${m.full_name || slug}: ${text}. Change ${
-          field === "last_check_in" ? "when we last spoke" : "their last test shoot"
-        }`}
+        value={d}
+        title={title}
+        question={spoke ? "When did we last speak?" : "When did they last shoot?"}
+        ariaLabel={`${m.full_name || slug}: ${text}. Change ${spoke ? "when we last spoke" : "their last test shoot"}`}
         onPick={(v) => setDate(slug, field, v)}
         className={warn ? "text-amber-700" : "text-neutral-500"}
       />
     );
-    return (
-      <>
-        {cell(
-          "last_check_in",
-          m.last_check_in ? `spoke ${withAgo(m.last_check_in)}` : "not contacted yet",
-          goneQuiet(m)
-        )}
-        {needsTestShoot(m)
-          ? onlyOverdue
-            ? cell("last_test_shoot", "book a test", true)
-            : null
-          : m.last_test_shoot
-          ? cell("last_test_shoot", `shot ${withAgo(m.last_test_shoot)}`, false)
-          : null}
-      </>
-    );
+  };
+
+  /** "7 photos", "no photos" (amber), or "adding 3…" while uploads run. */
+  const photoCount = (slug: string, m: Model) => {
+    const adding = pendingPhotos.filter((u) => u.slug === slug && !u.failed).length;
+    if (adding) return { text: `adding ${adding}…`, tone: "text-neutral-700" };
+    if (m.photos.length === 0) return { text: "no photos", tone: "text-amber-700" };
+    return { text: plural(m.photos.length, "photo"), tone: "text-neutral-500" };
   };
 
   const startEditing = (slug: string, m: Model) => {
@@ -973,6 +997,8 @@ export default function WebsitePage() {
 
   const waiting = manifest.waiting || [];
   const source = tab === "live" ? manifest.board : waiting;
+  // Ordering only means something against the whole live board.
+  const reorderable = tab === "live" && !onlyOverdue;
   // longest without a shoot first, so you start at the top and work down
   const shown = onlyOverdue
     ? [...overdue]
@@ -1101,6 +1127,12 @@ export default function WebsitePage() {
           </div>
         )}
 
+        {tab === "live" && !onlyOverdue && manifest.board.length > 1 && (
+          <p className="text-[12px] text-neutral-500 mb-2">
+            The order people appear on nicepeople.au. Drag a row, or use the arrows, to move someone.
+          </p>
+        )}
+
         {tab === "waiting" && (
           <p className="text-[12px] text-neutral-400 mb-2">
             Not showing on the site. Newly signed models land here, as does anyone you move off
@@ -1114,13 +1146,22 @@ export default function WebsitePage() {
           </p>
         )}
 
-        <div>
-          {shown.map((slug, i) => {
+        <div ref={rowListRef} className="relative">
+          {dropLine && (
+            <div
+              aria-hidden
+              style={{ top: dropLine.top - 1 }}
+              className="pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded-full bg-nice-black"
+            />
+          )}
+          {shown.map((slug) => {
             const m = manifest.models[slug];
             if (!m) return null;
             const first = m.photos[0];
             const isOpen = open.has(slug);
             const boardIndex = manifest.board.indexOf(slug);
+            const name = m.full_name || slug;
+            const count = photoCount(slug, m);
             return (
               <div
                 key={slug}
@@ -1134,98 +1175,102 @@ export default function WebsitePage() {
                 }`}
               >
                 <div
-                  draggable={tab === "live" && !onlyOverdue}
-                  onDragStart={() => (dragModel.current = slug)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => dropModel(slug)}
-                  onClick={() => toggleOpen(slug)}
-                  className="group flex items-center gap-2 sm:gap-3 py-1.5 pr-1 rounded-md hover:bg-neutral-50 cursor-pointer select-none transition-colors"
+                  {...(reorderable ? rowProps(slug) : {})}
+                  onClick={(e) => {
+                    // the dates, arrows and name are buttons of their own
+                    if (justDragged()) return;
+                    if ((e.target as Element).closest("button, a, input, select, label")) return;
+                    toggleOpen(slug);
+                  }}
+                  className={`group/row flex items-center gap-2 sm:gap-3 py-2 sm:py-1.5 pr-1 rounded-lg hover:bg-neutral-50 cursor-pointer select-none transition-[background-color,opacity] ${
+                    draggingRow === slug ? "opacity-40" : ""
+                  }`}
                 >
-                  {/* handle + arrows: invisible until hover on desktop, always there on touch */}
-                  <span className="flex items-center shrink-0 w-11 sm:w-12">
-                    {tab === "live" && !onlyOverdue ? (
-                      <>
-                        <span
-                          aria-hidden
-                          className="hidden sm:block text-neutral-300 opacity-0 group-hover:opacity-100 transition-opacity cursor-grab leading-none select-none px-0.5"
-                          title="drag to reorder"
-                        >
-                          ⠿
-                        </span>
-                        <span className="flex flex-col sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              move(slug, -1);
-                            }}
-                            disabled={boardIndex === 0}
-                            aria-label="move up"
-                            className="w-6 h-4 text-[9px] text-neutral-400 hover:text-neutral-800 disabled:opacity-20 leading-none"
-                          >
-                            ▲
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              move(slug, 1);
-                            }}
-                            disabled={boardIndex === manifest.board.length - 1}
-                            aria-label="move down"
-                            className="w-6 h-4 text-[9px] text-neutral-400 hover:text-neutral-800 disabled:opacity-20 leading-none"
-                          >
-                            ▼
-                          </button>
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[12px] text-neutral-300 tabular-nums pl-1">
-                        {String(i + 1).padStart(2, "0")}
+                  {reorderable && (
+                    <span className="flex shrink-0 items-center self-stretch">
+                      {/* the grip is always there, faintly; drag it (or, with a mouse, the whole row) */}
+                      <span
+                        {...handleProps(slug)}
+                        aria-hidden
+                        title="Drag to move"
+                        className="grid w-7 sm:w-5 self-stretch place-items-center cursor-grab text-neutral-300 group-hover/row:text-neutral-500 transition-colors"
+                      >
+                        <GripIcon />
                       </span>
-                    )}
-                  </span>
+                      {/* the arrows fade in on hover with a mouse; on touch screens they are always there */}
+                      <span className="flex flex-col pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 group-focus-within/row:opacity-100 transition-opacity">
+                        <button
+                          type="button"
+                          onClick={() => move(slug, -1)}
+                          disabled={boardIndex === 0}
+                          aria-label={`Move ${name} up`}
+                          className="grid h-6 w-8 sm:h-4 sm:w-7 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0"
+                        >
+                          <ChevronIcon dir="up" className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => move(slug, 1)}
+                          disabled={boardIndex === manifest.board.length - 1}
+                          aria-label={`Move ${name} down`}
+                          className="grid h-6 w-8 sm:h-4 sm:w-7 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0"
+                        >
+                          <ChevronIcon dir="down" className="size-3.5" />
+                        </button>
+                      </span>
+                    </span>
+                  )}
 
                   {first && urls[`models/${slug}/${first}`] ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={urls[`models/${slug}/${first}`]}
                       alt=""
+                      draggable={false}
                       className="w-6 h-8 shrink-0 object-cover rounded-[3px] bg-neutral-100"
                     />
                   ) : (
                     <div className="w-6 h-8 shrink-0 rounded-[3px] bg-neutral-100" />
                   )}
 
-                  <div className="flex-1 min-w-0 overflow-hidden">
-                    <div className="flex items-baseline gap-2 min-w-0">
-                      <span className="text-[14px] text-neutral-800 truncate">{m.full_name || slug}</span>
-                      <span className="hidden sm:inline text-[12px] text-neutral-300 truncate">{slug}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        aria-controls={`panel-${slug}`}
+                        onClick={() => toggleOpen(slug)}
+                        onKeyDown={(e) => {
+                          // Alt (Option) + up/down moves them on the board, like the arrows
+                          if (!reorderable || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+                          e.preventDefault();
+                          move(slug, e.key === "ArrowUp" ? -1 : 1);
+                        }}
+                        title={reorderable ? "Alt + up or down arrow moves them on the board" : undefined}
+                        className="min-w-0 truncate rounded-md text-left text-sm text-nice-black"
+                      >
+                        {name}
+                      </button>
+                      <span className={`ml-auto shrink-0 text-[12px] sm:hidden ${count.tone}`}>{count.text}</span>
                     </div>
-                    <div className="flex gap-3 sm:hidden mt-0.5">{props(slug, m)}</div>
+                    <div className="mt-0.5 flex gap-x-3 sm:hidden">
+                      {dateCell(slug, m, "last_check_in")}
+                      {dateCell(slug, m, "last_test_shoot")}
+                    </div>
                   </div>
 
-                  <span className="hidden sm:flex items-center gap-4 shrink-0">{props(slug, m)}</span>
-                  <span
-                    className={`hidden sm:block text-[12px] w-20 text-right shrink-0 ${
-                      pendingPhotos.some((u) => u.slug === slug && !u.failed)
-                        ? "text-neutral-700"
-                        : m.photos.length === 0
-                        ? "text-amber-600"
-                        : "text-neutral-500"
-                    }`}
-                  >
-                    {pendingPhotos.some((u) => u.slug === slug && !u.failed)
-                      ? `adding ${pendingPhotos.filter((u) => u.slug === slug && !u.failed).length}…`
-                      : m.photos.length === 0
-                      ? "no photos"
-                      : `${m.photos.length} photos`}
-                  </span>
-                  <span className="text-[12px] text-neutral-300 shrink-0 w-4 text-center">
-                    {isOpen ? "⌄" : "›"}
-                  </span>
+                  {/* fixed widths, so each date lines up in its own column */}
+                  <span className="hidden sm:block w-32 shrink-0 text-right">{dateCell(slug, m, "last_check_in")}</span>
+                  <span className="hidden sm:block w-28 shrink-0 text-right">{dateCell(slug, m, "last_test_shoot")}</span>
+                  <span className={`hidden sm:block w-20 shrink-0 text-right text-[12px] ${count.tone}`}>{count.text}</span>
+                  <ChevronIcon
+                    dir={isOpen ? "down" : "right"}
+                    className="size-3.5 shrink-0 text-neutral-400"
+                  />
                 </div>
 
                 {isOpen && (
-                  <div className="pl-2 sm:pl-14 pr-1 pb-4">
+                  <div id={`panel-${slug}`} className={`pr-1 pb-4 pt-1 ${reorderable ? "sm:pl-[60px]" : "sm:pl-9"}`}>
                     {/* the details exactly as the public profile shows them */}
                     {editing === slug ? (
                       <div className="mb-4 rounded-md border border-neutral-200 bg-neutral-50/70 p-3">
@@ -1298,7 +1343,38 @@ export default function WebsitePage() {
                     )}
 
                     <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                      {boardIndex >= 0 ? (
+                        <a
+                          href={`https://nicepeople.au/${slug}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Their profile as it is on the site now. Changes show after publishing."
+                          className="inline-flex items-center gap-1 rounded-md text-[12px] text-neutral-500 hover:text-nice-black"
+                        >
+                          nicepeople.au/{slug}
+                          <ExternalIcon />
+                        </a>
+                      ) : (
+                        <span className="text-[12px] text-neutral-500">Not on the site</span>
+                      )}
                       <span className="flex-1" />
+                      {reorderable && (
+                        <label className="flex items-center gap-1.5 text-[12px] text-neutral-500">
+                          Position
+                          <select
+                            value={boardIndex}
+                            onChange={(e) => moveTo(slug, Number(e.target.value))}
+                            className="field field-sm w-auto py-0 pl-2 pr-7 tabular-nums"
+                          >
+                            {manifest.board.map((_, i) => (
+                              <option key={i} value={i}>
+                                {i + 1}
+                              </option>
+                            ))}
+                          </select>
+                          of {manifest.board.length}
+                        </label>
+                      )}
                       {tab === "live" ? (
                         <button
                           onClick={() => {
