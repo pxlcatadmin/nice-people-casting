@@ -26,6 +26,7 @@ import { JobViewSkeleton } from "@/components/job/JobSkeletons";
 import { RegistrationSummary, SubmissionDetails } from "@/components/job/SubmissionDetails";
 import { SelfTape } from "@/components/job/SelfTape";
 import { PhotoStrip, PhotoViewer } from "@/components/job/Photos";
+import { PhoneReviewBar } from "@/components/job/PhoneReviewBar";
 import type { VideoShape } from "@/components/VideoEmbed";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -216,6 +217,19 @@ export default function JobReview() {
   useEffect(() => {
     if (panelRef.current) panelRef.current.scrollTop = 0;
   }, [currentId]);
+  // On phones the whole page scrolls: bring the next person's photo back into
+  // view if you'd scrolled down to their details (not on first load).
+  const slideshowRef = useRef<HTMLDivElement>(null);
+  const lastPersonId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const prev = lastPersonId.current;
+    lastPersonId.current = currentId;
+    if (!prev || !currentId || prev === currentId || isDesktop) return;
+    const el = slideshowRef.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY - 56;
+    if (window.scrollY > top) window.scrollTo({ top });
+  }, [currentId, isDesktop]);
 
   const goToIndex = useCallback(
     (index: number) => {
@@ -837,11 +851,66 @@ export default function JobReview() {
         </div>
       ) : viewMode === "slideshow" ? (
         /* ========== SLIDESHOW VIEW ========== */
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
-          {/* Desktop: side by side. Mobile: stacked */}
-          <div className="flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-[calc(100dvh-var(--chrome)-3rem)]">
+        <div ref={slideshowRef} className="mx-auto max-w-6xl px-4 py-4 max-lg:pb-24 sm:px-6 sm:py-6">
+          {/* Phones: who, then media, then details (with a bar at the bottom).
+              Desktop: media on the left; who and details on the right. */}
+          <div className="flex flex-col gap-4 lg:grid lg:h-[calc(100dvh-var(--chrome)-3rem)] lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-6 lg:gap-y-0">
+            {/* Who: counter, name, status. */}
+            <div className="lg:col-start-2 lg:row-start-1 lg:pb-4">
+              <div className="flex items-center justify-between lg:mb-4">
+                <span className="text-sm text-neutral-500 tabular-nums">
+                  {currentIndex + 1} of {filtered.length}
+                </span>
+                <div className="hidden gap-1 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => goToIndex(currentIndex - 1)}
+                    disabled={currentIndex === 0}
+                    aria-label="Previous person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
+                  >
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goToIndex(currentIndex + 1)}
+                    disabled={currentIndex === filtered.length - 1}
+                    aria-label="Next person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
+                  >
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              {current && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isNewSinceVisit(current) && <NewDot />}
+                    <h2 className="text-xl font-semibold">
+                      {current.first_name} {current.last_name}
+                    </h2>
+                    <StatusBadge status={current.status} />
+                  </div>
+                  {current.instagram && (
+                    <a
+                      href={`https://instagram.com/${current.instagram.replace("@", "")}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-block text-sm text-neutral-500 hover:text-nice-black"
+                    >
+                      {current.instagram.startsWith("@") ? current.instagram : `@${current.instagram}`}
+                    </a>
+                  )}
+                </>
+              )}
+            </div>
+
             {/* Media: the self tape or the big photo, with the photo strip under it */}
-            <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="flex min-h-0 flex-col gap-3 lg:col-start-1 lg:row-span-2 lg:row-start-1">
               {current && (() => {
                 const hidden = hiddenPhotos(current);
                 const showVideo = !!current.self_tape_url && !(mediaTab?.id === current.id && mediaTab.tab === "photos");
@@ -914,39 +983,8 @@ export default function JobReview() {
                 scrollbar and a fade at the bottom so it's clear there's more. */}
             <div
               ref={panelRef}
-              className="flex flex-col pb-8 lg:w-80 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
+              className="flex min-h-0 flex-col pb-8 lg:col-start-2 lg:row-start-2 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
             >
-              {/* Navigation counter */}
-              <div className="mb-4 flex items-center justify-between">
-                <span className="text-sm text-neutral-500 tabular-nums">
-                  {currentIndex + 1} of {filtered.length}
-                </span>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => goToIndex(currentIndex - 1)}
-                    disabled={currentIndex === 0}
-                    aria-label="Previous person"
-                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
-                  >
-                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goToIndex(currentIndex + 1)}
-                    disabled={currentIndex === filtered.length - 1}
-                    aria-label="Next person"
-                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
-                  >
-                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
               {current && (
                 <>
                   {(() => {
@@ -954,7 +992,7 @@ export default function JobReview() {
                     if (!role) return null;
                     const theme = roleTheme(role);
                     return (
-                      <div className={`mb-4 rounded-xl px-4 py-3 ${theme.bg}`}>
+                      <div className={`mb-1 rounded-xl px-4 py-3 ${theme.bg}`}>
                         <div className="flex items-center gap-2">
                           <span aria-hidden="true" className={`size-2 rounded-full ${theme.dot}`} />
                           <span className={`text-xs font-medium ${theme.text} opacity-70`}>Casting for</span>
@@ -963,35 +1001,19 @@ export default function JobReview() {
                       </div>
                     );
                   })()}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {isNewSinceVisit(current) && <NewDot />}
-                    <h2 className="text-xl font-semibold">
-                      {current.first_name} {current.last_name}
-                    </h2>
-                    <StatusBadge status={current.status} />
-                  </div>
-                  {current.instagram && (
-                    <a
-                      href={`https://instagram.com/${current.instagram.replace("@", "")}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1 self-start text-sm text-neutral-500 hover:text-nice-black"
-                    >
-                      {current.instagram.startsWith("@") ? current.instagram : `@${current.instagram}`}
-                    </a>
-                  )}
-
                   {job?.type === "registration" && current.registration_data && (
                     <RegistrationSummary s={current} />
                   )}
 
-                  {/* Status */}
-                  <div className="mt-4">
-                    <ShortlistButton
-                      status={current.status}
-                      saving={savingStatus.has(current.id)}
-                      onChange={(next) => changeStatus(current, next)}
-                    />
+                  {/* Status. On phones Shortlist lives in the bar at the bottom. */}
+                  <div className="mt-3 first:mt-0">
+                    <div className="max-lg:hidden">
+                      <ShortlistButton
+                        status={current.status}
+                        saving={savingStatus.has(current.id)}
+                        onChange={(next) => changeStatus(current, next)}
+                      />
+                    </div>
                     <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
                   </div>
 
@@ -1030,6 +1052,17 @@ export default function JobReview() {
               )}
             </div>
           </div>
+          {!isDesktop && current && (
+            <PhoneReviewBar
+              status={current.status}
+              saving={savingStatus.has(current.id)}
+              hasPrev={currentIndex > 0}
+              hasNext={currentIndex < filtered.length - 1}
+              onPrev={() => goToIndex(currentIndex - 1)}
+              onNext={() => goToIndex(currentIndex + 1)}
+              onStatus={(next) => changeStatus(current, next)}
+            />
+          )}
         </div>
       ) : viewMode === "grid" ? (
         /* ========== GRID VIEW ========== */

@@ -166,10 +166,17 @@ export function PhotoStrip({
     };
   }, [photos.length, upload?.count]);
 
-  // Keep the selected thumbnail in view.
+  // Keep the selected thumbnail in view. Scrolls the strip only: scrollIntoView
+  // would also scroll the page.
   useEffect(() => {
-    const el = stripRef.current?.querySelector<HTMLElement>(`[data-thumb="${index}"]`);
-    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const strip = stripRef.current;
+    const el = strip?.querySelector<HTMLElement>(`[data-thumb="${index}"]`);
+    if (!strip || !el) return;
+    const left = el.offsetLeft - strip.offsetLeft;
+    const right = left + el.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollTo({ left: left - 8, behavior: "smooth" });
+    else if (right > strip.scrollLeft + strip.clientWidth)
+      strip.scrollTo({ left: right - strip.clientWidth + 8, behavior: "smooth" });
   }, [index]);
 
   const scrollBy = (dir: -1 | 1) => {
