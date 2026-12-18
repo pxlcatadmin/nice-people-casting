@@ -13,12 +13,16 @@ const DEBOUNCE_MS = 700;
  * Saving… / Saved / Not saved. Retry. Mount it with key={submission.id}.
  *
  * The parent keeps the text in its own list (onChange), so the role group and
- * everything else on the page follow along while typing.
+ * everything else on the page follow along while typing. It also says what the
+ * server has (savedValue) and whether a send is on its way (sending), so coming
+ * back to someone whose note didn't save says "Not saved" rather than "fine".
  */
 export function NotesField({
   id,
   name,
   value,
+  savedValue,
+  sending,
   onChange,
   save,
   onDirtyChange,
@@ -27,6 +31,10 @@ export function NotesField({
   id: string;
   name: string;
   value: string;
+  /** The note as the server has it. */
+  savedValue: string;
+  /** A send for this note is on its way (perhaps from before this box opened). */
+  sending: boolean;
   onChange: (value: string) => void;
   /** Sends the note. keepalive lets the request finish while the page unloads. */
   save: (id: string, notes: string, opts?: { keepalive?: boolean }) => Promise<boolean>;
@@ -37,11 +45,17 @@ export function NotesField({
 }) {
   const fieldId = useId();
   const statusId = useId();
-  const [state, setState] = useState<SaveState>("idle");
-  const saved = useRef(value ?? "");
+  // Opening on text the server doesn't have: it's either still being sent
+  // (you moved on and came straight back) or that send failed.
+  const [state, setState] = useState<SaveState>(() =>
+    (value ?? "") === savedValue ? "idle" : sending ? "saving" : "error"
+  );
+  const saved = useRef(savedValue);
   const draft = useRef(value ?? "");
   const timer = useRef<number | null>(null);
   const seq = useRef(0);
+  // Waiting on a send that started before this box opened.
+  const inherited = useRef((value ?? "") !== savedValue && sending);
 
   // Latest callbacks for the unmount flush.
   const latest = useRef({ save, onDirtyChange, onBackgroundFail, name });
@@ -70,12 +84,36 @@ export function NotesField({
       setState("error");
     }
   }, [id]);
-  // Moving to someone else (or leaving the page) sends whatever wasn't saved yet.
+  useEffect(() => {
+    if (draft.current !== saved.current) onDirtyChange(id, true);
+    // Once, on opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A send made outside this box landed: the one from before it opened, or
+  // Retry in the toast.
+  useEffect(() => {
+    saved.current = savedValue;
+    if (draft.current !== savedValue) return;
+    latest.current.onDirtyChange(id, false);
+    inherited.current = false;
+    setState((s) => (s === "error" || s === "saving" ? "saved" : s));
+  }, [id, savedValue]);
+  useEffect(() => {
+    if (sending || !inherited.current) return;
+    inherited.current = false;
+    if (draft.current !== saved.current && !timer.current) setState("error");
+  }, [sending]);
+
+  // Moving to someone else (or leaving the page) sends whatever you typed here
+  // that wasn't saved yet. A note that was already "Not saved" when the box
+  // opened isn't resent unless you touch it: its toast has Retry.
+  const edited = useRef(false);
   useEffect(() => {
     return () => {
       if (timer.current) window.clearTimeout(timer.current);
       const text = draft.current;
-      if (text === saved.current) return;
+      if (!edited.current || text === saved.current) return;
       const { save: send, onDirtyChange: dirtyChange, onBackgroundFail: failed, name: who } = latest.current;
       send(id, text, { keepalive: true }).then((ok) => {
         if (ok) dirtyChange(id, false);
@@ -97,6 +135,7 @@ export function NotesField({
         onChange={(e) => {
           const text = e.target.value;
           draft.current = text;
+          edited.current = true;
           onChange(text);
           const dirty = text !== saved.current;
           onDirtyChange(id, dirty);

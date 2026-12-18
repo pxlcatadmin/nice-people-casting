@@ -192,6 +192,7 @@ function JobReview() {
       if (!subsRes.ok) throw new Error("submissions");
       const data: Submission[] = await subsRes.json();
       setSubmissions(data);
+      setSavedNotes(Object.fromEntries(data.map((s) => [s.id, s.admin_notes ?? ""])));
 
       if (lastVisit.current === undefined) {
         const key = `np_seen_job_${jobId}`;
@@ -572,8 +573,18 @@ function JobReview() {
   };
 
   // ---- Notes ------------------------------------------------------------
+  // What the server has for each note, and whose notes are being sent right
+  // now. The notes box reads these when it opens, so coming back to someone
+  // whose note didn't save shows "Not saved" instead of looking fine.
+  const [savedNotes, setSavedNotes] = useState<Record<string, string>>({});
+  const [notesSending, setNotesSending] = useState<Record<string, number>>({});
+  const notesSeq = useRef(new Map<string, number>());
   const saveNotes = useCallback(
     async (id: string, admin_notes: string, { keepalive = false }: { keepalive?: boolean } = {}) => {
+      const seq = (notesSeq.current.get(id) ?? 0) + 1;
+      notesSeq.current.set(id, seq);
+      setNotesSending((m) => ({ ...m, [id]: (m[id] ?? 0) + 1 }));
+      let ok = false;
       try {
         const res = await fetch("/api/admin/submissions", {
           method: "PATCH",
@@ -581,10 +592,18 @@ function JobReview() {
           body: JSON.stringify({ id, admin_notes }),
           keepalive,
         });
-        return res.ok;
+        ok = res.ok;
       } catch {
-        return false;
+        ok = false;
       }
+      setNotesSending((m) => {
+        const next = { ...m, [id]: (m[id] ?? 1) - 1 };
+        if (next[id] <= 0) delete next[id];
+        return next;
+      });
+      // Only the newest send for a person says what the server has.
+      if (ok && notesSeq.current.get(id) === seq) setSavedNotes((m) => ({ ...m, [id]: admin_notes }));
+      return ok;
     },
     []
   );
@@ -1345,6 +1364,8 @@ function JobReview() {
                       id={current.id}
                       name={fullName(current)}
                       value={current.admin_notes ?? ""}
+                      savedValue={savedNotes[current.id] ?? current.admin_notes ?? ""}
+                      sending={!!notesSending[current.id]}
                       onChange={(text) => setNotesLocally(current.id, text)}
                       save={saveNotes}
                       onDirtyChange={onNotesDirty}
