@@ -122,6 +122,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [deletingJob, setDeletingJob] = useState<Job | null>(null);
   const [linkFor, setLinkFor] = useState<Job | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const restoredScroll = useRef(false);
 
@@ -167,6 +168,12 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     writeStored("session", SCROLL_KEY, null);
     if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
   }, [phase]);
+
+  // A casting just created: bring it into view.
+  useEffect(() => {
+    if (!highlightId) return;
+    document.getElementById(`casting-${highlightId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [highlightId]);
 
   const openNew = useCallback(() => setNewOpen(true), []);
 
@@ -279,9 +286,18 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     }
   }
 
-  function onCreated() {
+  function onCreated(job: Job) {
     setNewOpen(false);
     setDraft(emptyDraft());
+    const created: Job = { ...job, submissions: [{ count: 0 }], active_links: 0 };
+    updateJobs((prev) => [created, ...prev.filter((j) => j.id !== job.id)]);
+    // Make sure the new one is on screen.
+    const kind = job.type === "registration" ? "registrations" : job.status === "closed" ? "closed" : "open";
+    if (show !== "all" && show !== kind) changeShow("all");
+    if (query) changeQuery("");
+    setHighlightId(job.id);
+    setTimeout(() => setHighlightId((id) => (id === job.id ? null : id)), 2400);
+    toast(`Created “${job.title}”`, { tone: "success", action: { label: "Copy link", onClick: () => copyLink(created, "menu") } });
     fetchJobs();
   }
 
@@ -542,6 +558,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 <CastingCard
                   key={job.id}
                   job={job}
+                  highlighted={highlightId === job.id}
                   copied={copiedId === job.id}
                   onCopy={(from) => copyLink(job, from)}
                   onSetStatus={(status) => setStatus(job, status)}

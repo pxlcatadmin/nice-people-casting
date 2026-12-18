@@ -87,6 +87,7 @@ const GRID =
 
 export function CastingCard({
   job,
+  highlighted,
   copied,
   onCopy,
   onSetStatus,
@@ -96,6 +97,8 @@ export function CastingCard({
   onOpen,
 }: {
   job: ListJob;
+  /** Just created: draw the eye to it for a moment. */
+  highlighted: boolean;
   copied: boolean;
   onCopy: (from: "button" | "menu") => void;
   onSetStatus: (status: "open" | "closed") => void;
@@ -148,7 +151,12 @@ export function CastingCard({
   const quiet = open ? "" : "opacity-60";
 
   return (
-    <article className={`card card-hover relative gap-x-2 p-4 sm:gap-x-3 sm:p-5 ${GRID}`}>
+    <article
+      id={`casting-${job.id}`}
+      className={`card card-hover relative scroll-mt-24 gap-x-2 p-4 sm:gap-x-3 sm:p-5 ${GRID} ${
+        highlighted ? "border-neutral-400 shadow-md" : ""
+      }`}
+    >
       <h2
         className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black ${quiet}`}
       >
