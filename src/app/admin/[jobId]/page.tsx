@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AdminHeader } from "@/components/ui/AdminHeader";
-import VideoEmbed from "@/components/VideoEmbed";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useToast } from "@/components/ui/UIProvider";
 import {
@@ -24,6 +23,8 @@ import { NotesField } from "@/components/job/NotesField";
 import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
 import { useMediaQuery } from "@/components/job/useMediaQuery";
 import { JobViewSkeleton } from "@/components/job/JobSkeletons";
+import { SelfTape } from "@/components/job/SelfTape";
+import type { VideoShape } from "@/components/VideoEmbed";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { StatePage } from "@/components/ui/StatePage";
@@ -74,6 +75,8 @@ export default function JobReview() {
   // Which photo of which person is in the main viewer.
   const [photoCursor, setPhotoCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  // Portrait / Landscape picked for a self tape, by submission, for this visit.
+  const [tapeShapes, setTapeShapes] = useState<Record<string, VideoShape>>({});
   const [photoError, setPhotoError] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const addPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -790,13 +793,12 @@ export default function JobReview() {
             <div className="flex-1 flex flex-col min-h-0 gap-3">
               {/* Video — main focal point */}
               {!current ? null : current.self_tape_url ? (
-                <div className="flex-1 min-h-0 flex items-center justify-center">
-                  <VideoEmbed
-                    url={current.self_tape_url}
-                    maxHeightClass="max-h-full"
-                    className="h-full"
-                  />
-                </div>
+                <SelfTape
+                  key={current.id}
+                  url={current.self_tape_url}
+                  shape={tapeShapes[current.id]}
+                  onShapeChange={(shape) => setTapeShapes((m) => ({ ...m, [current.id]: shape }))}
+                />
               ) : currentPhotos.length > 0 ? (
                 // No video — fall back to large photo display
                 <div

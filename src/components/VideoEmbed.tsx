@@ -5,6 +5,36 @@ interface VideoEmbedProps {
   className?: string;
   /** Max height as a Tailwind utility (e.g. "max-h-[70vh]"). Default scales to viewport. */
   maxHeightClass?: string;
+  /**
+   * Size classes for the player box of YouTube / Vimeo / Drive links, e.g.
+   * "aspect-video w-full". When given, they replace the default 9:16 frame
+   * (and maxHeightClass / className don't apply to that box), so the page
+   * decides the shape and size. Pair it with videoShape() for a good default.
+   */
+  frameClassName?: string;
+}
+
+export type VideoShape = "portrait" | "landscape";
+
+/**
+ * Best guess at a link's shape before it loads. YouTube Shorts are tall;
+ * ordinary YouTube and Vimeo links are usually wide; Drive can't be told.
+ * Returns null when there's no way to know (or the link is a file the
+ * browser sizes itself).
+ */
+export function videoShape(url: string): VideoShape | null {
+  const { type } = parseVideoUrl(url || "");
+  if (type === "youtube") return /youtube\.com\/shorts\//.test(url) ? "portrait" : "landscape";
+  if (type === "vimeo") return "landscape";
+  return null;
+}
+
+/** What kind of player a link gets: an embedded player, a plain video file, or none. */
+export function videoKind(url: string): "embed" | "file" | "unknown" {
+  const { type } = parseVideoUrl(url || "");
+  if (type === "direct") return "file";
+  if (type === "unknown") return "unknown";
+  return "embed";
 }
 
 function parseVideoUrl(url: string) {
@@ -55,6 +85,7 @@ export default function VideoEmbed({
   url,
   className = "",
   maxHeightClass = "max-h-[75vh]",
+  frameClassName,
 }: VideoEmbedProps) {
   if (!url || !url.trim()) return null;
 
@@ -87,6 +118,21 @@ export default function VideoEmbed({
     );
   }
 
+  const iframe = (
+    <iframe
+      src={embedUrl}
+      title="Self tape"
+      className="absolute inset-0 w-full h-full"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+      allowFullScreen
+    />
+  );
+
+  // The page sizes the box itself (see frameClassName).
+  if (frameClassName) {
+    return <div className={`relative bg-black rounded-lg overflow-hidden ${frameClassName}`}>{iframe}</div>;
+  }
+
   // YouTube / Vimeo / Drive iframes — can't detect natural aspect of remote video.
   // Self-tapes are mostly portrait phone clips, so default to a 9:16 frame
   // capped at the viewport so it doesn't take over the screen.
@@ -95,13 +141,7 @@ export default function VideoEmbed({
       className={`relative bg-black rounded-lg overflow-hidden mx-auto aspect-[9/16] ${maxHeightClass} ${className}`}
       style={{ maxWidth: "min(100%, calc(75vh * 9 / 16))" }}
     >
-      <iframe
-        src={embedUrl}
-        title="Self tape"
-        className="absolute inset-0 w-full h-full"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-        allowFullScreen
-      />
+      {iframe}
     </div>
   );
 }
