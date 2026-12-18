@@ -11,7 +11,13 @@ prefixes don't work on them (`sm:btn-lg` does nothing): switch classes in JSX in
 ## Site-wide rules (already on, nothing to add)
 
 - Keyboard focus: a 2px near-black ring on buttons and links, keyboard only.
-  Fields get a black border and a soft ring instead. Don't add `focus:outline-none`.
+  Don't add `focus:outline-none`.
+- Fields get a soft grey ring on focus (text fields show it on a mouse click too).
+  It sits under Tailwind, so a field's own classes win: `.field` turns its border black,
+  an `aria-invalid` field stays red, and older fields keep their `focus:border-*`.
+- The ring sits 2px outside the element, so a parent with `overflow-hidden` cuts it off
+  (view switchers, photo strips, chips). Inside one, add `focus-visible:outline-offset-[-2px]`
+  to the button or link, or use `.segmented` for view switchers.
 - Buttons, selects, `summary` and `label[for]` show the hand cursor; disabled buttons show not-allowed.
 - Buttons shrink slightly when pressed. Links don't.
 - On phones every field is 16px so iPhone doesn't zoom in when you tap it.
@@ -118,6 +124,8 @@ toast("Moved to Pending", { action: { label: "Undo", onClick: undo } });
 ```
 
 Bottom centre, black pill, at most 3. Default 3.5s, 6s with an action. Click to dismiss.
+Hovering, or keyboard focus on its button, holds it open; Escape closes it and focus goes
+back where it was. Screen readers hear each toast once.
 
 ### Confirmations: `useConfirm()`
 
@@ -134,8 +142,9 @@ const ok = await confirm({
 if (!ok) return;
 ```
 
-Escape cancels. For `danger` the focus starts on Cancel, so Enter cancels;
-otherwise focus starts on the confirm button and Enter confirms.
+Escape cancels. For `danger` the focus starts on Cancel and Enter never confirms:
+only a press of the red button does. Otherwise focus starts on the confirm button and
+Enter confirms. Screen readers read the body with the title.
 
 ### Modal
 
@@ -178,7 +187,8 @@ inside, and focus returns to the button that opened it.
 ```
 
 Never clipped by a card, flips up near the bottom of the screen, arrow keys move
-between items, Escape and outside clicks close it.
+between items, Escape and outside clicks close it. A `hint` (grey text on the right) is
+hidden from screen readers; for a real shortcut also pass `keyshortcuts: "E"`.
 
 ### Loading and errors
 
@@ -201,6 +211,25 @@ Every admin page uses it, so the tabs never move.
 />
 <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">...</main>
 ```
+
+Logo and tabs fit on one row down to 320px wide (under 380px the "soon" tag is hidden
+and the tabs are tighter); narrower than that the tabs scroll sideways.
+
+## Tab titles
+
+Every tab shows `<title> · Nice People`. With no title a tab says `Nice People Casting`.
+
+```tsx
+// Client page (most pages here):
+import { usePageTitle } from "@/components/ui/usePageTitle";
+usePageTitle(job?.title);              // "Summer Swim · Nice People"; null keeps the default
+
+// Server page or layout:
+export const metadata = { title: "Castings" };   // "Castings · Nice People"
+```
+
+Don't put a `<title>` element in a client page: Next's own title comes first in the
+head, so it never shows.
 
 ## Keyboard shortcuts
 

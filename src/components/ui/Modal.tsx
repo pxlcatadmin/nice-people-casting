@@ -17,6 +17,8 @@ type ModalProps = {
   dismissible?: boolean;
   /** Name for screen readers when there is no visible title. */
   "aria-label"?: string;
+  /** id of the element that describes the dialog, when it isn't `description` (e.g. a confirm's body). */
+  "aria-describedby"?: string;
   /** "alertdialog" for confirmations. */
   role?: "dialog" | "alertdialog";
   className?: string;
@@ -85,6 +87,7 @@ export function Modal({
   size = "md",
   dismissible = true,
   "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
   role = "dialog",
   className = "",
   children,
@@ -181,7 +184,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
         aria-label={title ? undefined : ariaLabel}
-        aria-describedby={description ? descId : undefined}
+        aria-describedby={ariaDescribedBy ?? (description ? descId : undefined)}
         tabIndex={-1}
         className={`relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none motion-safe:animate-[fadeIn_150ms_ease-out] sm:max-h-[85dvh] sm:rounded-2xl ${SIZES[size]} ${className}`}
       >

@@ -17,6 +17,7 @@ const WIDTHS = {
  *
  * Use the same width as the page body under it (5xl for lists, 6xl for photo pages).
  * On phones the logo and tabs keep one row; actions drop to a second row if they don't fit.
+ * On the very narrowest screens the tabs scroll sideways rather than widening the page.
  */
 export function AdminHeader({
   current,
@@ -36,11 +37,15 @@ export function AdminHeader({
     <header className="sticky top-0 z-30 border-b border-nice-border bg-white/90 backdrop-blur">
       <div className={`mx-auto px-5 sm:px-6 ${WIDTHS[width]}`}>
         <div className="flex min-h-14 flex-wrap items-center gap-x-4 sm:flex-nowrap">
-          <div className="flex h-14 min-w-0 items-center gap-3 sm:gap-5">
+          <div className="flex h-14 min-w-0 items-center gap-2 min-[380px]:gap-3 sm:gap-5">
             <Link href="/admin" className="shrink-0 rounded-md">
               <Image src="/nice-people-logo.png" alt="Nice People" width={72} height={32} unoptimized priority />
             </Link>
-            <AdminNav current={current} />
+            {/* Scrolls sideways only if the tabs can't fit (under ~320px). The padding keeps the
+                tabs' tap areas and focus rings inside the scroll box; the negative margin cancels it. */}
+            <div className="-mx-1 -my-1.5 min-w-0 overflow-x-auto px-1 py-1.5 hide-scrollbar">
+              <AdminNav current={current} />
+            </div>
           </div>
           {actions && (
             <div className="ml-auto flex shrink-0 items-center gap-2 py-1 sm:py-0">{actions}</div>

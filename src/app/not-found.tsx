@@ -1,13 +1,10 @@
-import { StatePage } from "@/components/ui/StatePage";
+import type { Metadata } from "next";
+import { NotFoundState } from "@/components/ui/NotFoundState";
+
+// Tab reads "Page not found · Nice People" (the root layout's title template).
+export const metadata: Metadata = { title: "Page not found" };
 
 /** Any URL that doesn't match a page, and anything that calls notFound(). */
 export default function NotFound() {
-  return (
-    <StatePage
-      logoHref="/castings"
-      title="Page not found"
-      message="This link doesn't go anywhere. It may have been mistyped or taken down."
-      primary={{ label: "See open castings", href: "/castings" }}
-    />
-  );
+  return <NotFoundState />;
 }

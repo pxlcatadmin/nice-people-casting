@@ -73,6 +73,22 @@ body {
     outline: none;
   }
 
+  /*
+   * Fields (text inputs, selects, textareas): a soft grey ring instead of the outline.
+   * Text fields show it on a mouse click too (browsers treat typing fields that way).
+   * In the base layer, so a field's own classes still win: older fields keep their
+   * focus:border-gray-400, .field turns its border black, and an invalid field stays red.
+   */
+  :is(
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
+      select,
+      textarea
+    ):focus-visible {
+    outline: none;
+    border-color: #1a1a1a;
+    box-shadow: 0 0 0 3px rgb(0 0 0 / 0.08);
+  }
+
   /* "Skip to content": hidden until a keyboard user tabs to it. */
   .skip-link {
     position: fixed;
@@ -100,21 +116,6 @@ body {
   body:not(:has(#main)) .skip-link {
     display: none;
   }
-}
-
-/*
- * Fields (text inputs, selects, textareas): a visible but quiet focus.
- * Outside any layer on purpose, so it beats the old per-field
- * focus:border-gray-400 classes and every field gets the same focus.
- */
-:is(
-    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
-    select,
-    textarea
-  ):focus-visible {
-  outline: none;
-  border-color: #1a1a1a;
-  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.08);
 }
 
 /*

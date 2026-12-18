@@ -18,8 +18,10 @@ export type MenuItem =
       onSelect: () => void;
       danger?: boolean;
       disabled?: boolean;
-      /** Small grey text on the right, e.g. a shortcut. */
+      /** Small grey text on the right, e.g. a shortcut. Hidden from screen readers;
+       *  for a real shortcut also pass keyshortcuts, e.g. "E" or "Shift+D". */
       hint?: ReactNode;
+      keyshortcuts?: string;
     }
   | "divider";
 
@@ -208,6 +210,7 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
                   role="menuitem"
                   tabIndex={-1}
                   aria-disabled={item.disabled || undefined}
+                  aria-keyshortcuts={item.keyshortcuts}
                   onClick={() => choose(item)}
                   className={`flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] outline-none active:transform-none sm:h-9 ${
                     item.disabled
@@ -218,7 +221,11 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
                   }`}
                 >
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.hint && <span className="shrink-0 text-xs text-neutral-500">{item.hint}</span>}
+                  {item.hint && (
+                    <span aria-hidden="true" className="shrink-0 text-xs text-neutral-500">
+                      {item.hint}
+                    </span>
+                  )}
                 </button>
               ),
             )}

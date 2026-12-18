@@ -5,6 +5,8 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,7 +39,7 @@ export type ConfirmOptions = {
   body?: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
-  /** Red confirm button, and focus starts on Cancel. */
+  /** Red confirm button. Focus starts on Cancel and Enter never confirms. */
   danger?: boolean;
 };
 
@@ -145,6 +147,7 @@ function ConfirmDialog({
 }) {
   const options = pending;
   const danger = !!options?.danger;
+  const bodyId = useId();
 
   return (
     <Modal
@@ -153,6 +156,7 @@ function ConfirmDialog({
       size="sm"
       role="alertdialog"
       title={options?.title}
+      aria-describedby={options?.body ? bodyId : undefined}
       footer={
         options && (
           <>
@@ -172,34 +176,49 @@ function ConfirmDialog({
             >
               {options.confirmLabel}
             </button>
-            <EnterToConfirm onConfirm={() => onSettle(true)} />
+            {
+              // A destructive action only ever runs from a deliberate press of its own button.
+              !danger && <EnterToConfirm onConfirm={() => onSettle(true)} />
+            }
           </>
         )
       }
     >
-      {options?.body ? <div className="text-sm text-neutral-600">{options.body}</div> : null}
+      {options?.body ? (
+        <div id={bodyId} className="text-sm text-neutral-600">
+          {options.body}
+        </div>
+      ) : null}
     </Modal>
   );
 }
 
-/** Enter confirms, unless focus is on a button or link (those activate themselves). */
+/**
+ * Enter confirms (non-danger confirmations only), but only while focus is inside
+ * this dialog and not on a button, link, select or textarea, which handle Enter themselves.
+ * So a click on the dialog's text followed by Enter still confirms, and nothing
+ * fires when another dialog is stacked on top.
+ */
 function EnterToConfirm({ onConfirm }: { onConfirm: () => void }) {
+  const marker = useRef<HTMLSpanElement>(null);
   const latest = useRef(onConfirm);
   useEffect(() => {
     latest.current = onConfirm;
   });
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key !== "Enter" || e.defaultPrevented || e.isComposing) return;
-      const el = document.activeElement;
-      if (el instanceof HTMLElement && el.closest("button, a[href], textarea, select")) return;
+      if (e.key !== "Enter" || e.repeat || e.defaultPrevented || e.isComposing) return;
+      const dialog = marker.current?.closest('[role="alertdialog"]');
+      const target = e.target;
+      if (!dialog || !(target instanceof HTMLElement) || !dialog.contains(target)) return;
+      if (target.closest("button, a[href], textarea, select")) return;
       e.preventDefault();
       latest.current();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
-  return null;
+  return <span ref={marker} hidden />;
 }
 
 /* ------------------------------------------------------------------ */
@@ -207,42 +226,76 @@ function EnterToConfirm({ onConfirm }: { onConfirm: () => void }) {
 /* ------------------------------------------------------------------ */
 
 function ToastRegion({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
+  // The one live region: it is always in the page, so screen readers read each new toast once.
+  // The toasts inside have no role of their own, so nothing is announced twice.
   return (
-    <div
+    <section
+      aria-label="Notifications"
       aria-live="polite"
-      aria-relevant="additions"
+      aria-relevant="additions text"
       className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[70] flex flex-col items-center gap-2 px-4"
     >
       {toasts.map((t) => (
         <Toast key={t.id} item={t} onDismiss={() => onDismiss(t.id)} />
       ))}
-    </div>
+    </section>
   );
 }
 
 function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) {
   const duration = item.duration ?? (item.action ? 6000 : 3500);
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  // Where keyboard focus was before it moved onto the toast, to hand it back on dismiss.
+  const returnFocus = useRef<HTMLElement | null>(null);
   const latest = useRef(onDismiss);
   useEffect(() => {
     latest.current = onDismiss;
   });
 
+  const paused = hovered || focused;
   useEffect(() => {
     if (paused) return;
     const timer = window.setTimeout(() => latest.current(), duration);
     return () => window.clearTimeout(timer);
   }, [paused, duration]);
 
+  // If the toast goes away while focus is on it (Undo, Escape, a click), put focus back.
+  // A layout effect, so this runs while the toast is still in the page.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    return () => {
+      const back = returnFocus.current;
+      if (node && node.contains(document.activeElement) && back?.isConnected) back.focus({ preventScroll: true });
+    };
+  }, []);
+
   const tone = item.tone ?? "default";
 
   return (
     <div
-      role={tone === "error" ? "alert" : "status"}
+      ref={ref}
       onClick={onDismiss}
-      // Hovering with a mouse holds it open; taps on phones don't.
-      onPointerEnter={(e) => e.pointerType === "mouse" && setPaused(true)}
-      onPointerLeave={(e) => e.pointerType === "mouse" && setPaused(false)}
+      // Hovering with a mouse, or keyboard focus on Undo, holds it open. Taps on phones don't.
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(true)}
+      onPointerLeave={(e) => e.pointerType === "mouse" && setHovered(false)}
+      onFocus={(e) => {
+        if (!focused && e.relatedTarget instanceof HTMLElement && !e.currentTarget.contains(e.relatedTarget)) {
+          returnFocus.current = e.relatedTarget;
+        }
+        setFocused(true);
+      }}
+      onBlur={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setFocused(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onDismiss();
+        }
+      }}
       className="pointer-events-auto flex min-h-10 max-w-full cursor-default items-center gap-3 rounded-full bg-nice-black py-2 pr-2 pl-4 text-[13px] text-white shadow-lg motion-safe:animate-[fadeIn_150ms_ease-out] sm:max-w-md"
     >
       {tone !== "default" && (
@@ -260,7 +313,7 @@ function Toast({ item, onDismiss }: { item: ToastItem; onDismiss: () => void }) 
             item.action?.onClick();
             onDismiss();
           }}
-          className="h-7 shrink-0 rounded-full px-3 font-medium text-white hover:bg-white/15 active:transform-none"
+          className="h-7 shrink-0 rounded-full px-3 font-medium text-white hover:bg-white/15 focus-visible:outline-white active:transform-none"
         >
           {item.action.label}
         </button>
