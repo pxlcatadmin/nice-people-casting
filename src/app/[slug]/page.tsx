@@ -21,20 +21,29 @@ import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import {
   type Issues,
-  required,
   format,
   isEmail,
   isPhone,
-  isBirthDate,
   measurementProblem,
-  isShoeSize,
   normaliseInstagram,
   normaliseLink,
   normaliseLinkLines,
   isLink,
-  countLinkLines,
   nonLinkLines,
 } from "@/components/form/validation";
+import {
+  type AssetConfig,
+  type FormState,
+  type RegState,
+  type StepContext,
+  REG_PORTFOLIO_MAX,
+  EMPTY_FORM,
+  EMPTY_REG,
+  todayIso,
+  buildConfig,
+  buildSteps,
+  stepProblemsWith,
+} from "@/components/form/formModel";
 
 const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
@@ -43,37 +52,6 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
-interface FieldConfig {
-  enabled: boolean;
-  required: boolean;
-}
-
-interface MeasurementFields {
-  height_cm: FieldConfig;
-  bust_cm: FieldConfig;
-  waist_cm: FieldConfig;
-  hips_cm: FieldConfig;
-  shoe_size: FieldConfig;
-  hair_color: FieldConfig;
-  eye_color: FieldConfig;
-}
-
-interface AboutFields {
-  phone: FieldConfig;
-  instagram: FieldConfig;
-  date_of_birth: FieldConfig;
-  gender: FieldConfig;
-}
-
-interface AssetConfig {
-  digis: { enabled: boolean; required: boolean; min: number; max: number };
-  portfolio: { enabled: boolean; required: boolean; max: number };
-  self_tape: { enabled: boolean; required: boolean };
-  previous_work: { enabled: boolean; required: boolean };
-  measurements: { enabled: boolean; fields: MeasurementFields };
-  about: { fields: AboutFields };
-  experience: { enabled: boolean };
-}
 
 interface JobInfo {
   id: string;
@@ -88,22 +66,6 @@ interface JobInfo {
   brief_url: string | null;
 }
 
-const fc = (enabled = true, required = false): FieldConfig => ({ enabled, required });
-
-const DEFAULT_ASSET_CONFIG: AssetConfig = {
-  digis: { enabled: true, required: true, min: 4, max: 8 },
-  portfolio: { enabled: true, required: false, max: 10 },
-  self_tape: { enabled: false, required: false },
-  previous_work: { enabled: false, required: false },
-  measurements: {
-    enabled: true,
-    fields: { height_cm: fc(), bust_cm: fc(), waist_cm: fc(), hips_cm: fc(), shoe_size: fc(), hair_color: fc(), eye_color: fc() },
-  },
-  about: {
-    fields: { phone: fc(), instagram: fc(), date_of_birth: fc(), gender: fc() },
-  },
-  experience: { enabled: true },
-};
 
 // Step names, read out with the progress bar. They match each step's heading.
 const STEP_TITLES: Record<string, string> = {
@@ -124,20 +86,56 @@ const STEP_TITLES: Record<string, string> = {
   agreement: "Talent Agreement",
 };
 
-// Talent registration collects a fuller portfolio than a one-off casting
-// callout, so it has its own upload cap independent of a job's asset_config.
-const REG_PORTFOLIO_MAX = 15;
 
-/** Today as YYYY-MM-DD in local time, for date fields' max. */
-function todayIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+
+type SavedDraft = {
+  form?: Partial<FormState>;
+  reg?: Partial<RegState>;
+  step?: number;
+  photoCount?: number;
+  savedAt?: string;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AutofillProfile = Record<string, any>;
+
+/** Progress saved on this device, and details from a Google sign-in, if any. */
+function readSavedProgress(slug: string): { draft: SavedDraft | null; autofill: AutofillProfile | null } {
+  let draft: SavedDraft | null = null;
+  let autofill: AutofillProfile | null = null;
+  try {
+    const saved = localStorage.getItem(`np_draft_${slug}`);
+    if (saved) draft = JSON.parse(saved);
+  } catch {
+    localStorage.removeItem(`np_draft_${slug}`);
+  }
+  try {
+    const raw = sessionStorage.getItem("np_autofill");
+    if (raw) {
+      sessionStorage.removeItem("np_autofill");
+      autofill = JSON.parse(raw);
+    }
+  } catch {
+    autofill = null;
+  }
+  return { draft, autofill };
 }
 
-function normalizeField(val: unknown, def: FieldConfig): FieldConfig {
-  if (typeof val === "boolean") return { enabled: val, required: false };
-  if (val && typeof val === "object") return { enabled: (val as FieldConfig).enabled ?? def.enabled, required: (val as FieldConfig).required ?? def.required };
-  return def;
+/** "earlier today", "yesterday" or "3 December". */
+function whenSaved(iso?: string) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const today = new Date();
+  const days = Math.round(
+    (new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() -
+      new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) /
+      86400000
+  );
+  if (days <= 0) return "earlier today";
+  if (days === 1) return "yesterday";
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "long" });
 }
 
 type JobError = "" | "not_found" | "closed" | "server" | "network";
@@ -178,14 +176,93 @@ export default function SubmissionForm() {
 
   usePageTitle(job?.title);
 
+  // Saved answers (and Google details) are put back once the casting has loaded,
+  // so we can check them against its steps: someone who left on step 6 without
+  // photos goes back to the photo step, not past it.
+  const restoredRef = useRef(false);
+  const hasDraftRef = useRef(false);
+  const [restoredNote, setRestoredNote] = useState<{ when: string; photos: number } | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [reg, setReg] = useState<RegState>(EMPTY_REG);
+  const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
+
+  const restoreProgress = useCallback((loaded: JobInfo) => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const { draft, autofill } = readSavedProgress(String(slug));
+    if (!draft && !autofill) return;
+
+    let nextForm: FormState = { ...EMPTY_FORM };
+    let nextReg: RegState = { ...EMPTY_REG };
+    let target = 1;
+    let saved: string[] = [];
+
+    if (draft) {
+      nextForm = { ...nextForm, ...draft.form };
+      nextReg = { ...nextReg, ...draft.reg };
+      if (draft.step && draft.step > 1) target = draft.step;
+      hasDraftRef.current = true;
+    }
+    if (autofill) {
+      const p = autofill;
+      setProfileId(p.id);
+      nextForm = {
+        ...nextForm,
+        first_name: p.first_name || nextForm.first_name,
+        last_name: p.last_name || nextForm.last_name,
+        email: p.email || nextForm.email,
+        phone: p.phone || nextForm.phone,
+        instagram: p.instagram || nextForm.instagram,
+        date_of_birth: p.date_of_birth || nextForm.date_of_birth,
+        gender: p.gender || nextForm.gender,
+        height_cm: p.height_cm ? String(p.height_cm) : nextForm.height_cm,
+        bust_cm: p.bust_cm ? String(p.bust_cm) : nextForm.bust_cm,
+        waist_cm: p.waist_cm ? String(p.waist_cm) : nextForm.waist_cm,
+        hips_cm: p.hips_cm ? String(p.hips_cm) : nextForm.hips_cm,
+        shoe_size: p.shoe_size || nextForm.shoe_size,
+        hair_color: p.hair_color || nextForm.hair_color,
+        eye_color: p.eye_color || nextForm.eye_color,
+        experience_level: p.experience_level || nextForm.experience_level,
+        experience_notes: p.experience_notes || nextForm.experience_notes,
+      };
+      // Pre-load saved digis
+      if (Array.isArray(p.saved_digis) && p.saved_digis.length > 0) saved = p.saved_digis;
+      // Back from Google: carry on at About you (step 2)
+      target = 2;
+    }
+
+    // Never open past a step that still needs something (photos aren't kept).
+    const isReg = loaded.type === "registration";
+    const cfg = buildConfig(loaded.asset_config);
+    const stepList = buildSteps(cfg, isReg);
+    target = Math.min(target, stepList.length);
+    const ctx: StepContext = { form: nextForm, reg: nextReg, config: cfg, isRegistration: isReg, digiCount: saved.length, portfolioCount: 0 };
+    for (let i = 1; i < target; i++) {
+      if (stepProblemsWith(stepList[i - 1], ctx)) {
+        target = i;
+        break;
+      }
+    }
+
+    setForm(nextForm);
+    setReg(nextReg);
+    setSavedDigiUrls(saved);
+    setStep(target);
+    if (draft && !autofill && (target > 1 || nextForm.first_name)) {
+      setRestoredNote({ when: whenSaved(draft.savedAt), photos: draft.photoCount ?? 0 });
+    }
+  }, [slug]);
+
   const applyJobResult = useCallback((result: JobFetchResult) => {
     setJobError(result.error);
     if (result.job) {
       setJob(result.job);
       setBackLink(resolveBackLink(String(slug), result.job.visibility));
+      if (!result.error) restoreProgress(result.job);
     }
     setJobLoading(false);
-  }, [slug]);
+  }, [slug, restoreProgress]);
 
   useEffect(() => {
     fetchJob(String(slug)).then(applyJobResult);
@@ -199,7 +276,6 @@ export default function SubmissionForm() {
 
 
   const [digiFiles, setDigiFiles] = useState<File[]>([]);
-  const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
   const [portfolioFiles, setPortfolioFiles] = useState<File[]>([]);
   // Previews come straight from the photos, so they can't drift out of step.
   const digiItems = useMemo(
@@ -215,56 +291,8 @@ export default function SubmissionForm() {
   );
   const portfolioPreviews = portfolioItems.map((item) => item.src);
   const portfolioInputRef = useRef<HTMLInputElement>(null);
-  const [profileId, setProfileId] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
   const [uploadedDigiUrls, setUploadedDigiUrls] = useState<string[]>([]);
-
-  const [form, setForm] = useState({
-    first_name: "",
-    last_name: "",
-    email: "",
-    phone: "",
-    instagram: "",
-    date_of_birth: "",
-    gender: "",
-    height_cm: "",
-    bust_cm: "",
-    waist_cm: "",
-    hips_cm: "",
-    shoe_size: "",
-    hair_color: "",
-    eye_color: "",
-    experience_level: "none",
-    experience_notes: "",
-    self_tape_url: "",
-    previous_work: "",
-  });
-
-  const [reg, setReg] = useState({
-    address: "",
-    weight: "",
-    pants_size: "",
-    top_size: "",
-    hair_length: "",
-    inseam: "",
-    languages: "",
-    special_talents: "",
-    notable_clients: "",
-    availability: "",
-    social_tiktok: "",
-    emergency_contact_name: "",
-    emergency_contact_relationship: "",
-    emergency_contact_phone: "",
-    abn: "",
-    tfn: "",
-    bank_name: "",
-    bank_bsb: "",
-    bank_account: "",
-    how_heard: "",
-    code_of_conduct_agreed: false,
-    agreement_signed: false,
-    agreement_signature: "",
-  });
 
   // Field-level problems, shown under each field after Continue is pressed (or
   // when a field is left with something that can't be right). Editing a field
@@ -292,23 +320,6 @@ export default function SubmissionForm() {
 
   // Auto-save progress to localStorage
   const draftKey = `np_draft_${slug}`;
-  const hasDraftRef = useRef(false);
-
-  // Restore saved draft on mount
-  useEffect(() => {
-    const saved = localStorage.getItem(draftKey);
-    if (saved) {
-      try {
-        const draft = JSON.parse(saved);
-        if (draft.form) setForm((prev) => ({ ...prev, ...draft.form }));
-        if (draft.reg) setReg((prev) => ({ ...prev, ...draft.reg }));
-        if (draft.step && draft.step > 1) setStep(draft.step);
-        hasDraftRef.current = true;
-      } catch {
-        localStorage.removeItem(draftKey);
-      }
-    }
-  }, [draftKey]);
 
   // Save draft whenever form/reg/step changes (after initial load)
   useEffect(() => {
@@ -318,95 +329,18 @@ export default function SubmissionForm() {
     }
     // Don't save on the welcome step with empty form
     if (step <= 1 && !form.first_name && !hasDraftRef.current) return;
-    const draft = { form, reg, step, savedAt: new Date().toISOString() };
+    // Photos can't be kept on the device, but the count lets us say so on return.
+    const photoCount = digiFiles.length + portfolioFiles.length;
+    const draft = { form, reg, step, photoCount, savedAt: new Date().toISOString() };
     localStorage.setItem(draftKey, JSON.stringify(draft));
-  }, [form, reg, step, submitted, draftKey]);
+  }, [form, reg, step, submitted, draftKey, digiFiles.length, portfolioFiles.length]);
 
-  // Check for autofill data from Google sign-in
-  useEffect(() => {
-    const autofill = sessionStorage.getItem("np_autofill");
-    if (autofill) {
-      sessionStorage.removeItem("np_autofill");
-      const p = JSON.parse(autofill);
-      setProfileId(p.id);
-      setForm((prev) => ({
-        ...prev,
-        first_name: p.first_name || prev.first_name,
-        last_name: p.last_name || prev.last_name,
-        email: p.email || prev.email,
-        phone: p.phone || prev.phone,
-        instagram: p.instagram || prev.instagram,
-        date_of_birth: p.date_of_birth || prev.date_of_birth,
-        gender: p.gender || prev.gender,
-        height_cm: p.height_cm ? String(p.height_cm) : prev.height_cm,
-        bust_cm: p.bust_cm ? String(p.bust_cm) : prev.bust_cm,
-        waist_cm: p.waist_cm ? String(p.waist_cm) : prev.waist_cm,
-        hips_cm: p.hips_cm ? String(p.hips_cm) : prev.hips_cm,
-        shoe_size: p.shoe_size || prev.shoe_size,
-        hair_color: p.hair_color || prev.hair_color,
-        eye_color: p.eye_color || prev.eye_color,
-        experience_level: p.experience_level || prev.experience_level,
-        experience_notes: p.experience_notes || prev.experience_notes,
-      }));
-      // Pre-load saved digis
-      if (p.saved_digis && p.saved_digis.length > 0) {
-        setSavedDigiUrls(p.saved_digis);
-      }
-      // Skip to About You step (step 2)
-      setStep(2);
-    }
-  }, []);
 
   // Merge job config with defaults for backward compatibility with old jobs
-  const config = useMemo((): AssetConfig => {
-    const raw = job?.asset_config as Record<string, unknown> | undefined;
-    if (!raw) return DEFAULT_ASSET_CONFIG;
-    const r = raw as Partial<AssetConfig>;
-    const rawMF = (r.measurements as Record<string, unknown>)?.fields as Record<string, unknown> | undefined;
-    const rawAF = (r.about as Record<string, unknown>)?.fields as Record<string, unknown> | undefined;
-    return {
-      digis: { ...DEFAULT_ASSET_CONFIG.digis, ...r.digis },
-      portfolio: { ...DEFAULT_ASSET_CONFIG.portfolio, ...r.portfolio },
-      self_tape: { ...DEFAULT_ASSET_CONFIG.self_tape, ...r.self_tape },
-      previous_work: { ...DEFAULT_ASSET_CONFIG.previous_work, ...r.previous_work },
-      measurements: {
-        enabled: (r.measurements as { enabled?: boolean })?.enabled ?? true,
-        fields: {
-          height_cm: normalizeField(rawMF?.height_cm, DEFAULT_ASSET_CONFIG.measurements.fields.height_cm),
-          bust_cm: normalizeField(rawMF?.bust_cm, DEFAULT_ASSET_CONFIG.measurements.fields.bust_cm),
-          waist_cm: normalizeField(rawMF?.waist_cm, DEFAULT_ASSET_CONFIG.measurements.fields.waist_cm),
-          hips_cm: normalizeField(rawMF?.hips_cm, DEFAULT_ASSET_CONFIG.measurements.fields.hips_cm),
-          shoe_size: normalizeField(rawMF?.shoe_size, DEFAULT_ASSET_CONFIG.measurements.fields.shoe_size),
-          hair_color: normalizeField(rawMF?.hair_color, DEFAULT_ASSET_CONFIG.measurements.fields.hair_color),
-          eye_color: normalizeField(rawMF?.eye_color, DEFAULT_ASSET_CONFIG.measurements.fields.eye_color),
-        },
-      },
-      about: {
-        fields: {
-          phone: normalizeField(rawAF?.phone, DEFAULT_ASSET_CONFIG.about.fields.phone),
-          instagram: normalizeField(rawAF?.instagram, DEFAULT_ASSET_CONFIG.about.fields.instagram),
-          date_of_birth: normalizeField(rawAF?.date_of_birth, DEFAULT_ASSET_CONFIG.about.fields.date_of_birth),
-          gender: normalizeField(rawAF?.gender, DEFAULT_ASSET_CONFIG.about.fields.gender),
-        },
-      },
-      experience: { enabled: (r.experience as { enabled?: boolean })?.enabled ?? true },
-    };
-  }, [job?.asset_config]);
+  const config = useMemo(() => buildConfig(job?.asset_config), [job?.asset_config]);
 
   // Build dynamic steps
-  const steps = useMemo(() => {
-    if (isRegistration) {
-      return ["welcome", "about", "measurements_reg", "experience_reg", "portfolio_reg", "emergency", "payment", "code_of_conduct", "agreement"];
-    }
-    const s: string[] = ["welcome", "about"];
-    if (config.measurements.enabled) s.push("measurements");
-    if (config.digis.enabled) s.push("digis");
-    if (config.portfolio.enabled) s.push("portfolio");
-    if (config.self_tape.enabled) s.push("self_tape");
-    if (config.previous_work.enabled) s.push("previous_work");
-    if (config.experience.enabled) s.push("experience");
-    return s;
-  }, [config, isRegistration]);
+  const steps = useMemo(() => buildSteps(config, isRegistration), [config, isRegistration]);
 
   const TOTAL_STEPS = steps.length;
   const currentStepName = steps[step - 1];
@@ -472,72 +406,6 @@ export default function SubmissionForm() {
       });
   };
 
-  const canProceed = (name: string) => {
-    if (name === "welcome") return true;
-    if (name === "about") {
-      if (!form.first_name || !form.last_name || !form.email) return false;
-      if (isRegistration) {
-        if (!form.phone.trim() || !reg.address.trim() || !form.date_of_birth || !form.gender) return false;
-        return true;
-      }
-      const af = config.about.fields;
-      if (af.phone.enabled && af.phone.required && !form.phone.trim()) return false;
-      if (af.instagram.enabled && af.instagram.required && !form.instagram.trim()) return false;
-      if (af.date_of_birth.enabled && af.date_of_birth.required && !form.date_of_birth) return false;
-      if (af.gender.enabled && af.gender.required && !form.gender) return false;
-      return true;
-    }
-    if (name === "measurements") {
-      const mf = config.measurements.fields;
-      if (mf.height_cm.enabled && mf.height_cm.required && !form.height_cm) return false;
-      if (mf.bust_cm.enabled && mf.bust_cm.required && !form.bust_cm) return false;
-      if (mf.waist_cm.enabled && mf.waist_cm.required && !form.waist_cm) return false;
-      if (mf.hips_cm.enabled && mf.hips_cm.required && !form.hips_cm) return false;
-      if (mf.shoe_size.enabled && mf.shoe_size.required && !form.shoe_size.trim()) return false;
-      if (mf.hair_color.enabled && mf.hair_color.required && !form.hair_color.trim()) return false;
-      if (mf.eye_color.enabled && mf.eye_color.required && !form.eye_color.trim()) return false;
-      return true;
-    }
-    if (name === "digis") {
-      if (config.digis?.required) {
-        return (digiFiles.length + savedDigiUrls.length) >= (config.digis?.min || 1);
-      }
-      return true;
-    }
-    if (name === "portfolio") {
-      if (config.portfolio?.required) return portfolioFiles.length > 0;
-      return true;
-    }
-    if (name === "self_tape") {
-      if (config.self_tape?.required) return form.self_tape_url.trim().length > 0;
-      return true;
-    }
-    if (name === "previous_work") {
-      if (config.previous_work?.required) return form.previous_work.trim().length > 0;
-      return true;
-    }
-    if (name === "measurements_reg") {
-      return !!form.height_cm && !!form.hair_color.trim() && !!form.eye_color.trim() && !!form.shoe_size.trim();
-    }
-    if (name === "experience_reg") {
-      return true; // all optional
-    }
-    if (name === "emergency") {
-      return !!reg.emergency_contact_name.trim() && !!reg.emergency_contact_phone.trim() && !!reg.emergency_contact_relationship.trim();
-    }
-    if (name === "payment") {
-      return !!reg.bank_name.trim() && !!reg.bank_bsb.trim() && !!reg.bank_account.trim();
-    }
-    if (name === "code_of_conduct") {
-      return reg.code_of_conduct_agreed;
-    }
-    if (name === "agreement") {
-      return reg.agreement_signed && reg.agreement_signature.trim().length > 0;
-    }
-    return true;
-  };
-
-
   /** Leaving a size field: drop a typed "cm" and say if the number can't be right. */
   const measurementBlur = (key: string) => {
     const raw = (form as Record<string, string>)[key] ?? "";
@@ -547,119 +415,16 @@ export default function SubmissionForm() {
     if (problem) setFieldError(key, format(problem));
   };
 
-  // What's wrong with a step, field by field. Only things that can't be right:
-  // empty required fields and values that aren't an email, phone, date, size or link.
-  const validateStep = (name: string): Issues => {
-    const out: Issues = {};
-    const f = form as Record<string, string>;
-    if (name === "about") {
-      const af = config.about.fields;
-      if (!form.first_name.trim()) out.first_name = required("Enter your first name.");
-      if (!form.last_name.trim()) out.last_name = required("Enter your last name.");
-      if (!form.email.trim()) out.email = required("Enter your email address.");
-      else if (!isEmail(form.email)) out.email = format("Check your email address. It should look like name@example.com.");
-      if (isRegistration || af.phone.enabled) {
-        if (!form.phone.trim()) {
-          if (isRegistration || af.phone.required) out.phone = required("Enter your phone number.");
-        } else if (!isPhone(form.phone)) {
-          out.phone = format("Check your phone number, e.g. 0412 345 678.");
-        }
-      }
-      if (isRegistration && !reg.address.trim()) out.address = required("Enter your address.");
-      // Registration shows Instagram with a * but has never required it; that's left as it was.
-      if (!isRegistration && af.instagram.enabled && af.instagram.required && !normaliseInstagram(form.instagram)) {
-        out.instagram = required("Enter your Instagram handle.");
-      }
-      if (isRegistration || af.date_of_birth.enabled) {
-        if (!form.date_of_birth) {
-          if (isRegistration || af.date_of_birth.required) out.date_of_birth = required("Enter your date of birth.");
-        } else if (!isBirthDate(form.date_of_birth, todayIso())) {
-          out.date_of_birth = format("Check your date of birth.");
-        }
-      }
-      if ((isRegistration || (af.gender.enabled && af.gender.required)) && !form.gender) {
-        out.gender = required("Choose an option.");
-      }
-    }
-    if (name === "measurements") {
-      const mf = config.measurements.fields;
-      const sizes: [keyof typeof mf, string][] = [
-        ["height_cm", "Enter your height."],
-        ["bust_cm", "Enter your bust measurement."],
-        ["waist_cm", "Enter your waist measurement."],
-        ["hips_cm", "Enter your hip measurement."],
-      ];
-      for (const [key, missing] of sizes) {
-        if (!mf[key].enabled) continue;
-        const v = f[key].trim();
-        if (!v) {
-          if (mf[key].required) out[key] = required(missing);
-        } else {
-          const problem = measurementProblem(key, v);
-          if (problem) out[key] = format(problem);
-        }
-      }
-      if (mf.shoe_size.enabled) {
-        const v = form.shoe_size.trim();
-        if (!v) {
-          if (mf.shoe_size.required) out.shoe_size = required("Enter your shoe size.");
-        } else if (!isShoeSize(v)) {
-          out.shoe_size = format("Enter your shoe size as a number, e.g. 9 or 9.5.");
-        }
-      }
-      if (mf.hair_color.enabled && mf.hair_color.required && !form.hair_color.trim()) {
-        out.hair_color = required("Enter your hair colour.");
-      }
-      if (mf.eye_color.enabled && mf.eye_color.required && !form.eye_color.trim()) {
-        out.eye_color = required("Enter your eye colour.");
-      }
-    }
-    if (name === "digis" && config.digis?.required) {
-      const min = config.digis?.min || 1;
-      const need = min - (digiFiles.length + savedDigiUrls.length);
-      if (need > 0) {
-        out.digis = required(
-          need === min
-            ? `Add at least ${min} photo${min !== 1 ? "s" : ""}.`
-            : `Add ${need} more photo${need !== 1 ? "s" : ""}. We need at least ${min}.`
-        );
-      }
-    }
-    if (name === "portfolio" && config.portfolio?.required && portfolioFiles.length === 0) {
-      out.portfolio = required("Add at least one photo.");
-    }
-    if (name === "self_tape") {
-      const v = form.self_tape_url.trim();
-      if (!v) {
-        if (config.self_tape?.required) out.self_tape_url = required("Add a link to your self tape.");
-      } else if (!isLink(normaliseLink(v))) {
-        out.self_tape_url = format("That doesn't look like a link. Copy the full address from your browser or the app's Share button.");
-      }
-    }
-    if (name === "previous_work" && config.previous_work?.required && countLinkLines(form.previous_work) === 0) {
-      out.previous_work = required(
-        form.previous_work.trim()
-          ? "We couldn't find a link. Paste one link per line, e.g. https://youtu.be/..."
-          : "Add at least one link."
-      );
-    }
-    return out;
-  };
-
-  // Registration-only steps still use a step-level message (their fields are
-  // looked after separately).
-  const STEP_FALLBACK: Record<string, string> = {
-    code_of_conduct: "Tick the box to agree to the code of conduct.",
-    agreement: "Tick the box and type your full name to sign.",
-  };
-
-  /** null when the step is fine, otherwise what to show. */
-  const stepProblems = (name: string): { issues: Issues; message: string } | null => {
-    const issues = validateStep(name);
-    if (Object.keys(issues).length > 0) return { issues, message: "" };
-    if (!canProceed(name)) return { issues, message: STEP_FALLBACK[name] ?? "Fill in the fields marked * to continue." };
-    return null;
-  };
+  // Everything the step checks need, from the current answers and photos.
+  const checkContext = (): StepContext => ({
+    form,
+    reg,
+    config,
+    isRegistration,
+    digiCount: digiFiles.length + savedDigiUrls.length,
+    portfolioCount: portfolioFiles.length,
+  });
+  const stepProblems = (name: string) => stepProblemsWith(name, checkContext());
 
   const getButtonLabel = () => {
     if (step === TOTAL_STEPS) return submitting ? "Submitting..." : isRegistration ? "Submit registration" : "Submit application";
@@ -1004,8 +769,9 @@ export default function SubmissionForm() {
     setError("");
     setFieldErrors({});
     setPreviousWorkHint("");
+    setRestoredNote(null);
     setStep(next);
-  }, [setPreviousWorkHint]);
+  }, [setPreviousWorkHint, setRestoredNote]);
 
   useEffect(() => {
     if (shownStepRef.current === step) return;
@@ -1088,6 +854,29 @@ export default function SubmissionForm() {
     const prev = step - 1;
     changeStep(prev);
     if (prev === 1 && historyGuardRef.current) {
+      historyGuardRef.current = false;
+      ignorePopRef.current = true;
+      window.history.back();
+    }
+  };
+
+  // "Start over" from the welcome-back note: clear what's saved on this device.
+  const startOver = async () => {
+    const ok = await confirm({
+      title: "Start over?",
+      body: "This clears the answers saved on this device.",
+      confirmLabel: "Start over",
+      danger: true,
+    });
+    if (!ok) return;
+    localStorage.removeItem(draftKey);
+    hasDraftRef.current = false;
+    setForm(EMPTY_FORM);
+    setReg(EMPTY_REG);
+    setDigiFiles([]);
+    setPortfolioFiles([]);
+    changeStep(1);
+    if (historyGuardRef.current) {
       historyGuardRef.current = false;
       ignorePopRef.current = true;
       window.history.back();
@@ -1244,6 +1033,21 @@ export default function SubmissionForm() {
         <form noValidate onSubmit={onFormSubmit}>
         <fieldset disabled={submitting} className="m-0 min-w-0 border-0 p-0">
         <div key={step} ref={stepRef} className="animate-fade-in">
+        {restoredNote && (
+          <div role="status" className="mb-6 flex items-start justify-between gap-3 rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
+            <p>
+              Welcome back. We&apos;ve kept your answers{restoredNote.when ? ` from ${restoredNote.when}` : ""}.
+              {restoredNote.photos > 0 && " Photos aren't saved on this device, so you'll need to add them again."}
+            </p>
+            <button
+              type="button"
+              onClick={startOver}
+              className="-my-2 shrink-0 rounded-md px-1 py-2 text-sm font-medium text-nice-black underline underline-offset-2"
+            >
+              Start over
+            </button>
+          </div>
+        )}
         {step > 1 && (
           <p className="text-xs text-neutral-500 mb-2">
             Step {step} of {TOTAL_STEPS}
