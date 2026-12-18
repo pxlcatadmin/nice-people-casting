@@ -10,8 +10,29 @@ import { supabaseAdmin } from "@/lib/supabase-server";
  * 404; on "error" the page renders as normal and shows its own error state.
  */
 
-// The page waits for this before it is sent, so don't let a slow database hold it up.
-const TIMEOUT_MS = 3000;
+// The page waits for this before anything is sent, so a slow database never
+// holds it up for longer than this: past it, the page loads as normal.
+const TIMEOUT_MS = 1500;
+
+// An unknown casting link is rendered twice (the page, then the 404 page) and
+// React's cache() doesn't carry over between the two. Keep each answer for a
+// few seconds so the 404 doesn't wait on the database again, and neither does
+// a preview bot fetching the image straight after the page. Failed lookups
+// aren't kept, so the next visit tries again.
+const RECENT_MS = 5000;
+const recent = new Map<string, Promise<{ kind: string }>>();
+
+function shared<T extends { kind: string }>(key: string, run: () => Promise<T>): Promise<T> {
+  const hit = recent.get(key);
+  if (hit) return hit as Promise<T>;
+  const pending = run();
+  recent.set(key, pending);
+  const forget = () => {
+    if (recent.get(key) === pending) recent.delete(key);
+  };
+  pending.then((r) => (r.kind === "error" ? forget() : setTimeout(forget, RECENT_MS)), forget);
+  return pending;
+}
 
 export interface JobMeta {
   title: string;
@@ -28,7 +49,9 @@ export type JobLookup =
   | { kind: "error" };
 
 /** One query per request: the layout, its metadata and the page share it. */
-export const lookupJob = cache(async (slug: string): Promise<JobLookup> => {
+export const lookupJob = cache((slug: string) => shared(`job:${slug}`, () => fetchJob(slug)));
+
+async function fetchJob(slug: string): Promise<JobLookup> {
   try {
     const { data, error } = await supabaseAdmin
       .from("jobs")
@@ -52,7 +75,7 @@ export const lookupJob = cache(async (slug: string): Promise<JobLookup> => {
   } catch {
     return { kind: "error" };
   }
-});
+}
 
 export type ShortlistLookup =
   | { kind: "active"; jobTitle: string }
@@ -64,7 +87,11 @@ export type ShortlistLookup =
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Same rules as /api/shortlist/[token]: switched off first, then expired. */
-export const lookupShortlist = cache(async (token: string): Promise<ShortlistLookup> => {
+export const lookupShortlist = cache((token: string) =>
+  shared(`shortlist:${token}`, () => fetchShortlist(token))
+);
+
+async function fetchShortlist(token: string): Promise<ShortlistLookup> {
   // Tokens are UUIDs; anything else can't match a link.
   if (!UUID.test(token)) return { kind: "missing" };
   try {
@@ -85,7 +112,7 @@ export const lookupShortlist = cache(async (token: string): Promise<ShortlistLoo
   } catch {
     return { kind: "error" };
   }
-});
+}
 
 /** "20 Jan 2027", the way the castings board writes shoot dates. */
 export function formatShootDate(date: string | null): string | null {
