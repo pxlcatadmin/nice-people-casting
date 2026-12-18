@@ -104,13 +104,36 @@ type SavedDraft = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AutofillProfile = Record<string, any>;
 
+// Bank and tax numbers are never written to the device: a half-finished
+// registration on a shared or borrowed phone mustn't leave them behind.
+const PRIVATE_REG_FIELDS = ["abn", "tfn", "bank_bsb", "bank_account"] as const;
+// Saved answers older than this are thrown away rather than offered back.
+const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function withoutPrivateFields(reg: Partial<RegState> | undefined) {
+  if (!reg) return reg;
+  const copy: Partial<RegState> = { ...reg };
+  for (const key of PRIVATE_REG_FIELDS) delete copy[key];
+  return copy;
+}
+
 /** Progress saved on this device, and details from a Google sign-in, if any. */
 function readSavedProgress(slug: string): { draft: SavedDraft | null; autofill: AutofillProfile | null } {
   let draft: SavedDraft | null = null;
   let autofill: AutofillProfile | null = null;
   try {
     const saved = localStorage.getItem(`np_draft_${slug}`);
-    if (saved) draft = JSON.parse(saved);
+    if (saved) {
+      draft = JSON.parse(saved) as SavedDraft;
+      const savedAt = draft.savedAt ? new Date(draft.savedAt).getTime() : NaN;
+      if (Number.isFinite(savedAt) && Date.now() - savedAt > DRAFT_MAX_AGE_MS) {
+        localStorage.removeItem(`np_draft_${slug}`);
+        draft = null;
+      } else if (draft.reg) {
+        // Drafts saved before this change may still hold bank details: drop them.
+        draft = { ...draft, reg: withoutPrivateFields(draft.reg) };
+      }
+    }
   } catch {
     localStorage.removeItem(`np_draft_${slug}`);
   }
@@ -220,7 +243,9 @@ export default function SubmissionForm() {
   const restoredRef = useRef(false);
   const hasDraftRef = useRef(false);
   const [restoredNote, setRestoredNote] = useState<
-    { kind: "draft"; when: string; photos: number } | { kind: "profile"; found: boolean; photos: number } | null
+    | { kind: "draft"; when: string; photos: number; bank: boolean }
+    | { kind: "profile"; found: boolean; photos: number }
+    | null
   >(null);
   // When this device last sent an application for this casting (castings only).
   const [appliedOn, setAppliedOn] = useState<string | null>(null);
@@ -300,7 +325,12 @@ export default function SubmissionForm() {
     if (autofill) {
       setRestoredNote({ kind: "profile", found: Boolean(autofill.first_name), photos: saved.length });
     } else if (draft && (target > 1 || nextForm.first_name)) {
-      setRestoredNote({ kind: "draft", when: whenSaved(draft.savedAt), photos: draft.photoCount ?? 0 });
+      setRestoredNote({
+        kind: "draft",
+        when: whenSaved(draft.savedAt),
+        photos: draft.photoCount ?? 0,
+        bank: stepList[target - 1] === "payment",
+      });
     }
   }, [slug]);
 
@@ -381,7 +411,7 @@ export default function SubmissionForm() {
     if (step <= 1 && !form.first_name && !hasDraftRef.current) return;
     // Photos can't be kept on the device, but the count lets us say so on return.
     const photoCount = digiFiles.length + portfolioFiles.length;
-    const draft = { form, reg, step, photoCount, savedAt: new Date().toISOString() };
+    const draft = { form, reg: withoutPrivateFields(reg), step, photoCount, savedAt: new Date().toISOString() };
     localStorage.setItem(draftKey, JSON.stringify(draft));
   }, [form, reg, step, submitted, draftKey, digiFiles.length, portfolioFiles.length]);
 
@@ -1171,6 +1201,7 @@ export default function SubmissionForm() {
             <p>
               Welcome back. We&apos;ve kept your answers{restoredNote.when ? ` from ${restoredNote.when}` : ""}.
               {restoredNote.photos > 0 && " Photos aren't saved on this device, so you'll need to add them again."}
+              {restoredNote.bank && " We don't keep bank or tax details on this device, so please enter them again."}
             </p>
             <button
               type="button"
@@ -2104,6 +2135,7 @@ export default function SubmissionForm() {
 
             <Input
               label="TFN"
+              mask
               name="tfn"
               inputMode="numeric"
               autoComplete="off"
@@ -2133,6 +2165,7 @@ export default function SubmissionForm() {
                 <div className="grid grid-cols-2 gap-3 items-start">
                   <Input
                     label="BSB"
+                    mask
                     name="bank_bsb"
                     inputMode="numeric"
                     autoComplete="off"
@@ -2147,6 +2180,7 @@ export default function SubmissionForm() {
                   />
                   <Input
                     label="Account number"
+                    mask
                     name="bank_account"
                     inputMode="numeric"
                     autoComplete="off"
