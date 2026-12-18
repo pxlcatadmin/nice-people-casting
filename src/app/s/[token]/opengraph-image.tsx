@@ -4,6 +4,8 @@ import { clip, lookupShortlist } from "../../_meta/lookups";
 export const alt = "Casting shortlist from Nice People";
 export const size = OG_SIZE;
 export const contentType = "image/png";
+// Redrawn at most once a minute, so an expired or switched-off link updates.
+export const revalidate = 60;
 
 // Never shows talent names or the client's name, only the casting.
 export default async function OGImage({

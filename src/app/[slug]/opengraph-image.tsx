@@ -4,6 +4,8 @@ import { clip, formatShootDate, lookupJob } from "../_meta/lookups";
 export const alt = "Casting at Nice People";
 export const size = OG_SIZE;
 export const contentType = "image/png";
+// Redrawn at most once a minute, so a renamed or closed casting updates.
+export const revalidate = 60;
 
 export default async function OGImage({
   params,

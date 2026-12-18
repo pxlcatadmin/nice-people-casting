@@ -5,6 +5,11 @@ import { NO_INDEX, OPEN_GRAPH_BASE } from "../_meta/site";
 
 type Props = { params: Promise<{ slug: string }> };
 
+// Each casting link is rendered on its first visit and then reused for up to a
+// minute (like /castings), so the lookup below doesn't add a database round trip
+// to every visit, and a closed or renamed casting shows within a minute.
+export const revalidate = 60;
+
 /**
  * Tab title and link preview for a casting or registration link, and a real
  * 404 for links that don't exist. The page itself is a client component.

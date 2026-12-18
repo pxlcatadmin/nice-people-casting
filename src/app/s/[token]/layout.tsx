@@ -4,6 +4,9 @@ import { NO_INDEX, OPEN_GRAPH_BASE } from "../../_meta/site";
 
 type Props = { params: Promise<{ token: string }> };
 
+// Reused for up to a minute, so an expired or switched-off link shows within a minute.
+export const revalidate = 60;
+
 /**
  * Tab title and link preview for a client shortlist. Never search-indexed, and
  * never shows talent names or the client's name. The page shows its own
