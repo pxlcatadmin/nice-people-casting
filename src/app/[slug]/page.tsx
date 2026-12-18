@@ -1497,12 +1497,12 @@ export default function SubmissionForm() {
               <h2 className="text-xl font-semibold mb-1">Digitals</h2>
               <p className="text-neutral-500 text-sm">
                 Digitals (or &quot;digis&quot;) are simple, unedited photos that show what you
-                actually look like. Think of them as your raw reference photos — no
+                actually look like. Think of them as your raw reference photos: no
                 filters, no heavy makeup, no fancy lighting.
               </p>
               <div className="mt-3 p-3 bg-nice-gray rounded-lg">
-                <p className="text-xs text-gray-500 font-medium mb-1.5">What we need:</p>
-                <ul className="text-xs text-gray-500 space-y-1">
+                <p className="text-xs text-neutral-600 font-medium mb-1.5">What we need:</p>
+                <ul className="text-xs text-neutral-600 space-y-1">
                   <li>• A clear headshot (face straight on)</li>
                   <li>• A full body shot (head to toe)</li>
                   <li>• A profile shot (side on)</li>
@@ -1539,8 +1539,8 @@ export default function SubmissionForm() {
                 camera in a professional setting.
               </p>
               <div className="mt-3 p-3 bg-nice-gray rounded-lg">
-                <p className="text-xs text-gray-500 font-medium mb-1.5">Good examples:</p>
-                <ul className="text-xs text-gray-500 space-y-1">
+                <p className="text-xs text-neutral-600 font-medium mb-1.5">Good examples:</p>
+                <ul className="text-xs text-neutral-600 space-y-1">
                   <li>• Photos from professional or creative shoots</li>
                   <li>• Campaign or editorial work</li>
                   <li>• Behind-the-scenes or test shoots</li>
@@ -1549,7 +1549,7 @@ export default function SubmissionForm() {
                 <p className="text-xs text-neutral-500 mt-2">
                   {config.portfolio?.required
                     ? "At least 1 photo required."
-                    : "Don\u0027t have any yet? No worries — skip this step. Your digitals are what matter most."}
+                    : "Don\u0027t have any yet? That\u0027s fine, skip this step. Your digitals are what matter most."}
                 </p>
               </div>
             </div>
@@ -1663,10 +1663,10 @@ export default function SubmissionForm() {
                 or any shareable link works.
               </p>
               <div className="mt-3 p-3 bg-nice-gray rounded-lg">
-                <p className="text-xs text-gray-500 font-medium mb-1.5">What to include:</p>
-                <ol className="text-xs text-gray-500 space-y-1 list-decimal list-inside">
-                  <li>Introduce yourself — your name, age, and where you&apos;re based.</li>
-                  <li>Tell us about your experience — any shoots, ads, or brands you&apos;ve worked with.</li>
+                <p className="text-xs text-neutral-600 font-medium mb-1.5">What to include:</p>
+                <ol className="text-xs text-neutral-600 space-y-1 list-decimal list-inside">
+                  <li>Introduce yourself: your name, age, and where you&apos;re based.</li>
+                  <li>Tell us about your experience: any shoots, ads, or brands you&apos;ve worked with.</li>
                   <li>If you&apos;re newer to it, just tell us a bit about yourself and why you&apos;re keen.</li>
                 </ol>
                 <p className="text-xs text-neutral-500 mt-2">
@@ -1704,12 +1704,12 @@ export default function SubmissionForm() {
             <div>
               <h2 className="text-xl font-semibold mb-1">Previous work</h2>
               <p className="text-neutral-500 text-sm">
-                Share links to any previous work that&apos;s similar — UGC,
-                brand work, anything that shows your style.
+                Share links to similar work you&apos;ve done, like UGC or brand
+                work. Anything that shows your style.
               </p>
               <p className="text-xs text-neutral-500 mt-2">
-                One link per line. YouTube, TikTok, Instagram, Drive, Vimeo
-                — anything shareable works.
+                One link per line. YouTube, TikTok, Instagram, Drive, Vimeo or
+                any link you can share.
               </p>
             </div>
 
@@ -1752,7 +1752,7 @@ export default function SubmissionForm() {
             <div>
               <h2 className="text-xl font-semibold mb-1">Experience</h2>
               <p className="text-neutral-500 text-sm">
-                No experience needed — we just want to know where you&apos;re
+                No experience needed. We just want to know where you&apos;re
                 at.
               </p>
             </div>
