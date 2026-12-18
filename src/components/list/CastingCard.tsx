@@ -138,7 +138,7 @@ export function CastingCard({
           },
         ]),
     "divider",
-    { label: "Delete", onSelect: onDelete, danger: true },
+    { label: "Delete…", onSelect: onDelete, danger: true },
   ];
 
   // Closed castings step back a little; their controls stay full strength.

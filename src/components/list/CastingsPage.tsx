@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/ui/UIProvider";
 import { CastingCard } from "./CastingCard";
 import { LoginForm } from "./LoginForm";
+import { DeleteCastingModal } from "./DeleteCastingModal";
 import { EditCastingModal, NewCastingModal, emptyDraft, type CastingDraft } from "./CastingFormModal";
 import { publicLink, submissionCount, type ListJob, type SortKey } from "./types";
 
@@ -76,7 +77,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [newOpen, setNewOpen] = useState(false);
   const [draft, setDraft] = useState<CastingDraft>(emptyDraft);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [deletingJob, setDeletingJob] = useState<Job | null>(null);
   const [linkFor, setLinkFor] = useState<Job | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -133,19 +134,6 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const signOut = () => {
     cachedJobs = null;
     setPhase("signed-out");
-  };
-
-  const deleteJob = async (id: string) => {
-    const res = await fetch("/api/admin/jobs", {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
-
-    if (res.ok) {
-      setDeleteConfirm(null);
-      fetchJobs();
-    }
   };
 
   /** Change jobs in the list (and the cache used when coming back). */
@@ -308,30 +296,30 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
           />
         )}
 
-        {/* Delete Confirmation Modal */}
-        {deleteConfirm && (
-          <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 px-6">
-            <div className="bg-white rounded-2xl p-6 w-full max-w-sm space-y-4">
-              <h2 className="text-lg font-semibold">Delete callout?</h2>
-              <p className="text-sm text-gray-500">
-                This will permanently delete the callout and all its submissions. This can&apos;t be undone.
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setDeleteConfirm(null)}
-                  className="px-6 py-2.5 rounded-full border border-nice-border text-sm font-medium hover:border-gray-400 transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => deleteJob(deleteConfirm)}
-                  className="flex-1 py-2.5 rounded-full bg-red-600 text-white text-sm font-medium hover:bg-red-700 transition-colors"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          </div>
+        {deletingJob && (
+          <DeleteCastingModal
+            key={deletingJob.id}
+            job={deletingJob}
+            onClose={() => setDeletingJob(null)}
+            onSignedOut={signOut}
+            onCloseInstead={() => {
+              const job = deletingJob;
+              setDeletingJob(null);
+              setStatus(job, "closed");
+            }}
+            onDeleted={() => {
+              const job = deletingJob;
+              setDeletingJob(null);
+              updateJobs((prev) => prev.filter((j) => j.id !== job.id));
+              toast(`Deleted “${job.title}”`);
+            }}
+            onGone={() => {
+              const job = deletingJob;
+              setDeletingJob(null);
+              updateJobs((prev) => prev.filter((j) => j.id !== job.id));
+              toast(`“${job.title}” was already deleted.`);
+            }}
+          />
         )}
 
         {linkFor && <LinkModal job={linkFor} onClose={() => setLinkFor(null)} />}
@@ -357,7 +345,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                   onSetStatus={(status) => setStatus(job, status)}
                   onSetVisibility={(visibility) => setVisibility(job, visibility)}
                   onEdit={() => setEditingJob(job)}
-                  onDelete={() => setDeleteConfirm(job.id)}
+                  onDelete={() => setDeletingJob(job)}
                 />
               ))}
             </div>
