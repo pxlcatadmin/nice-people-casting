@@ -3,6 +3,7 @@ import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { Resend } from "resend";
 import { EMAIL_SIGNATURE } from "@/lib/email-signature";
 import { generateAgreementPdf } from "@/lib/generate-agreement-pdf";
+import { buildWelcomeEmail, buildTeamCopyEmail, WELCOME_SUBJECT } from "@/lib/welcome-email";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -253,8 +254,12 @@ export async function POST(request: NextRequest) {
 
     // Registration welcome email with signed agreement PDF
     if (isRegistration && body.email && body.registration_data) {
+      // The signed agreement is a nice-to-have on this email: if making or
+      // storing the PDF fails, the welcome (and the team's WhatsApp notice)
+      // still goes out, just without the attachment.
+      let pdfBuffer: Buffer | null = null;
       try {
-        const pdfBuffer = generateAgreementPdf({
+        pdfBuffer = generateAgreementPdf({
           performerName: name,
           signedAt: body.registration_data.agreement_signed_at || new Date().toISOString(),
           signature: body.registration_data.agreement_signature || name,
@@ -273,47 +278,60 @@ export async function POST(request: NextRequest) {
           .from("submissions")
           .update({ registration_data: { ...body.registration_data, agreement_pdf_url: pdfUrl } })
           .eq("id", submission?.id);
+      } catch (pdfError) {
+        console.error("[agreement] PDF step failed, sending welcome without it:", pdfError);
+      }
 
+      const welcomeHtml = buildWelcomeEmail(body.first_name);
+      let welcomeSent = false;
+      try {
         const { error: welcomeError } = await resend.emails.send({
           from: EMAIL_FROM,
           to: body.email,
-          subject: "Welcome to Nice People",
-          attachments: [
-            {
-              filename: `Nice People - Talent Agreement - ${name}.pdf`,
-              content: pdfBuffer.toString("base64"),
-            },
-          ],
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 500px; margin: 0 auto; padding: 40px 20px;">
-              <p style="font-size: 16px; color: #333;">Hey ${body.first_name || "there"},</p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                Welcome to Nice People - we're really excited to have you on board.
-              </p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                Here's what happens next: our team will get you set up in our system, add you to the website and share your profile on our Instagram. We'd recommend adding <strong>@nicepeopleau</strong> to your bio - talent with agency tags tend to get booked more frequently.
-              </p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                One of our agents will reach out shortly to set up a WhatsApp group chat with you. This is your direct line to us - it's where we'll send you casting opportunities, confirm bookings, and handle any day-to-day comms.
-              </p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                Please make sure you have WhatsApp downloaded on your phone and a number registered - <a href="https://www.whatsapp.com/download" style="color: #333; font-weight: 600;">download here</a>.
-              </p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                Your signed talent agreement is attached to this email for your records.
-              </p>
-              <p style="font-size: 15px; color: #555; line-height: 1.6;">
-                Looking forward to working with you.
-              </p>
-              ${EMAIL_SIGNATURE}
-            </div>
-          `,
+          replyTo: ADMIN_EMAIL,
+          subject: WELCOME_SUBJECT,
+          attachments: pdfBuffer
+            ? [
+                {
+                  filename: `Nice People - Talent Agreement - ${name}.pdf`,
+                  content: pdfBuffer.toString("base64"),
+                },
+              ]
+            : undefined,
+          html: welcomeHtml,
         });
         if (welcomeError) {
           console.error("[email] Welcome email REJECTED by Resend:", JSON.stringify(welcomeError));
+        } else {
+          welcomeSent = true;
         }
       } catch (emailError) {
         console.error("[email] Welcome email threw:", emailError);
+      }
+
+      // Team copy, so someone sets up the talent's WhatsApp group. Sent as
+      // its own email (not a bcc) so a problem with the team inbox can never
+      // stop the talent getting theirs, and sent even if theirs failed.
+      try {
+        const { error: copyError } = await resend.emails.send({
+          from: EMAIL_FROM,
+          to: ADMIN_EMAIL,
+          replyTo: body.email,
+          subject: `WhatsApp group needed: ${name} (copy of welcome email)`,
+          html: buildTeamCopyEmail({
+            name,
+            email: body.email,
+            phone: body.phone,
+            instagram: body.instagram,
+            welcomeHtml,
+            welcomeSent,
+          }),
+        });
+        if (copyError) {
+          console.error("[email] Team copy of welcome email REJECTED by Resend:", JSON.stringify(copyError));
+        }
+      } catch (copyErr) {
+        console.error("[email] Team copy of welcome email threw:", copyErr);
       }
     }
     // Casting applicant thank-you email — sent to every applicant who gave
