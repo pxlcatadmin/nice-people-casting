@@ -30,7 +30,7 @@ export default async function OGImage({
     case "off":
       return ogCard({
         subtitle: "Casting shortlist",
-        pill: { label: "Link no longer active", tone: "soft" },
+        pill: { label: "Link switched off", tone: "soft" },
       });
     case "missing":
       return ogCard({
