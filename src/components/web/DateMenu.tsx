@@ -239,12 +239,16 @@ function DateOptions({
   sheet?: boolean;
 }) {
   const [custom, setCustom] = useState(value || today());
+  const [problem, setProblem] = useState("");
   const inputId = useId();
+  const problemId = useId();
   const max = today();
 
+  // Nothing is saved when the date can't be right, and it says why.
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(custom) || custom > max) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(custom)) return setProblem("Pick a full date first.");
+    if (custom > max) return setProblem("That date hasn't happened yet.");
     onPick(custom);
   };
 
@@ -266,7 +270,8 @@ function DateOptions({
           {w.label}
         </button>
       ))}
-      <form onSubmit={submit} className={`mt-1 flex items-center gap-2 border-t border-neutral-100 px-3 ${sheet ? "pt-3 pb-1" : "pt-2 pb-1.5"}`}>
+      {/* noValidate: the browser's own bubble shows in some browsers and not others; ours always does */}
+      <form noValidate onSubmit={submit} className={`mt-1 flex items-center gap-2 border-t border-neutral-100 px-3 ${sheet ? "pt-3 pb-1" : "pt-2 pb-1.5"}`}>
         <label htmlFor={inputId} className="shrink-0 text-[13px] text-neutral-600">
           On
         </label>
@@ -276,14 +281,22 @@ function DateOptions({
           type="date"
           max={max}
           value={custom}
-          onChange={(e) => setCustom(e.target.value)}
+          onChange={(e) => {
+            setCustom(e.target.value);
+            setProblem("");
+          }}
           enterKeyHint="done"
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? problemId : undefined}
           className="field field-sm min-w-0 flex-1 px-2"
         />
         <button type="submit" data-option className="btn btn-secondary btn-sm shrink-0">
           Set
         </button>
       </form>
+      <p id={problemId} role="alert" className={`px-3 text-xs text-red-600 ${problem ? "pb-1.5" : ""}`}>
+        {problem}
+      </p>
       {value && (
         <button
           type="button"
