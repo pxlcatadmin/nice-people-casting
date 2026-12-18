@@ -130,6 +130,17 @@ export function CastingCard({
   const shootPast = job.shoot_date ? isPastDate(job.shoot_date) : false;
   const stats = job.stats;
 
+  // Registrations are signed, not applied for, so they're worded that way.
+  const words = isReg
+    ? { close: "Close signing", reopen: "Reopen signing", openHint: "Can be signed", closedHint: "Can't be signed", what: "can be signed" }
+    : {
+        close: "Close applications",
+        reopen: "Reopen applications",
+        openHint: "Taking applications",
+        closedHint: "Not taking any",
+        what: "takes applications",
+      };
+
   const menuItems: MenuItem[] = [
     { label: "Edit", onSelect: onEdit },
     ...(isReg ? [] : [{ label: "Duplicate", onSelect: onDuplicate }]),
@@ -140,7 +151,7 @@ export function CastingCard({
       onSelect: () => window.open(`/${job.slug}`, "_blank", "noopener,noreferrer"),
     },
     "divider",
-    { label: open ? "Close applications" : "Reopen applications", onSelect: () => onSetStatus(open ? "closed" : "open") },
+    { label: open ? words.close : words.reopen, onSelect: () => onSetStatus(open ? "closed" : "open") },
     ...(isReg
       ? []
       : [
@@ -256,16 +267,16 @@ export function CastingCard({
         </button>
         <Menu
           align="start"
-          label={`Applications for ${job.title}`}
+          label={`${isReg ? "Signing" : "Applications"} for ${job.title}`}
           items={[
-            { label: choice("Open", open), hint: "Taking applications", onSelect: () => !open && onSetStatus("open") },
-            { label: choice("Closed", !open), hint: "Not taking any", onSelect: () => open && onSetStatus("closed") },
+            { label: choice("Open", open), hint: words.openHint, onSelect: () => !open && onSetStatus("open") },
+            { label: choice("Closed", !open), hint: words.closedHint, onSelect: () => open && onSetStatus("closed") },
           ]}
           trigger={(props) => (
             <SettingButton
               props={props}
               dot={open ? "bg-green-600" : "bg-neutral-400"}
-              label={`${open ? "Open" : "Closed"}. Change whether ${job.title} takes applications`}
+              label={`${open ? "Open" : "Closed"}. Change whether ${job.title} ${words.what}`}
             >
               {open ? "Open" : "Closed"}
             </SettingButton>

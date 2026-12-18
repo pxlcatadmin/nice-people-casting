@@ -754,7 +754,7 @@ function LinkField({
         />
       </div>
       <p id={`${id}-help`} className={`mt-1.5 text-[13px] ${error ? "error-text" : "hint"}`}>
-        {error || "Lowercase letters, numbers and dashes. You can't change it after you create the casting."}
+        {error || "Lowercase letters, numbers and dashes. You can't change it after you create it."}
       </p>
     </div>
   );
