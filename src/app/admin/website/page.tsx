@@ -225,6 +225,8 @@ export default function WebsitePage() {
   // closed deliberately. Opening one used to close the last, which made
   // comparing two people or uploading to both impossible.
   const [open, setOpen] = useState<Set<string>>(new Set());
+  /** Signings hidden on this visit, so showing one again can put it straight back. */
+  const hiddenHere = useRef(new Map<string, { signing: NewSigning; at: number }>());
   /** People being moved and signings being added, each shown busy on its own row. */
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const markBusy = (id: string, on: boolean) =>
@@ -782,18 +784,39 @@ export default function WebsitePage() {
     reloadWhenIdle(true);
   };
 
-  /** Stop offering a signing (already on the site under another name, or not going ahead). */
+  /**
+   * Stop offering a signing (already on the site under another name, or not
+   * going ahead). It goes at once, with an Undo that brings it straight back.
+   */
   const dismissSigning = async (n: NewSigning) => {
-    setNewSignings((cur) => cur.filter((x) => x.id !== n.id)); // gone immediately
-    const r = await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.` });
-    if (!r.ok) return;
-    reloadWhenIdle(true);
+    const at = newSignings.findIndex((x) => x.id === n.id);
+    hiddenHere.current.set(n.name.trim().toLowerCase(), { signing: n, at });
+    setNewSignings((cur) => cur.filter((x) => x.id !== n.id));
+    applyLocal((m) => ({ ...m, dismissed: [...(m.dismissed || []).filter((d) => d !== n.name), n.name] }));
     toast(`${n.name} hidden`, { action: { label: "Undo", onClick: () => void showSigning(n.name) } });
+    await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.` });
+    reloadWhenIdle(true); // saved or not, the list then shows what's really there
   };
 
+  /**
+   * Offer a hidden signing again. One hidden on this visit is back in its place
+   * at once; one hidden earlier stays under Hidden until the reload brings it.
+   */
   const showSigning = async (name: string) => {
-    const r = await save({ undismiss: name }, { failed: `Couldn't show ${name} again.` });
-    if (r.ok) reloadWhenIdle(true);
+    const key = name.trim().toLowerCase();
+    const back = hiddenHere.current.get(key);
+    hiddenHere.current.delete(key);
+    if (back) {
+      applyLocal((m) => ({ ...m, dismissed: (m.dismissed || []).filter((d) => d.trim().toLowerCase() !== key) }));
+      setNewSignings((cur) => {
+        if (cur.some((x) => x.id === back.signing.id)) return cur;
+        const next = [...cur];
+        next.splice(back.at < 0 ? next.length : Math.min(back.at, next.length), 0, back.signing);
+        return next;
+      });
+    }
+    await save({ undismiss: name }, { failed: `Couldn't show ${name} again.` });
+    reloadWhenIdle(true);
   };
 
   /** Put someone at a given place on the board (0 is first). */
