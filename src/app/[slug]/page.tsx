@@ -1045,7 +1045,20 @@ export default function SubmissionForm() {
     liveRef.current = { step, submitting, submitted };
   }, [step, submitting, submitted]);
 
-  const formIsOpen = !!job && !jobError && !submitted;
+  // A used registration link shows "You're already registered" first. The form
+  // behind it isn't open yet, even if a saved draft put it on a later step, so
+  // Back must leave that page straight away.
+  const showRegistered = isRegistration && !!job?.registered_at && !submitted && !registerAgain;
+  const formIsOpen = !!job && !jobError && !submitted && !showRegistered;
+
+  /** Drops the extra history entry (if there is one) without stepping back. */
+  const dropHistoryGuard = useCallback(() => {
+    if (!historyGuardRef.current) return;
+    historyGuardRef.current = false;
+    ignorePopRef.current = true;
+    window.history.back();
+  }, []);
+
   useEffect(() => {
     if (!formIsOpen) return;
     if (step > 1 && !historyGuardRef.current) {
@@ -1083,21 +1096,13 @@ export default function SubmissionForm() {
       window.scrollTo({ top: 0 });
       document.getElementById("main")?.focus({ preventScroll: true });
     }
-    if (submitted && historyGuardRef.current) {
-      historyGuardRef.current = false;
-      ignorePopRef.current = true;
-      window.history.back();
-    }
-  }, [submitted]);
+    if (submitted) dropHistoryGuard();
+  }, [submitted, dropHistoryGuard]);
 
   const goBack = () => {
     const prev = step - 1;
     changeStep(prev);
-    if (prev === 1 && historyGuardRef.current) {
-      historyGuardRef.current = false;
-      ignorePopRef.current = true;
-      window.history.back();
-    }
+    if (prev === 1) dropHistoryGuard();
   };
 
   // "Start over" from the welcome-back note: clear what's saved on this device.
@@ -1116,11 +1121,7 @@ export default function SubmissionForm() {
     setDigiFiles([]);
     setPortfolioFiles([]);
     changeStep(1);
-    if (historyGuardRef.current) {
-      historyGuardRef.current = false;
-      ignorePopRef.current = true;
-      window.history.back();
-    }
+    dropHistoryGuard();
   };
 
   // "Not you?": sign out of Google on this device and clear the form, so
@@ -1145,6 +1146,8 @@ export default function SubmissionForm() {
     setDigiFiles([]);
     setPortfolioFiles([]);
     changeStep(1);
+    // Back to the welcome step: Back should now leave the form, not do nothing.
+    dropHistoryGuard();
     toast("Signed out. The form is empty again.");
   };
 
@@ -1285,7 +1288,7 @@ export default function SubmissionForm() {
     </div>
   );
 
-  if (isRegistration && job.registered_at && !submitted && !registerAgain) {
+  if (showRegistered && job.registered_at) {
     const signedOn = new Date(job.registered_at).toLocaleDateString("en-AU", {
       day: "numeric",
       month: "long",
