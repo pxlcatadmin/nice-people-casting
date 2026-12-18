@@ -444,9 +444,12 @@ function ClientLookbook() {
       const after = afterPicksEntry.current;
       afterPicksEntry.current = null;
       syncPicks.current();
-      // Not until the browser has put back the page's scroll for this entry
-      // (straight after this event), or it would undo going to the top.
-      if (after?.length) setTimeout(() => after.forEach((then) => then()));
+      // Not until the browser has put back the page's scroll for this entry,
+      // or it would undo going to the top. It does that at the page's next
+      // layout, so wait for the frame after next.
+      if (after?.length) {
+        requestAnimationFrame(() => requestAnimationFrame(() => after.forEach((then) => then())));
+      }
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
