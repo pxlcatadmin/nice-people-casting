@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { Menu } from "@/components/ui/Menu";
 import { Spinner } from "@/components/ui/Spinner";
+import { useToastOffset } from "@/components/ui/useToastOffset";
 import { StarIcon } from "./StatusControls";
 import type { Status } from "./model";
 
@@ -36,10 +38,14 @@ export function PhoneReviewBar({
 }) {
   const shortlisted = status === "shortlisted";
   const mark = (s: Status) => (status === s ? <span aria-hidden="true">✓</span> : null);
+  // Toasts sit above this bar while it's on screen.
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  useToastOffset(bar);
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 border-t border-nice-border bg-white/95 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 backdrop-blur lg:hidden">
-      {/* Lift the shared toasts above this bar while it's on screen. */}
-      <style>{`section[aria-label="Notifications"]{bottom:calc(4.75rem + env(safe-area-inset-bottom))}`}</style>
+    <div
+      ref={setBar}
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-nice-border bg-white/95 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 backdrop-blur lg:hidden"
+    >
       <div className="mx-auto flex max-w-xl items-center gap-2">
         <button type="button" onClick={onPrev} disabled={!hasPrev} aria-label="Previous person" className="btn btn-secondary size-11 shrink-0 p-0 disabled:opacity-30">
           <Chevron dir="left" />

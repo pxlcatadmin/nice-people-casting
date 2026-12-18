@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { Menu } from "@/components/ui/Menu";
 import { Spinner } from "@/components/ui/Spinner";
+import { useToastOffset } from "@/components/ui/useToastOffset";
 import type { Status } from "./model";
 
 /**
@@ -26,14 +28,16 @@ export function BulkBar({
   onExport: () => void;
 }) {
   const btn = "btn btn-ghost btn-sm h-9 px-3 max-sm:h-11";
+  // Toasts sit above the bar while it's showing.
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  useToastOffset(bar);
   return (
     <div
+      ref={setBar}
       role="region"
       aria-label="Selected applicants"
       className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-fit items-center gap-1 rounded-2xl border border-nice-border bg-white p-1.5 pl-4 shadow-lg sm:inset-x-6"
     >
-      {/* Lift toasts above the bar while it's showing. */}
-      <style>{`section[aria-label="Notifications"]{bottom:calc(5rem + env(safe-area-inset-bottom))}`}</style>
       <p className="mr-1 whitespace-nowrap text-sm font-medium tabular-nums" aria-live="polite">
         {busy ? <Spinner className="mr-1.5 inline-block align-[-2px]" /> : null}
         {count} selected

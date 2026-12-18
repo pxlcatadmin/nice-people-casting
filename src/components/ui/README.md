@@ -127,6 +127,19 @@ Bottom centre, black pill, at most 3. Default 3.5s, 6s with an action. Click to 
 Hovering, or keyboard focus on its button, holds it open; Escape closes it and focus goes
 back where it was. Screen readers hear each toast once.
 
+`toast()` returns an id, so a page can take a toast back: `toast.dismiss(id)`.
+
+A bar fixed along the bottom of the screen lifts the toasts above it while it shows,
+so they never cover its buttons:
+
+```tsx
+const [bar, setBar] = useState<HTMLDivElement | null>(null);
+useToastOffset(bar);   // follows the bar's height; hidden bars (md:hidden on a computer) don't count
+return <div ref={setBar} className="fixed inset-x-0 bottom-0 ...">...</div>;
+```
+
+Or `useToastOffset(80)` for a fixed distance in px. Don't move the toasts with a `<style>` of your own.
+
 ### Confirmations: `useConfirm()`
 
 Use instead of `window.confirm()`. Keep the sentences the page already uses.

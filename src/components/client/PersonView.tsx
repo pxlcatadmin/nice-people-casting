@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import VideoEmbed from "@/components/VideoEmbed";
+import { useToastOffset } from "@/components/ui/useToastOffset";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { PhotoGallery } from "./PhotoGallery";
 import { NoteField, type NoteStatus } from "./NoteField";
@@ -28,8 +29,8 @@ function experienceLabel(level: string) {
  *
  * Keys: ← → people, Shift + ← → photos, S select, Esc back to everyone.
  *
- * Messages about picks and notes show in place (under Select, or above the
- * phone bar) rather than as toasts, which would sit on top of the bar.
+ * A pick that didn't save says so in place (under Select, or in the phone
+ * bar). Toasts sit above the phone bar while it shows.
  */
 export function PersonView({
   person,
@@ -46,7 +47,6 @@ export function PersonView({
   picksCount,
   onOpenPicks,
   pickNotice,
-  barNotice,
 }: {
   person: ShortlistPerson;
   index: number;
@@ -69,8 +69,6 @@ export function PersonView({
   onOpenPicks: () => void;
   /** This person's pick didn't save: shown next to the Select button. */
   pickNotice: Notice | null;
-  /** Phones only: a message that would otherwise be a toast over the bar. */
-  barNotice: Notice | null;
 }) {
   const name = fullName(person);
   const handle = instagramHandle(person.instagram || "");
@@ -124,6 +122,10 @@ export function PersonView({
       }`}
     />
   );
+
+  // Phones: toasts sit above the bar along the bottom.
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  useToastOffset(bar);
 
   const arrow =
     "grid size-11 place-items-center rounded-full text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-nice-black disabled:pointer-events-none disabled:opacity-30";
@@ -295,9 +297,11 @@ export function PersonView({
       </main>
 
       {/* Phones: previous / Select / next within thumb reach. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-nice-border bg-white/95 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm md:hidden">
+      <div
+        ref={setBar}
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-nice-border bg-white/95 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm md:hidden"
+      >
         <div aria-live="polite" className="mx-auto max-w-md text-center">
-          {barNotice && <InlineNotice notice={barNotice} className="mb-2.5" />}
           {canPick && pickNotice && <InlineNotice notice={pickNotice} className="mb-2.5" />}
         </div>
         <div className="mx-auto flex max-w-md items-center gap-2">

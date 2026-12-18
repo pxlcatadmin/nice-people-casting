@@ -9,9 +9,9 @@ export type Notice = {
 };
 
 /**
- * A short message with an optional action, shown in place (under a button, in
- * the phone bar) instead of as a toast that would cover the controls. Same
- * look as the note field's "Couldn't save your note. Try again".
+ * A short message with an optional action, shown in place next to the button
+ * it's about (under Select, in the phone bar, on a picks row). Same look as
+ * the note field's "Couldn't save your note. Try again".
  *
  * Put it inside an element with aria-live="polite" that is always there.
  */

@@ -5,7 +5,8 @@ import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { StatePage } from "@/components/ui/StatePage";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { usePageTitle } from "@/components/ui/usePageTitle";
-import { useToast, type ToastOptions } from "@/components/ui/UIProvider";
+import { useToast } from "@/components/ui/UIProvider";
+import { useToastOffset } from "@/components/ui/useToastOffset";
 import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
@@ -28,9 +29,6 @@ type PickSource = "grid" | "person" | "sheet";
 
 /** Marks a history entry for a person opened from the grid (see openPerson). */
 const PERSON_ENTRY = "npPersonFromGrid";
-
-/** Takes back a message, wherever it ended up (toast or phone bar). */
-type Dismiss = { current: () => void };
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
@@ -121,6 +119,9 @@ function ClientLookbook() {
 
   const toast = useToast();
   const selectionsOffShown = useRef(false);
+  // The floating "Review picks" button: toasts sit above it while it shows.
+  const [picksButton, setPicksButton] = useState<HTMLButtonElement | null>(null);
+  useToastOffset(picksButton);
 
   // "Your picks" filter on the grid, and the picks review sheet.
   const [onlyPicks, setOnlyPicks] = useState(false);
@@ -149,48 +150,6 @@ function ClientLookbook() {
     sheetIds: null,
   });
 
-  // On phones the person view has a bar along the bottom (Select, arrows)
-  // and toasts would sit right on it, so its messages go above the bar.
-  const [barNotice, setBarNotice] = useState<(Notice & { key: number; duration: number }) | null>(null);
-  const noticeKey = useRef(0);
-  // How to take back each bar message, even after it has moved into a toast.
-  const noticeHandles = useRef(new Map<number, Dismiss>());
-  const notify = useCallback((message: string, options: ToastOptions = {}): Dismiss => {
-    const duration = options.duration ?? (options.action ? 6000 : 3500);
-    const phoneBar =
-      onScreen.current.activeId !== null &&
-      !onScreen.current.sheetIds &&
-      !window.matchMedia("(min-width: 48rem)").matches;
-    if (!phoneBar) {
-      const id = toast(message, options);
-      return { current: () => toast.dismiss(id) };
-    }
-    const key = ++noticeKey.current;
-    const dismiss: Dismiss = { current: () => setBarNotice((n) => (n?.key === key ? null : n)) };
-    noticeHandles.current.set(key, dismiss);
-    const action = options.action && {
-      label: options.action.label,
-      onClick: () => {
-        dismiss.current();
-        options.action?.onClick();
-      },
-    };
-    setBarNotice({ key, message, tone: options.tone, action, duration });
-    return dismiss;
-  }, [toast]);
-
-  // A bar message goes after the same time a toast would.
-  const barNoticeKey = barNotice?.key;
-  const barNoticeDuration = barNotice?.duration;
-  useEffect(() => {
-    if (barNoticeKey === undefined) return;
-    const timer = window.setTimeout(() => {
-      noticeHandles.current.delete(barNoticeKey);
-      setBarNotice((n) => (n?.key === barNoticeKey ? null : n));
-    }, barNoticeDuration);
-    return () => window.clearTimeout(timer);
-  }, [barNoticeKey, barNoticeDuration]);
-
   /** A save came back saying the link is gone or picks are off: show that. */
   const handleWriteResult = useCallback((result: WriteResult) => {
     if (result.ok) return;
@@ -200,7 +159,7 @@ function ClientLookbook() {
     } else if (result.selectionsOff) {
       if (!selectionsOffShown.current) {
         selectionsOffShown.current = true;
-        notify("Picks have been switched off for this link.");
+        toast("Picks have been switched off for this link.");
       }
       // View only from now on: show everyone again (the filter goes with the
       // hearts), close the picks sheet and drop any pick messages.
@@ -209,7 +168,7 @@ function ClientLookbook() {
       setPicksOpen(false);
       setPickErrors({});
     }
-  }, [notify]);
+  }, [toast]);
 
   const firstNameOf = (id: string) =>
     onScreen.current.data?.submissions.find((s) => s.id === id)?.first_name ?? "this person";
@@ -227,15 +186,16 @@ function ClientLookbook() {
     return sheet ? sheet.includes(id) : a === id;
   };
 
-  // Messages about notes that couldn't be saved, one per person.
-  const noteToasts = useRef(new Map<string, Dismiss>());
+  // Toasts about notes that couldn't be saved, one per person.
+  const noteToasts = useRef(new Map<string, number>());
   // People whose last pick failed: that message's Try again sends their note too.
   const pickFailed = useRef(new Set<string>());
   const retryNote = useRef<(id: string) => void>(() => {});
   const dismissNoteToast = useCallback((id: string) => {
-    noteToasts.current.get(id)?.current();
+    const shown = noteToasts.current.get(id);
+    if (shown !== undefined) toast.dismiss(shown);
     noteToasts.current.delete(id);
-  }, []);
+  }, [toast]);
 
   /**
    * A note's save came back. If it failed and the client has moved on (next
@@ -258,13 +218,13 @@ function ClientLookbook() {
     noteToasts.current.set(
       id,
       result.gone
-        ? notify(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" })
-        : notify(`Couldn't save your note about ${name}.`, {
+        ? toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" })
+        : toast(`Couldn't save your note about ${name}.`, {
             tone: "error",
             action: { label: "Try again", onClick: () => retryNote.current(id) },
           }),
     );
-  }, [handleWriteResult, dismissNoteToast, notify]);
+  }, [handleWriteResult, dismissNoteToast, toast]);
 
   const notes = useNoteDrafts({ write, flushNow, onResult: handleNoteResult });
   useEffect(() => {
@@ -323,31 +283,6 @@ function ClientLookbook() {
     onScreen.current = { data, activeId, sheetIds: picksOpen ? sheetIds : null };
   });
 
-  // When the phone bar goes away (back to the grid, or the picks sheet opens
-  // over it) with a message still on it, carry on showing it as a toast.
-  const barNoticeNow = useRef(barNotice);
-  useEffect(() => {
-    barNoticeNow.current = barNotice;
-  });
-  const moveBarNoticeToToast = useCallback(() => {
-    const notice = barNoticeNow.current;
-    if (!notice) return;
-    barNoticeNow.current = null;
-    setBarNotice(null);
-    const id = toast(notice.message, { tone: notice.tone, action: notice.action });
-    const handle = noticeHandles.current.get(notice.key);
-    if (handle) handle.current = () => toast.dismiss(id);
-    noticeHandles.current.delete(notice.key);
-  }, [toast]);
-  useEffect(() => {
-    // Browser Back (or the phone's swipe back) out of the person view.
-    const onPopState = () => {
-      if (!new URLSearchParams(window.location.search).get("p")) moveBarNoticeToToast();
-    };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [moveBarNoticeToToast]);
-
   // Tab title: the casting, the open person, or what's wrong with the link.
   usePageTitle(
     dead
@@ -386,10 +321,9 @@ function ClientLookbook() {
   }, [pathname]);
 
   const closePerson = useCallback(() => {
-    moveBarNoticeToToast();
     if (window.history.state?.[PERSON_ENTRY]) window.history.back();
     else window.history.replaceState(null, "", pathname);
-  }, [pathname, moveBarNoticeToToast]);
+  }, [pathname]);
 
   // A person opens at the top; closing goes back to where the grid was, with
   // keyboard focus on that person's card (not back at the top of the page).
@@ -422,10 +356,9 @@ function ClientLookbook() {
 
   const commitAllNotes = notes.commitAll;
   const openPicks = useCallback(() => {
-    moveBarNoticeToToast();
     setSheetIds(everyone.filter((s) => s.selected).map((s) => s.id));
     setPicksOpen(true);
-  }, [everyone, moveBarNoticeToToast]);
+  }, [everyone]);
   const closePicks = useCallback(() => {
     // Closing removes the note fields without a blur: save what was typed.
     commitAllNotes();
@@ -516,19 +449,19 @@ function ClientLookbook() {
       pickFailed.current.add(id);
       dismissNoteToast(id);
       if (result.gone) {
-        notify(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
+        toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
         return;
       }
       setPickErrors((prev) => ({ ...prev, [id]: selected }));
       if (!pickOnScreen(id)) {
-        notify(`Couldn't save your pick of ${name}. Check your connection.`, {
+        toast(`Couldn't save your pick of ${name}. Check your connection.`, {
           tone: "error",
           action: { label: "Try again", onClick: () => setPickRef.current(id, selected, from) },
         });
       }
     });
     // pickOnScreen reads the latest screen from a ref.
-  }, [data, notes, write, handleWriteResult, applyPick, toast, notify, dismissNoteToast, clearPickError]);
+  }, [data, notes, write, handleWriteResult, applyPick, toast, dismissNoteToast, clearPickError]);
 
   useEffect(() => {
     setPickRef.current = setPick;
@@ -643,7 +576,6 @@ function ClientLookbook() {
           picksCount={selectedCount}
           onOpenPicks={openPicks}
           pickNotice={pickNoticeFor(active.id, "person")}
-          barNotice={barNotice}
         />
       </>
     );
@@ -750,6 +682,7 @@ function ClientLookbook() {
       {/* Floating picks button: opens the review sheet */}
       {data.allow_selections && selectedCount > 0 && (
         <button
+          ref={setPicksButton}
           type="button"
           onClick={openPicks}
           aria-haspopup="dialog"

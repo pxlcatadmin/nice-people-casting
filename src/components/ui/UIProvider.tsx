@@ -228,12 +228,14 @@ function EnterToConfirm({ onConfirm }: { onConfirm: () => void }) {
 function ToastRegion({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: number) => void }) {
   // The one live region: it is always in the page, so screen readers read each new toast once.
   // The toasts inside have no role of their own, so nothing is announced twice.
+  // A page with a bar along the bottom lifts them above it with useToastOffset().
   return (
     <section
       aria-label="Notifications"
       aria-live="polite"
       aria-relevant="additions text"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[70] flex flex-col items-center gap-2 px-4"
+      style={{ bottom: "var(--toast-offset, calc(1rem + env(safe-area-inset-bottom)))" }}
+      className="pointer-events-none fixed inset-x-0 z-[70] flex flex-col items-center gap-2 px-4 motion-safe:transition-[bottom] motion-safe:duration-200"
     >
       {toasts.map((t) => (
         <Toast key={t.id} item={t} onDismiss={() => onDismiss(t.id)} />
