@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
+import { IconButton } from "@/components/ui/IconButton";
+import { Menu } from "@/components/ui/Menu";
 import { DateMenu } from "@/components/web/DateMenu";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
@@ -360,7 +362,7 @@ export default function WebsitePage() {
   };
 
   type SaveResult =
-    | { ok: true; manifest?: Manifest }
+    | { ok: true; manifest?: Manifest; added?: { slug: string; photos: number; found: number } }
     | { ok: false; status: number; message: string };
 
   /** One PATCH. Turns any failure into a short sentence a person can act on. */
@@ -390,7 +392,7 @@ export default function WebsitePage() {
           : "Try again in a moment.";
       return { ok: false, status: res.status, message };
     }
-    return { ok: true, manifest: data.manifest };
+    return { ok: true, manifest: data.manifest, added: data.added };
   };
 
   /**
@@ -531,22 +533,63 @@ export default function WebsitePage() {
     );
   };
 
+  /**
+   * Bring a signed registration across into Pending. It can take a few seconds
+   * (the photos are copied), so the row says so, and afterwards the new person
+   * is opened in Pending with a note of how many photos came across.
+   */
   const addPerson = async (n: NewSigning) => {
     setBusy(n.id);
     const r = await save({ createFromSubmission: n.id }, { failed: `Couldn't add ${n.name}.` });
     setBusy("");
-    if (r.ok) {
-      setTab("waiting");
-      reloadWhenIdle(true);
+    if (!r.ok) return;
+    const added = r.added;
+    setNewSignings((cur) => cur.filter((x) => x.id !== n.id));
+    if (r.manifest) setManifest(withoutRemovals(r.manifest));
+    setTab("waiting");
+    setOnlyOverdue(false);
+    setQuery("");
+    if (added) {
+      setOpen(new Set([added.slug]));
+      flashRow(added.slug, "note");
+      window.setTimeout(() => {
+        document.querySelector(`[data-model="${CSS.escape(added.slug)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      }, 50);
+      const photos =
+        added.found === 0
+          ? "No photos came across, so add some before making them live."
+          : added.photos === added.found
+          ? `${plural(added.photos, "photo")} came across.`
+          : `${added.photos} of ${added.found} photos came across.`;
+      toast(`Added ${n.name} to Pending. ${photos}`, {
+        action: {
+          label: "Undo",
+          onClick: () =>
+            void enqueueWrite(async () => {
+              const res = await fetch(`/api/admin/website?slug=${encodeURIComponent(added.slug)}`, { method: "DELETE" }).catch(
+                () => null
+              );
+              if (!res?.ok) toast(`Couldn't undo adding ${n.name}. Try again in a moment.`, { tone: "error" });
+              else noteWrite();
+            }).then(() => reloadWhenIdle(true)),
+        },
+      });
     }
+    reloadWhenIdle(true);
   };
 
+  /** Stop offering a signing (already on the site under another name, or not going ahead). */
   const dismissSigning = async (n: NewSigning) => {
-    if (!confirm(`Stop showing ${n.name} here?\n\nUse this if they are already on the site under another name, or are not going ahead.`))
-      return;
-    setNewSignings((cur) => cur.filter((x) => x.id !== n.id));   // gone immediately
+    setNewSignings((cur) => cur.filter((x) => x.id !== n.id)); // gone immediately
     const r = await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.` });
-    if (r.ok) reloadWhenIdle();
+    if (!r.ok) return;
+    reloadWhenIdle(true);
+    toast(`${n.name} hidden`, { action: { label: "Undo", onClick: () => void showSigning(n.name) } });
+  };
+
+  const showSigning = async (name: string) => {
+    const r = await save({ undismiss: name }, { failed: `Couldn't show ${name} again.` });
+    if (r.ok) reloadWhenIdle(true);
   };
 
   /** Put someone at a given place on the board (0 is first). */
@@ -1217,6 +1260,22 @@ export default function WebsitePage() {
       : source
   ).filter(matches);
   const tabName = tab === "live" ? "Live" : "Pending";
+  // Signings hidden with ×, so one hidden by mistake can be offered again.
+  const hiddenSignings = manifest.dismissed || [];
+  const hiddenMenu = (
+    <Menu
+      label="Hidden signings"
+      trigger={(props) => (
+        <button {...props} className="btn btn-ghost btn-sm shrink-0 text-neutral-600">
+          Hidden <span className="tabular-nums">{hiddenSignings.length}</span>
+        </button>
+      )}
+      items={hiddenSignings.map((name) => ({
+        label: `Show ${name} again`,
+        onSelect: () => void showSigning(name),
+      }))}
+    />
+  );
 
   return (
     <div className="min-h-screen bg-white text-nice-black">
@@ -1343,43 +1402,55 @@ export default function WebsitePage() {
         </div>
 
         {newSignings.length > 0 && (
-          <div className="mb-5 rounded-md border border-neutral-150 bg-neutral-50 px-3.5 py-3">
-            <p className="text-[13px] text-neutral-700">
-              {newSignings.length} signed{" "}
-              {newSignings.length === 1 ? "agreement is" : "agreements are"} not set up here yet
-            </p>
-            <p className="text-[12px] text-neutral-400 mt-0.5 mb-2.5">
-              Adding them brings their photos and measurements across, into Pending.
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {newSignings.map((n) => (
-                <span
-                  key={n.id}
-                  className="group/chip inline-flex items-center rounded-md border border-neutral-200 bg-white text-[12px] overflow-hidden"
-                >
-                  <button
-                    onClick={() => addPerson(n)}
-                    disabled={busy === n.id}
-                    className="pl-2.5 pr-2 py-1 hover:bg-neutral-100 transition-colors disabled:opacity-50"
-                    title={`signed ${n.signed_on}`}
-                  >
-                    {busy === n.id ? "adding…" : n.name}
-                    <span className="text-neutral-400 ml-1.5">
-                      {n.photos > 0 ? `${n.photos} photos` : "no photos"}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => dismissSigning(n)}
-                    aria-label={`stop showing ${n.name}`}
-                    title="already on the site, or not going ahead"
-                    className="px-1.5 py-1 text-neutral-300 hover:text-neutral-700 hover:bg-neutral-100"
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
+          <section aria-labelledby="signings-title" className="mb-5 rounded-lg border border-nice-border bg-neutral-50 px-4 py-3">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 id="signings-title" className="text-[13px] font-medium text-nice-black">
+                  {newSignings.length} signed {newSignings.length === 1 ? "agreement isn't" : "agreements aren't"} set up
+                  here yet
+                </h2>
+                <p className="mt-0.5 text-[12px] text-neutral-500">
+                  Adding someone brings their photos and measurements across, into Pending.
+                </p>
+              </div>
+              {hiddenSignings.length > 0 && hiddenMenu}
             </div>
-          </div>
+            <ul className="mt-2 divide-y divide-nice-border">
+              {newSignings.map((n) => (
+                <li key={n.id} className="flex items-center gap-2 py-2 first:pt-1 last:pb-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm text-nice-black">{n.name}</p>
+                    <p className="text-[12px] text-neutral-500">
+                      {busy === n.id
+                        ? n.photos > 0
+                          ? `Bringing ${plural(n.photos, "photo")} across…`
+                          : "Adding…"
+                        : `Signed ${longDate(n.signed_on)} · ${n.photos > 0 ? plural(n.photos, "photo") : "no photos"}`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void addPerson(n)}
+                    disabled={!!busy && busy === n.id}
+                    className="btn btn-secondary btn-sm shrink-0"
+                  >
+                    {busy === n.id ? <Spinner /> : <PlusIcon className="size-3.5" />}
+                    {busy === n.id ? "Adding" : "Add"}
+                    <span className="sr-only"> {n.name} to Pending</span>
+                  </button>
+                  <IconButton
+                    aria-label={`Hide ${n.name}`}
+                    title="Hide: already on the site under another name, or not going ahead"
+                    onClick={() => void dismissSigning(n)}
+                    disabled={busy === n.id}
+                    className="shrink-0"
+                  >
+                    <CrossIcon className="size-4" />
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {onlyOverdue ? (
@@ -1872,6 +1943,12 @@ export default function WebsitePage() {
             );
           })}
         </div>
+
+        {newSignings.length === 0 && hiddenSignings.length > 0 && (
+          <div className="mt-6 flex items-center gap-1 text-[12px] text-neutral-500">
+            Signed agreements you&rsquo;ve hidden: {hiddenMenu}
+          </div>
+        )}
 
         {shown.length > 0 && (
           <p className="mt-6 text-[12px] text-neutral-500 pointer-coarse:hidden">

@@ -279,7 +279,12 @@ export async function GET() {
     if (knownKeys.has(key) || parts.some((x) => knownKeys.has(x))) continue;
 
     seen.add(key);
-    const photos = (r.digis || []).length + (r.portfolio || []).length + (r.photos || []).length;
+    // The same photo is often in more than one list, and adding someone brings
+    // across at most 40, so count what adding them would actually bring.
+    const photos = Math.min(
+      40,
+      new Set([...(r.digis || []), ...(r.portfolio || []), ...(r.photos || [])]).size,
+    );
     newSignings.push({
       id: r.id,
       name,
@@ -562,6 +567,8 @@ export async function PATCH(request: NextRequest) {
     /** Pull a signed registration across: photos, measurements and all. */
     createFromSubmission?: string;
     dismiss?: string;
+    /** Offer a dismissed signing again (the Undo for dismiss). */
+    undismiss?: string;
     slug?: string;
     photos?: string[];
     full_name?: string;
@@ -577,6 +584,8 @@ export async function PATCH(request: NextRequest) {
     slug: string;
     fullName: string;
     copied: string[];
+    /** How many photos there were to bring across, to say if some didn't make it. */
+    found: number;
     measurements: Measurements;
   } | null = null;
 
@@ -634,6 +643,7 @@ export async function PATCH(request: NextRequest) {
       slug,
       fullName,
       copied,
+      found: Math.min(40, sourceUrls.length),
       measurements: {
         height: cm(sub.height_cm),
         chest: cm(sub.bust_cm),
@@ -656,6 +666,10 @@ export async function PATCH(request: NextRequest) {
     // different name, or not going ahead).
     if (body.dismiss) {
       manifest.dismissed = [...new Set([...(manifest.dismissed || []), body.dismiss.trim()])];
+    }
+    if (typeof body.undismiss === "string" && body.undismiss.trim()) {
+      const name = body.undismiss.trim().toLowerCase();
+      manifest.dismissed = (manifest.dismissed || []).filter((d) => d.toLowerCase() !== name);
     }
 
     if (imported) {
@@ -740,5 +754,10 @@ export async function PATCH(request: NextRequest) {
     return null;
   };
 
-  return saveWithRetry(apply);
+  // After adding someone, say who they became and how many photos came across,
+  // so the screen can open them and mention any that didn't.
+  const added = imported
+    ? { slug: imported.slug, photos: imported.copied.length, found: imported.found }
+    : undefined;
+  return saveWithRetry(apply, (m) => NextResponse.json({ ok: true, manifest: m, ...(added ? { added } : {}) }));
 }
