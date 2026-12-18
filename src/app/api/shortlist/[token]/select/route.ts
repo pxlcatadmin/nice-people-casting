@@ -5,6 +5,12 @@ import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 const VISIBLE_STATUSES = ["shortlisted", "booked"];
 const MAX_NOTE_LENGTH = 2000;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// "No rows" from .single(); anything else is a real failure, not a missing link.
+const NO_ROWS = "PGRST116";
+
+const serverError = () => NextResponse.json({ error: "server_error" }, { status: 500 });
+
 /**
  * Saves a client's pick and/or note for one person on a shared shortlist.
  *
@@ -13,7 +19,9 @@ const MAX_NOTE_LENGTH = 2000;
  * and saving a note never changes whether they're picked.
  *
  * Errors use short codes the page can act on: not_found, revoked, expired,
- * selections_off, not_on_shortlist, bad_request.
+ * selections_off, not_on_shortlist, bad_request. Anything that goes wrong on
+ * our side is a 500 server_error, never "not found", so the page offers
+ * Try again instead of saying the link is dead.
  */
 export async function POST(
   request: NextRequest,
@@ -21,13 +29,20 @@ export async function POST(
 ) {
   const { token } = await params;
 
+  // Tokens are UUIDs. Anything else can't be a link (and Postgres would
+  // reject it as a type error rather than "no rows").
+  if (!UUID.test(token)) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
+
   // Validate the share link
-  const { data: link } = await supabase
+  const { data: link, error: linkError } = await supabase
     .from("share_links")
     .select("id, job_id, is_active, allow_selections, expires_at")
     .eq("token", token)
     .single();
 
+  if (linkError && linkError.code !== NO_ROWS) return serverError();
   if (!link) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
@@ -56,7 +71,7 @@ export async function POST(
     note?: unknown;
   };
 
-  if (typeof submission_id !== "string" || !submission_id) {
+  if (typeof submission_id !== "string" || !UUID.test(submission_id)) {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
   if (selected !== undefined && typeof selected !== "boolean") {
@@ -71,13 +86,14 @@ export async function POST(
 
   // The person must be on this link's shortlist. Stops a client writing picks
   // against submissions from other castings.
-  const { data: submission } = await supabase
+  const { data: submission, error: submissionError } = await supabase
     .from("submissions")
     .select("id, status")
     .eq("id", submission_id)
     .eq("job_id", link.job_id)
     .maybeSingle();
 
+  if (submissionError) return serverError();
   if (!submission || !VISIBLE_STATUSES.includes(submission.status)) {
     return NextResponse.json({ error: "not_on_shortlist" }, { status: 404 });
   }
@@ -94,9 +110,7 @@ export async function POST(
     .select()
     .single();
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+  if (error) return serverError();
 
   return NextResponse.json(data);
 }
