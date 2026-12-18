@@ -99,11 +99,17 @@ export default function AuthCallback() {
           message:
             handoff.action === "save_profile"
               ? "Google didn't finish signing you in, so your profile isn't saved. Your application was still sent."
-              : backHref
-                ? "Google didn't finish signing you in. Try again, or go back to the casting and fill in your details by hand."
-                : "Google didn't finish signing you in. Please try again.",
-          primary: handoff.action ? retrySignIn : castings,
-          secondary: handoff.action ? back : undefined,
+              : handoff.action
+                ? backHref
+                  ? "Google didn't finish signing you in. Try again, or go back to the casting and fill in your details by hand."
+                  : "Google didn't finish signing you in. Please try again."
+                : // Nothing on this device says where they came from, so there's
+                  // no Try again here: point them back to where they can start again.
+                  backHref
+                  ? "Google didn't finish signing you in. Go back to the casting to try again, or fill in your details by hand."
+                  : "Google didn't finish signing you in. To try again, open your casting or registration link and choose \u201cSign in with Google\u201d.",
+          primary: handoff.action ? retrySignIn : back,
+          secondary: handoff.action ? back : backHref ? castings : undefined,
         });
         return;
       }
