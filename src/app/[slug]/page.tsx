@@ -1370,7 +1370,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Measurements</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Approximate is fine - no need to be exact.
               </p>
             </div>
@@ -1484,7 +1484,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Digitals</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Digitals (or &quot;digis&quot;) are simple, unedited photos that show what you
                 actually look like. Think of them as your raw reference photos — no
                 filters, no heavy makeup, no fancy lighting.
@@ -1497,7 +1497,7 @@ export default function SubmissionForm() {
                   <li>• A profile shot (side on)</li>
                   <li>• A smile shot</li>
                 </ul>
-                <p className="text-xs text-gray-400 mt-2">
+                <p className="text-xs text-neutral-500 mt-2">
                   Natural light, plain background, minimal makeup. No editing or filters.
                   These help us see the real you.
                 </p>
@@ -1522,7 +1522,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Portfolio</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Portfolio photos are your best work from previous shoots, campaigns,
                 or creative projects. These show us your range and how you look on
                 camera in a professional setting.
@@ -1535,7 +1535,7 @@ export default function SubmissionForm() {
                   <li>• Behind-the-scenes or test shoots</li>
                   <li>• Strong self-tapes or content you&apos;re proud of</li>
                 </ul>
-                <p className="text-xs text-gray-400 mt-2">
+                <p className="text-xs text-neutral-500 mt-2">
                   {config.portfolio?.required
                     ? "At least 1 photo required."
                     : "Don\u0027t have any yet? No worries — skip this step. Your digitals are what matter most."}
@@ -1647,7 +1647,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Self tape</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Paste a link to your self tape video. YouTube, Vimeo, Google Drive,
                 or any shareable link works.
               </p>
@@ -1658,7 +1658,7 @@ export default function SubmissionForm() {
                   <li>Tell us about your experience — any shoots, ads, or brands you&apos;ve worked with.</li>
                   <li>If you&apos;re newer to it, just tell us a bit about yourself and why you&apos;re keen.</li>
                 </ol>
-                <p className="text-xs text-gray-400 mt-2">
+                <p className="text-xs text-neutral-500 mt-2">
                   Make sure the link is set to public or &quot;anyone with the link&quot;.
                 </p>
               </div>
@@ -1692,11 +1692,11 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Previous work</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 Share links to any previous work that&apos;s similar — UGC,
                 brand work, anything that shows your style.
               </p>
-              <p className="text-xs text-gray-400 mt-2">
+              <p className="text-xs text-neutral-500 mt-2">
                 One link per line. YouTube, TikTok, Instagram, Drive, Vimeo
                 — anything shareable works.
               </p>
@@ -1740,7 +1740,7 @@ export default function SubmissionForm() {
           <div className="space-y-6">
             <div>
               <h2 className="text-xl font-semibold mb-1">Experience</h2>
-              <p className="text-gray-400 text-sm">
+              <p className="text-neutral-500 text-sm">
                 No experience needed — we just want to know where you&apos;re
                 at.
               </p>
