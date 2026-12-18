@@ -13,6 +13,7 @@ import { useShortlistWrites, type WriteResult } from "@/components/client/useSho
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
 import { PersonCard } from "@/components/client/PersonCard";
+import { HeartIcon } from "@/components/client/icons";
 import {
   ShortlistHeader,
   ShortlistSkeleton,
@@ -574,6 +575,17 @@ function ClientLookbook() {
           <h1 className="text-xl font-semibold text-nice-black">{data.job.title}</h1>
           <p className="mt-1 text-[13px] text-neutral-500">
             {peopleCount} {peopleCount === 1 ? "person" : "people"}
+          </p>
+          <p className="mt-3 max-w-xl text-sm text-neutral-600">
+            {data.allow_selections ? (
+              <>
+                Tap the <HeartIcon filled className="inline-block size-3.5 -mt-0.5 text-red-400" />
+                <span className="sr-only">heart</span> on anyone you like and add a note if you want. Your
+                picks save automatically and we can see them.
+              </>
+            ) : (
+              "This shortlist is view only."
+            )}
           </p>
         </div>
 
