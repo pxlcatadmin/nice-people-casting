@@ -113,6 +113,7 @@ function ClientLookbook() {
 
 
   const toast = useToast();
+  // Set once a save says the agency switched picks off: view only from then on.
   const selectionsOffShown = useRef(false);
   // The floating "Review picks" button: toasts sit above it while it shows.
   const [picksButton, setPicksButton] = useState<HTMLButtonElement | null>(null);
@@ -145,6 +146,13 @@ function ClientLookbook() {
     sheetIds: null,
   });
 
+  // Toasts about notes that couldn't be saved, one per person.
+  const noteToasts = useRef(new Map<string, number>());
+  // Toasts about picks (Undo, couldn't save): they go when picks are switched off.
+  const pickToasts = useRef(new Set<number>());
+  // People whose last pick failed: that message's Try again sends their note too.
+  const pickFailed = useRef(new Set<string>());
+
   /** A save came back saying the link is gone or picks are off: show that. */
   const handleWriteResult = useCallback((result: WriteResult) => {
     if (result.ok) return;
@@ -157,11 +165,16 @@ function ClientLookbook() {
         toast("Picks have been switched off for this link.");
       }
       // View only from now on: show everyone again (the filter goes with the
-      // hearts), close the picks sheet and drop any pick messages.
+      // hearts), close the picks sheet and drop any pick or note messages
+      // (their Undo or Try again can't work any more).
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
       setOnlyPicks(false);
       setPicksOpen(false);
       setPickErrors({});
+      pickFailed.current.clear();
+      for (const shown of [...noteToasts.current.values(), ...pickToasts.current]) toast.dismiss(shown);
+      noteToasts.current.clear();
+      pickToasts.current.clear();
     }
   }, [toast]);
 
@@ -181,10 +194,6 @@ function ClientLookbook() {
     return sheet ? sheet.includes(id) : a === id;
   };
 
-  // Toasts about notes that couldn't be saved, one per person.
-  const noteToasts = useRef(new Map<string, number>());
-  // People whose last pick failed: that message's Try again sends their note too.
-  const pickFailed = useRef(new Set<string>());
   const retryNote = useRef<(id: string) => void>(() => {});
   const dismissNoteToast = useCallback((id: string) => {
     const shown = noteToasts.current.get(id);
@@ -207,6 +216,8 @@ function ClientLookbook() {
       handleWriteResult(result);
       return;
     }
+    // Picks were switched off meanwhile: that message says it all.
+    if (selectionsOffShown.current) return;
     if (pickFailed.current.has(id) || noteOnScreen(id)) return;
     dismissNoteToast(id);
     const name = firstNameOf(id);
@@ -420,6 +431,7 @@ function ClientLookbook() {
       undoToast = toast(`${name} removed from your picks`, {
         action: { label: "Undo", onClick: () => setPickRef.current(id, true, "grid") },
       });
+      pickToasts.current.add(undoToast);
     }
 
     write(id, { selected }).then((result) => {
@@ -444,19 +456,23 @@ function ClientLookbook() {
         return;
       }
       if (pickTaps.current.get(id) !== tap) return;
+      // Picks were switched off meanwhile: that message says it all.
+      if (selectionsOffShown.current) return;
       // One message for both: this one's Try again saves their note as well.
       pickFailed.current.add(id);
       dismissNoteToast(id);
       if (result.gone) {
-        toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
+        pickToasts.current.add(toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" }));
         return;
       }
       setPickErrors((prev) => ({ ...prev, [id]: selected }));
       if (!pickOnScreen(id)) {
-        toast(`Couldn't save your pick of ${name}. Check your connection.`, {
-          tone: "error",
-          action: { label: "Try again", onClick: () => setPickRef.current(id, selected, from) },
-        });
+        pickToasts.current.add(
+          toast(`Couldn't save your pick of ${name}. Check your connection.`, {
+            tone: "error",
+            action: { label: "Try again", onClick: () => setPickRef.current(id, selected, from) },
+          }),
+        );
       }
     });
     // pickOnScreen reads the latest screen from a ref.
