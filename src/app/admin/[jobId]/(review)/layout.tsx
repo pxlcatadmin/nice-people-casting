@@ -1,7 +1,6 @@
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-server";
-import JobReviewPage from "./JobReview";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -21,24 +20,25 @@ async function castingIsMissing(jobId: string) {
   return !data;
 }
 
-/**
- * Shows nothing. If the casting certainly isn't there, it turns the page into
- * the 404 (not-found.tsx). It sits next to the page instead of wrapping it, so
- * the page renders straight away: making the page wait on the database first
- * meant its server render often failed when other requests came in at the
- * same time ("useToast must be used inside <UIProvider>"), and it fell back to
- * rendering in the browser.
- */
+/** Shows nothing. If the casting certainly isn't there, it turns the page into the 404 (../not-found.tsx). */
 async function MissingCastingCheck({ params }: { params: Promise<{ jobId: string }> }) {
   const { jobId } = await params;
   if (await castingIsMissing(jobId)) notFound();
   return null;
 }
 
-export default function Page({ params }: { params: Promise<{ jobId: string }> }) {
+/**
+ * The check sits next to the page instead of wrapping it, and the page stays a
+ * client page like the other admin pages. Waiting on the database first made the
+ * page's server render often fail when the site was busy, and a server page
+ * wrapping it sometimes didn't match in the browser (a console error).
+ * The (review) folder doesn't change the address; it's there so the 404 from
+ * this layout still uses the casting's own not-found page, inside the admin header.
+ */
+export default function ReviewLayout({ children, params }: { children: React.ReactNode; params: Promise<{ jobId: string }> }) {
   return (
     <>
-      <JobReviewPage />
+      {children}
       <MissingCastingCheck params={params} />
     </>
   );
