@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import VideoEmbed from "@/components/VideoEmbed";
+import VideoEmbed, { videoShape } from "@/components/VideoEmbed";
+import { experienceLabel } from "@/components/job/model";
 import { useToastOffset } from "@/components/ui/useToastOffset";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { PhotoGallery } from "./PhotoGallery";
@@ -10,18 +11,9 @@ import { InlineNotice, type Notice } from "./InlineNotice";
 import { ChevronLeftIcon, ChevronRightIcon, HeartIcon } from "./icons";
 import { fullName, instagramHandle, type ShortlistPerson } from "./types";
 
-const EXPERIENCE: Record<string, string> = {
-  some: "A little",
-  experienced: "Experienced",
-  professional: "Professional",
-};
-
-function experienceLabel(level: string) {
-  const known = EXPERIENCE[level];
-  if (known) return known;
-  const text = level.replace(/_/g, " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
+// YouTube and Vimeo tapes are usually wide: give them a 16:9 box rather than
+// squeezing them into the default 9:16 (phone) frame.
+const LANDSCAPE_FRAME = "aspect-video w-full";
 
 /**
  * One person, full size. Two columns from tablet up (photo never taller than
@@ -226,6 +218,8 @@ export function PersonView({
               )}
             </div>
 
+            {!canPick && <p className="hidden text-sm text-neutral-500 md:block">View only</p>}
+
             {canPick && (
               <div>
                 {/* Phones have this in the bar along the bottom. */}
@@ -279,7 +273,10 @@ export function PersonView({
             {person.self_tape_url && (
               <div className="text-sm">
                 <p className="mb-2 text-xs text-neutral-500">Self tape</p>
-                <VideoEmbed url={person.self_tape_url} />
+                <VideoEmbed
+                  url={person.self_tape_url}
+                  frameClassName={videoShape(person.self_tape_url) === "landscape" ? LANDSCAPE_FRAME : undefined}
+                />
               </div>
             )}
 
@@ -325,7 +322,7 @@ export function PersonView({
               {selectLabel}
             </button>
           ) : (
-            <span className="flex-1" />
+            <p className="flex-1 text-center text-sm text-neutral-500">View only</p>
           )}
           <button
             type="button"
