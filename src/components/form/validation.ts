@@ -77,12 +77,24 @@ export function isShoeSize(value: string) {
   return /\d/.test(value);
 }
 
-/** "@mia.chen", "instagram.com/mia.chen/" and "mia.chen" all become "mia.chen". */
+/**
+ * "@mia.chen", "instagram.com/mia.chen/" and "mia.chen" all become "mia.chen".
+ * For checking and showing only: the handle is sent exactly as it was typed.
+ */
 export function normaliseInstagram(value: string) {
   return value
     .trim()
     .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
     .replace(/^(www\.)?instagram\.com\//i, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^@+/, "");
+}
+
+/** The same for TikTok: "@mia", "tiktok.com/@mia" and "mia" all become "mia". Showing only. */
+export function normaliseTiktok(value: string) {
+  return value
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?tiktok\.com\/@?/i, "")
     .replace(/[/?#].*$/, "")
     .replace(/^@+/, "");
 }

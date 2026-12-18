@@ -1,4 +1,5 @@
 import type { FormState, RegState } from "./formModel";
+import { normaliseInstagram, normaliseTiktok } from "./validation";
 
 /*
  * "Check your details" on the Talent Agreement step: a short summary of what
@@ -16,6 +17,12 @@ const EXPERIENCE: Record<string, string> = {
 function lastDigits(value: string) {
   const v = value.replace(/\s/g, "");
   return v ? `••••\u00a0${v.slice(-3)}` : "";
+}
+
+/** "@mia" however the handle was typed or pasted (it's still sent as typed). */
+function handle(value: string, clean: (v: string) => string) {
+  const h = clean(value);
+  return h ? `@${h}` : "";
 }
 
 /** Keeps a phone number on one line. */
@@ -45,6 +52,7 @@ export function RegistrationReview({
   /** Opens the step with this name. */
   onEdit: (step: string) => void;
 }) {
+  const tiktok = handle(reg.social_tiktok, normaliseTiktok);
   const rows: { step: string; title: string; lines: string[] }[] = [
     {
       step: "about",
@@ -53,7 +61,7 @@ export function RegistrationReview({
         `${form.first_name} ${form.last_name}`.trim(),
         joined([form.email, noBreak(form.phone)]),
         reg.address,
-        joined([birthday(form.date_of_birth), form.gender, form.instagram && `@${form.instagram.replace(/^@/, "")}`]),
+        joined([birthday(form.date_of_birth), form.gender, handle(form.instagram, normaliseInstagram)]),
       ].filter(Boolean),
     },
     {
@@ -73,7 +81,7 @@ export function RegistrationReview({
     {
       step: "experience_reg",
       title: "Experience",
-      lines: [joined([EXPERIENCE[form.experience_level] ?? form.experience_level, reg.social_tiktok && `TikTok @${reg.social_tiktok.replace(/^@/, "")}`])].filter(Boolean),
+      lines: [joined([EXPERIENCE[form.experience_level] ?? form.experience_level, tiktok && `TikTok ${tiktok}`])].filter(Boolean),
     },
     {
       step: "portfolio_reg",

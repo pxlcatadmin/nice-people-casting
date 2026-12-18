@@ -28,7 +28,6 @@ import {
   isPhone,
   measurementProblem,
   withoutUnit,
-  normaliseInstagram,
   normaliseLink,
   normaliseLinkLines,
   isLink,
@@ -822,6 +821,8 @@ export default function SubmissionForm() {
       const submitBody: Record<string, unknown> = {
         job_slug: slug,
         ...form,
+        // Handles go in as typed ("@" included), only without stray spaces.
+        instagram: form.instagram.trim(),
         digis: allDigiUrls,
         portfolio: portfolioUrls,
         profile_id: profileId || undefined,
@@ -839,7 +840,7 @@ export default function SubmissionForm() {
           special_talents: reg.special_talents,
           notable_clients: reg.notable_clients,
           availability: reg.availability,
-          social_tiktok: reg.social_tiktok,
+          social_tiktok: reg.social_tiktok.trim(),
           emergency_contact_name: reg.emergency_contact_name,
           emergency_contact_relationship: reg.emergency_contact_relationship,
           emergency_contact_phone: reg.emergency_contact_phone,
@@ -923,7 +924,7 @@ export default function SubmissionForm() {
               first_name: form.first_name,
               last_name: form.last_name,
               phone: form.phone,
-              instagram: form.instagram,
+              instagram: form.instagram.trim(),
               date_of_birth: form.date_of_birth || null,
               gender: form.gender,
               height_cm: form.height_cm ? parseInt(form.height_cm) : null,
@@ -1690,10 +1691,6 @@ export default function SubmissionForm() {
                 value={form.instagram}
                 onChange={(v) => updateForm("instagram", v)}
                 error={errFor("instagram")}
-                onBlur={() => {
-                  const v = normaliseInstagram(form.instagram);
-                  if (v !== form.instagram) setForm((prev) => ({ ...prev, instagram: v }));
-                }}
                 required={isRegistration || config.about.fields.instagram.required}
               />
             )}
@@ -2330,10 +2327,6 @@ export default function SubmissionForm() {
               spellCheck={false}
               value={reg.social_tiktok}
               onChange={(v) => updateReg("social_tiktok", v)}
-              onBlur={() => {
-                const v = reg.social_tiktok.trim().replace(/^https?:\/\/(www\.)?tiktok\.com\/@?/i, "").replace(/[/?#].*$/, "").replace(/^@+/, "");
-                if (v !== reg.social_tiktok) setReg((prev) => ({ ...prev, social_tiktok: v }));
-              }}
             />
 
             <TextArea

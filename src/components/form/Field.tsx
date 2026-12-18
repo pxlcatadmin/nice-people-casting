@@ -86,7 +86,7 @@ export function Input({
   hint?: ReactNode;
   autoComplete?: string;
   inputMode?: HTMLAttributes<HTMLInputElement>["inputMode"];
-  /** A fixed bit of text inside the field on the left, e.g. "@". */
+  /** A fixed bit of text inside the field on the left, e.g. "@". Hidden once the value starts with it. */
   prefix?: string;
   min?: string;
   max?: string;
@@ -107,6 +107,9 @@ export function Input({
   const [focused, setFocused] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const masked = !!mask && !focused && !revealed && value.length > 0;
+  // What's typed is kept as typed, so the prefix steps aside when the value
+  // already starts with it ("@mia", not "@@mia") or is a pasted link.
+  const showPrefix = !!prefix && !value.trimStart().startsWith(prefix) && !value.includes("/");
   return (
     <div>
       <label htmlFor={id} className={LABEL}>
@@ -114,7 +117,7 @@ export function Input({
         {required && <RequiredMark />}
       </label>
       <div className={prefix || mask ? "relative" : undefined}>
-        {prefix && (
+        {showPrefix && (
           <span
             aria-hidden="true"
             className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-base sm:text-sm text-neutral-500"
@@ -146,7 +149,7 @@ export function Input({
           autoCorrect={autoCorrect}
           spellCheck={spellCheck}
           enterKeyHint={enterKeyHint}
-          className={`field ${prefix ? "pl-8" : ""} ${mask ? "pr-16" : ""} ${masked ? "text-transparent" : ""}`}
+          className={`field ${showPrefix ? "pl-8" : ""} ${mask ? "pr-16" : ""} ${masked ? "text-transparent" : ""}`}
         />
         {masked && (
           <span
