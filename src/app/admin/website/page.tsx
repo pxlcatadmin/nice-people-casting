@@ -1874,7 +1874,8 @@ export default function WebsitePage() {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <div className="relative isolate min-w-0 flex-1 sm:max-w-64">
+          {/* never narrower than "Find a person": on the smallest phones the chip goes under it instead */}
+          <div className="relative isolate min-w-38 flex-1 sm:max-w-64">
             {/* a taller target on phones without a taller box: taps just above or below still find the field */}
             <label htmlFor="board-search" aria-hidden className="absolute inset-x-0 -inset-y-1 -z-10 sm:hidden" />
             <input
