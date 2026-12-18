@@ -1160,15 +1160,25 @@ export default function SubmissionForm() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [changeStep]);
 
-  // Once the application is sent, start the thank-you page at the top and drop
-  // the extra history entry so Back leaves normally.
+  // Once the application is sent, start the thank-you page at the top.
   useEffect(() => {
     if (submitted) {
       window.scrollTo({ top: 0 });
       document.getElementById("main")?.focus({ preventScroll: true });
     }
-    if (submitted) dropHistoryGuard();
-  }, [submitted, dropHistoryGuard]);
+  }, [submitted]);
+
+  // On any page other than the form (thank-you, closed, already registered, not
+  // found, couldn't load), drop the extra history entry so Back leaves normally.
+  // A reload mid-form that lands on one of these pages is still on the entry the
+  // form added last time: drop that one too, or the first Back would do nothing.
+  useEffect(() => {
+    if (jobLoading || formIsOpen) return;
+    if (!historyGuardRef.current && !ignorePopRef.current && window.history.state?.npFormStep) {
+      historyGuardRef.current = true;
+    }
+    dropHistoryGuard();
+  }, [jobLoading, formIsOpen, dropHistoryGuard]);
 
   const goBack = () => {
     const prev = step - 1;
