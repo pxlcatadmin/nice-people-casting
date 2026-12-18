@@ -3,116 +3,13 @@
 import { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { AdminNav } from "@/components/AdminNav";
+import { CastingCard } from "@/components/list/CastingCard";
+import { DEFAULT_ASSET_CONFIG, mergeConfig, type AssetConfig, type FieldConfig } from "@/components/list/assetConfig";
+import { PUBLIC_ORIGIN, type ListJob, type SortKey } from "@/components/list/types";
 
-interface FieldConfig {
-  enabled: boolean;
-  required: boolean;
-}
+type Job = ListJob;
 
-interface AssetConfig {
-  digis: { enabled: boolean; required: boolean; min: number; max: number };
-  portfolio: { enabled: boolean; required: boolean; max: number };
-  self_tape: { enabled: boolean; required: boolean };
-  previous_work: { enabled: boolean; required: boolean };
-  measurements: {
-    enabled: boolean;
-    fields: {
-      height_cm: FieldConfig;
-      bust_cm: FieldConfig;
-      waist_cm: FieldConfig;
-      hips_cm: FieldConfig;
-      shoe_size: FieldConfig;
-      hair_color: FieldConfig;
-      eye_color: FieldConfig;
-    };
-  };
-  about: {
-    fields: {
-      phone: FieldConfig;
-      instagram: FieldConfig;
-      date_of_birth: FieldConfig;
-      gender: FieldConfig;
-    };
-  };
-  experience: { enabled: boolean };
-}
 
-const f = (enabled = true, required = false): FieldConfig => ({ enabled, required });
-
-const DEFAULT_ASSET_CONFIG: AssetConfig = {
-  digis: { enabled: true, required: true, min: 4, max: 8 },
-  portfolio: { enabled: true, required: false, max: 10 },
-  self_tape: { enabled: false, required: false },
-  previous_work: { enabled: false, required: false },
-  measurements: {
-    enabled: true,
-    fields: { height_cm: f(), bust_cm: f(), waist_cm: f(), hips_cm: f(), shoe_size: f(), hair_color: f(), eye_color: f() },
-  },
-  about: {
-    fields: { phone: f(), instagram: f(), date_of_birth: f(), gender: f() },
-  },
-  experience: { enabled: true },
-};
-
-// Normalize a field value - handles backward compat with old boolean format
-function normalizeField(val: unknown, def: FieldConfig): FieldConfig {
-  if (typeof val === "boolean") return { enabled: val, required: false };
-  if (val && typeof val === "object") return { enabled: (val as FieldConfig).enabled ?? def.enabled, required: (val as FieldConfig).required ?? def.required };
-  return def;
-}
-
-// Merge partial config from DB with defaults for backward compat
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function mergeConfig(raw: any): AssetConfig {
-  if (!raw) return DEFAULT_ASSET_CONFIG;
-  const r = raw as Partial<AssetConfig>;
-  const rawMF = (r.measurements as Record<string, unknown>)?.fields as Record<string, unknown> | undefined;
-  const rawAF = (r.about as Record<string, unknown>)?.fields as Record<string, unknown> | undefined;
-  return {
-    digis: { ...DEFAULT_ASSET_CONFIG.digis, ...r.digis },
-    portfolio: { ...DEFAULT_ASSET_CONFIG.portfolio, ...r.portfolio },
-    self_tape: { ...DEFAULT_ASSET_CONFIG.self_tape, ...r.self_tape },
-    previous_work: { ...DEFAULT_ASSET_CONFIG.previous_work, ...r.previous_work },
-    measurements: {
-      enabled: (r.measurements as { enabled?: boolean })?.enabled ?? true,
-      fields: {
-        height_cm: normalizeField(rawMF?.height_cm, DEFAULT_ASSET_CONFIG.measurements.fields.height_cm),
-        bust_cm: normalizeField(rawMF?.bust_cm, DEFAULT_ASSET_CONFIG.measurements.fields.bust_cm),
-        waist_cm: normalizeField(rawMF?.waist_cm, DEFAULT_ASSET_CONFIG.measurements.fields.waist_cm),
-        hips_cm: normalizeField(rawMF?.hips_cm, DEFAULT_ASSET_CONFIG.measurements.fields.hips_cm),
-        shoe_size: normalizeField(rawMF?.shoe_size, DEFAULT_ASSET_CONFIG.measurements.fields.shoe_size),
-        hair_color: normalizeField(rawMF?.hair_color, DEFAULT_ASSET_CONFIG.measurements.fields.hair_color),
-        eye_color: normalizeField(rawMF?.eye_color, DEFAULT_ASSET_CONFIG.measurements.fields.eye_color),
-      },
-    },
-    about: {
-      fields: {
-        phone: normalizeField(rawAF?.phone, DEFAULT_ASSET_CONFIG.about.fields.phone),
-        instagram: normalizeField(rawAF?.instagram, DEFAULT_ASSET_CONFIG.about.fields.instagram),
-        date_of_birth: normalizeField(rawAF?.date_of_birth, DEFAULT_ASSET_CONFIG.about.fields.date_of_birth),
-        gender: normalizeField(rawAF?.gender, DEFAULT_ASSET_CONFIG.about.fields.gender),
-      },
-    },
-    experience: { enabled: (r.experience as { enabled?: boolean })?.enabled ?? true },
-  };
-}
-
-interface Job {
-  id: string;
-  title: string;
-  slug: string;
-  description: string;
-  status: string;
-  type: string;
-  visibility: string;
-  asset_config: AssetConfig;
-  shoot_date: string | null;
-  brief_url: string | null;
-  created_at: string;
-  submissions: { count: number }[];
-}
-
-type SortKey = "newest" | "oldest" | "title" | "submissions";
 
 export default function AdminDashboard() {
   const [authed, setAuthed] = useState(false);
@@ -135,7 +32,6 @@ export default function AdminDashboard() {
   const [editBriefFile, setEditBriefFile] = useState<File | null>(null);
   const [removeBrief, setRemoveBrief] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
   const [createError, setCreateError] = useState("");
   const [creating, setCreating] = useState(false);
@@ -361,7 +257,7 @@ export default function AdminDashboard() {
       </div>
 
       <div className="max-w-5xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 mb-6">
           <div>
             <AdminNav current="/admin" />
             <h1 className="text-2xl font-semibold mt-2">Casting callouts</h1>
@@ -370,7 +266,8 @@ export default function AdminDashboard() {
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="text-sm px-3 py-2 rounded-lg border border-nice-border bg-white focus:outline-none focus:border-gray-400"
+              aria-label="Sort callouts"
+              className="field field-sm w-full sm:w-auto"
             >
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
@@ -630,170 +527,28 @@ export default function AdminDashboard() {
           </div>
         ) : (
           <div className="space-y-3">
-            {sortedJobs.map((job) => {
-              const count = job.submissions?.[0]?.count || 0;
-              const config = mergeConfig(job.asset_config);
-              const assetTags = [
-                config.digis?.enabled && "Digis",
-                config.portfolio?.enabled && "Portfolio",
-                config.self_tape?.enabled && "Self tape",
-                job.brief_url && "Brief",
-              ].filter(Boolean);
-
-              return (
-                <div
-                  key={job.id}
-                  className="relative p-5 rounded-xl border border-nice-border hover:border-gray-300 transition-colors"
-                >
-                  <a
-                    href={`/admin/${job.id}`}
-                    className="block"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <h3 className="font-medium flex items-center gap-2">
-                          {job.title}
-                          {job.type === "registration" && (
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 font-medium">Registration</span>
-                          )}
-                        </h3>
-                        <p className="text-sm text-gray-400 mt-1">
-                          /{job.slug}
-                          {job.shoot_date && (
-                            <span className="ml-2">
-                              · Shoot: {new Date(job.shoot_date + "T00:00:00").toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" })}
-                            </span>
-                          )}
-                        </p>
-                        {assetTags.length > 0 && (
-                          <div className="flex gap-1.5 mt-2">
-                            {assetTags.map((tag) => (
-                              <span key={tag as string} className="text-xs px-2 py-0.5 rounded-full bg-gray-50 text-gray-400">
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3 pr-52">
-                        <span className="text-sm text-gray-500">
-                          {count} submission{count !== 1 ? "s" : ""}
-                        </span>
-                      </div>
-                    </div>
-                  </a>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(`https://casting.nicepeople.au/${job.slug}`);
-                      setCopiedSlug(job.id);
-                      setTimeout(() => setCopiedSlug(null), 2000);
-                    }}
-                    className="mt-2 ml-5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-nice-border text-xs text-gray-500 hover:border-gray-400 hover:text-gray-700 transition-colors"
-                  >
-                    {copiedSlug === job.id ? (
-                      <>
-                        <svg className="w-3.5 h-3.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-                        </svg>
-                        Copy link
-                      </>
-                    )}
-                  </button>
-                  {/* Public/Private visibility toggle */}
-                  <button
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      toggleJobVisibility(job.id, job.visibility || "public");
-                    }}
-                    title={(job.visibility || "public") === "public"
-                      ? "Public — visible on /castings. Click to move to Private."
-                      : "Private — visible only on /castings/private. Click to make Public."}
-                    className={`absolute top-4 right-[calc(3.5rem+72px)] text-xs px-2.5 py-1 rounded-full font-medium transition-colors ${
-                      (job.visibility || "public") === "public"
-                        ? "bg-blue-50 text-blue-600 hover:bg-blue-100"
-                        : "bg-purple-50 text-purple-700 hover:bg-purple-100"
-                    }`}
-                  >
-                    {(job.visibility || "public") === "public" ? "Public" : "Private"}
-                  </button>
-                  {/* Active/Inactive toggle */}
-                  <button
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      toggleJobStatus(job.id, job.status);
-                    }}
-                    title={job.status === "open" ? "Click to mark inactive" : "Click to mark active"}
-                    className={`absolute top-4 right-14 text-xs px-2.5 py-1 rounded-full font-medium transition-colors ${
-                      job.status === "open"
-                        ? "bg-green-50 text-green-600 hover:bg-green-100"
-                        : "bg-gray-100 text-gray-500 hover:bg-gray-200"
-                    }`}
-                  >
-                    {job.status === "open" ? "Active" : "Inactive"}
-                  </button>
-                  {/* Three-dot menu */}
-                  <button
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setMenuOpen(menuOpen === job.id ? null : job.id);
-                    }}
-                    className="absolute top-5 right-5 p-1 text-gray-400 hover:text-gray-600 transition-colors"
-                  >
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-                      <circle cx="8" cy="3" r="1.5" />
-                      <circle cx="8" cy="8" r="1.5" />
-                      <circle cx="8" cy="13" r="1.5" />
-                    </svg>
-                  </button>
-                  {menuOpen === job.id && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setMenuOpen(null)}
-                      />
-                      <div className="absolute top-12 right-5 z-50 bg-white rounded-xl border border-nice-border shadow-lg py-1 min-w-[140px]">
-                        <button
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setEditingJob(job);
-                            setEditTitle(job.title);
-                            setEditDesc(job.description);
-                            setEditShootDate(job.shoot_date || "");
-                            setEditAssetConfig(mergeConfig(job.asset_config));
-                            setMenuOpen(null);
-                          }}
-                          className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDeleteConfirm(job.id);
-                            setMenuOpen(null);
-                          }}
-                          className="w-full text-left px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition-colors"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
+            {sortedJobs.map((job) => (
+              <CastingCard
+                key={job.id}
+                job={job}
+                copied={copiedSlug === job.id}
+                onCopy={() => {
+                  navigator.clipboard.writeText(`${PUBLIC_ORIGIN}/${job.slug}`);
+                  setCopiedSlug(job.id);
+                  setTimeout(() => setCopiedSlug(null), 2000);
+                }}
+                onToggleVisibility={() => toggleJobVisibility(job.id, job.visibility || "public")}
+                onToggleStatus={() => toggleJobStatus(job.id, job.status)}
+                onEdit={() => {
+                  setEditingJob(job);
+                  setEditTitle(job.title);
+                  setEditDesc(job.description);
+                  setEditShootDate(job.shoot_date || "");
+                  setEditAssetConfig(mergeConfig(job.asset_config));
+                }}
+                onDelete={() => setDeleteConfirm(job.id)}
+              />
+            ))}
           </div>
         )}
       </div>
