@@ -90,15 +90,47 @@ function writeStored(storage: "local" | "session", key: string, value: string | 
   }
 }
 
-/** When each casting was last opened (written by the casting page). */
+const SEEN_PREFIX = "np_seen_job_";
+const SEEN_BASELINE_KEY = "np_seen_baseline";
+/** The start time for this visit when the browser can't store one. */
+let sessionBaseline: string | null = null;
+
+/**
+ * When this browser started keeping track. Set the first time the list loads here:
+ * now, or when a casting was first opened here if that came first (from a link).
+ * Without it, a new browser or phone would mark every casting with submissions New.
+ */
+function seenBaseline(): string {
+  try {
+    const stored = localStorage.getItem(SEEN_BASELINE_KEY);
+    if (stored && !Number.isNaN(Date.parse(stored))) return stored;
+    let start = new Date().toISOString();
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      const at = key?.startsWith(SEEN_PREFIX) ? localStorage.getItem(key) : null;
+      if (at && Date.parse(at) < Date.parse(start)) start = at;
+    }
+    localStorage.setItem(SEEN_BASELINE_KEY, start);
+    return start;
+  } catch {
+    sessionBaseline ??= new Date().toISOString();
+    return sessionBaseline;
+  }
+}
+
+/**
+ * When each casting was last seen: when it was last opened here (written by the
+ * casting page), or else when this browser started keeping track.
+ */
 function readSeen(jobs: Job[] | null): Record<string, string | null> {
   const seen: Record<string, string | null> = {};
   if (typeof window === "undefined" || !jobs) return seen;
+  const baseline = seenBaseline();
   for (const j of jobs) {
     try {
-      seen[j.id] = localStorage.getItem(`np_seen_job_${j.id}`);
+      seen[j.id] = localStorage.getItem(`${SEEN_PREFIX}${j.id}`) ?? baseline;
     } catch {
-      seen[j.id] = null;
+      seen[j.id] = baseline;
     }
   }
   return seen;
