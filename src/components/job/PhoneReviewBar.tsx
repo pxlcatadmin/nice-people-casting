@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Menu } from "@/components/ui/Menu";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToastOffset } from "@/components/ui/useToastOffset";
@@ -15,9 +15,18 @@ function Chevron({ dir }: { dir: "left" | "right" }) {
   );
 }
 
+/** How far up toasts reach from their bottom edge: three stacked (the most shown). */
+const ALL_TOASTS = 160;
+/** How far up the newest toast reaches, even on two lines. */
+const ONE_TOAST = 52;
+/** Room between a toast and what it sits above, the same as above the bar. */
+const GAP = 16;
+
 /**
  * Phones only: previous, Shortlist, more, next, always in reach at the
  * bottom of the screen, so reviewing doesn't mean scrolling for every person.
+ * Pass the slideshow's photo and self tape column as `media`: its rows marked
+ * data-toast-above are kept clear of toasts too.
  */
 export function PhoneReviewBar({
   status,
@@ -27,6 +36,7 @@ export function PhoneReviewBar({
   onPrev,
   onNext,
   onStatus,
+  media,
 }: {
   status: Status;
   saving: boolean;
@@ -35,12 +45,57 @@ export function PhoneReviewBar({
   onPrev: () => void;
   onNext: () => void;
   onStatus: (status: Status) => void;
+  media?: HTMLElement | null;
 }) {
   const shortlisted = status === "shortlisted";
   const mark = (s: Status) => (status === s ? <span aria-hidden="true">✓</span> : null);
   // Toasts sit above this bar while it's on screen.
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   useToastOffset(bar);
+  // The page scrolls under the bar, so the photo strip (Make first, Hide) and a
+  // self tape's controls pass through the toasts' spot just above it. While
+  // they're there the toasts sit above them instead, and go back down once
+  // they've scrolled away. Never off the top of the screen: with room up there
+  // for one toast only, they move just when the newest would cover a row.
+  const [lift, setLift] = useState<number | null>(null);
+  useEffect(() => {
+    if (!bar || !media) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const resting = bar.getBoundingClientRect().top - GAP; // the toasts' bottom edge, by the bar
+      const rows = [...media.querySelectorAll<HTMLElement>("[data-toast-above]")]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.height > 0 && r.top < resting + GAP)
+        .sort((a, b) => b.bottom - a.bottom);
+      // Lowest first: once above one, the next one up may be in the way too.
+      let spot = resting;
+      for (const r of rows) {
+        if (r.top < spot + GAP && r.bottom > spot - ALL_TOASTS) spot = r.top - GAP;
+      }
+      const newestCovers = rows.some((r) => r.bottom > resting - ONE_TOAST);
+      const move = spot < resting && (spot >= ALL_TOASTS || (newestCovers && spot >= ONE_TOAST));
+      setLift(move ? Math.ceil(window.innerHeight - spot) : null);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    // Hidden photos, uploads, the next person or the self tape move them without a scroll.
+    const observer = new ResizeObserver(schedule);
+    observer.observe(media);
+    observer.observe(document.body);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      observer.disconnect();
+      setLift(null);
+    };
+  }, [bar, media]);
+  useToastOffset(lift);
   return (
     <div
       ref={setBar}

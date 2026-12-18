@@ -318,7 +318,8 @@ function JobReview() {
   // The desktop slideshow fills the screen, so the photo strip (and a self
   // tape's controls) sit along its bottom edge, where toasts appear. Lift the
   // toasts just above them, so an Undo never covers Make first or Hide from
-  // client. Phones and tablets have their own review bar for that.
+  // client. On phones and tablets the review bar does it, while the strip is
+  // scrolled to just above the bar.
   const [mediaEl, setMediaEl] = useState<HTMLDivElement | null>(null);
   const [toastLift, setToastLift] = useState<number | null>(null);
   useEffect(() => {
@@ -1490,6 +1491,7 @@ function JobReview() {
               onPrev={() => goToIndex(currentIndex - 1)}
               onNext={() => goToIndex(currentIndex + 1)}
               onStatus={(next) => changeStatus(current, next)}
+              media={mediaEl}
             />
           )}
         </div>
