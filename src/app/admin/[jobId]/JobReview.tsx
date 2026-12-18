@@ -1,0 +1,1548 @@
+"use client";
+
+import { Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { AdminLink } from "@/components/AdminNav";
+import { AdminHeader } from "@/components/ui/AdminHeader";
+import { shouldIgnoreHotkey } from "@/lib/hotkeys";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
+import {
+  STATUSES,
+  fullName,
+  hiddenPhotos,
+  instagramHandle,
+  linkState,
+  parseRoleFromNotes,
+  roleTheme,
+  shownPhotos,
+  statusMessage,
+  type Job,
+  type ShareLink,
+  type Status,
+  type Submission,
+} from "@/components/job/model";
+import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/job/StatusControls";
+import { NotesField } from "@/components/job/NotesField";
+import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
+import { useMediaQuery } from "@/components/job/useMediaQuery";
+import { JobViewSkeleton } from "@/components/job/JobSkeletons";
+import { RegistrationSummary, SubmissionDetails } from "@/components/job/SubmissionDetails";
+import { SelfTape } from "@/components/job/SelfTape";
+import { PhotoStrip, PhotoViewer } from "@/components/job/Photos";
+import { PhoneReviewBar } from "@/components/job/PhoneReviewBar";
+import { ShareModal } from "@/components/job/ShareModal";
+import { PickBadge, PickNotes, type Pick } from "@/components/job/ClientPicks";
+import { ApplicantGrid } from "@/components/job/ApplicantGrid";
+import { ApplicantTable } from "@/components/job/ApplicantTable";
+import { BulkBar } from "@/components/job/BulkBar";
+import { ShortcutsSheet } from "@/components/job/ShortcutsSheet";
+import { NewDot } from "@/components/job/NewDot";
+import { JobNotFound } from "@/components/job/JobNotFound";
+import {
+  buildCsv,
+  downloadCsv,
+  localDate,
+  matchesSearch,
+  parseSort,
+  slugPart,
+  sortList,
+  sortParam,
+  type Sort,
+  type SortKey,
+} from "@/components/job/list";
+import type { VideoShape } from "@/components/VideoEmbed";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { usePageTitle } from "@/components/ui/usePageTitle";
+import { useToastOffset } from "@/components/ui/useToastOffset";
+import { onClientLink } from "@/lib/shortlist-visibility";
+
+type ViewMode = "slideshow" | "grid" | "table";
+const VIEWS: ViewMode[] = ["slideshow", "grid", "table"];
+const parseView = (v: string | null): ViewMode => (VIEWS.includes(v as ViewMode) ? (v as ViewMode) : "slideshow");
+
+// The job review page (/admin/<id>). page.tsx renders it once it has made sure
+// the casting exists. useSearchParams needs a Suspense boundary above it.
+export default function JobReviewPage() {
+  return (
+    <Suspense fallback={null}>
+      <JobReview />
+    </Suspense>
+  );
+}
+
+function JobReview() {
+  const jobId = String(useParams().jobId ?? "");
+  // View, person, filters, search and sort live in the address, so a reload or a
+  // link sent to a colleague opens exactly here. Read once; written back below.
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  // Height of the sticky admin header plus the job bar, so the desktop slideshow
+  // fills exactly the rest of the screen.
+  const [chrome, setChrome] = useState(110);
+  const jobBarRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => setChrome(57 + el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // The Castings link goes back in history when you came from the list, so the
+  // list keeps its sort and scroll position. With a note not saved yet it's an
+  // ordinary AdminLink, like the tabs: the browser asks before leaving.
+  const backToCastings = (e: React.MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (unsavedNotes.current.size > 0) return;
+    try {
+      // The Navigation API knows the previous page even after in-app navigation;
+      // document.referrer only knows the page this tab first loaded from.
+      // Switching views adds entries for this page, so step back over those too.
+      const nav = (window as unknown as { navigation?: { currentEntry?: { index: number }; entries?: () => { url: string | null }[] } }).navigation;
+      const index = nav?.currentEntry?.index ?? -1;
+      const entries = nav?.entries?.() ?? [];
+      let back = index - 1;
+      while (back >= 0 && entries[back]?.url && new URL(entries[back].url!).pathname === window.location.pathname) back -= 1;
+      const prevUrl = back >= 0 ? entries[back]?.url : index === -1 ? document.referrer || null : null;
+      const prev = prevUrl ? new URL(prevUrl) : null;
+      if (prev && prev.origin === window.location.origin && prev.pathname === "/admin") {
+        e.preventDefault();
+        if (back >= 0) window.history.go(back - index);
+        else router.back();
+      }
+    } catch {
+      /* fall through to the link */
+    }
+  };
+  const [job, setJob] = useState<Job | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  // Who is on screen in the slideshow. Tracked by id so the same person stays up
+  // when the list around them changes; the index is the fallback for when they
+  // drop out of the list (un-shortlisted under the Shortlisted filter, deleted):
+  // the slideshow then shows whoever took their place, or the new last person.
+  const [cursor, setCursor] = useState<{ id: string | null; index: number }>(() => ({
+    id: searchParams.get("p"),
+    index: 0,
+  }));
+  // Which photo of which person is in the main viewer.
+  const [photoCursor, setPhotoCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
+  // Photo upload in progress (one at a time), and the last upload message,
+  // both tied to the person so they don't follow you to the next one.
+  const [upload, setUpload] = useState<{ id: string; count: number; progress: number } | null>(null);
+  const [photoNote, setPhotoNote] = useState<{ id: string; text: string } | null>(null);
+  // Whose hidden-photos list is open, and Video vs Photos for self-tape people.
+  const [hiddenOpenFor, setHiddenOpenFor] = useState<string | null>(null);
+  const [mediaTab, setMediaTab] = useState<{ id: string; tab: "video" | "photos" } | null>(null);
+  // Portrait / Landscape picked for a self tape, by submission, for this visit.
+  const [tapeShapes, setTapeShapes] = useState<Record<string, VideoShape>>({});
+  const [viewMode, setViewMode] = useState<ViewMode>(() => parseView(searchParams.get("view")));
+  const [filterStatus, setFilterStatus] = useState(() => searchParams.get("status") || "all");
+  const [filterRole, setFilterRole] = useState(() => searchParams.get("role") || "all");
+  const [query, setQuery] = useState(() => searchParams.get("q") || "");
+  const [sort, setSort] = useState<Sort>(() => parseSort(searchParams.get("sort")));
+  // Ticked in Grid or Table, for the bulk bar.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const availableRoles = useMemo(() => {
+    const roles = new Set<string>();
+    submissions.forEach((s) => {
+      const r = parseRoleFromNotes(s.admin_notes);
+      if (r) roles.add(r);
+    });
+    return Array.from(roles).sort();
+  }, [submissions]);
+  // Share links: shown in the Share modal, and their client picks in every view.
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
+  const [linksState, setLinksState] = useState<"loading" | "ready" | "error">("loading");
+  // Client links show shortlisted and booked people (booked with a "Booked"
+  // tag). The status buttons say so while there's a live link.
+  const liveLinkCount = useMemo(() => shareLinks.filter((l) => linkState(l) === "active").length, [shareLinks]);
+
+  // ---- Loading ------------------------------------------------------------
+  // "notfound" only when the castings list loaded and this id isn't in it, so a
+  // mistyped or deleted casting never looks like one nobody applied to.
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "notfound">("loading");
+  // When you last opened this casting (before now). People who applied after it
+  // get a dot. Read once per visit, then moved on to now.
+  const lastVisit = useRef<string | null | undefined>(undefined);
+  const [sinceLastVisit, setSinceLastVisit] = useState<string | null>(null);
+
+  const signIn = useCallback(() => {
+    const here = window.location.pathname + window.location.search;
+    router.replace(`/admin?next=${encodeURIComponent(here)}`);
+  }, [router]);
+
+  const load = useCallback(async () => {
+    try {
+      const [jobsRes, subsRes] = await Promise.all([
+        fetch("/api/admin/jobs"),
+        fetch(`/api/admin/submissions?job_id=${jobId}`),
+      ]);
+      if (jobsRes.status === 401 || subsRes.status === 401) {
+        signIn();
+        return;
+      }
+      if (!jobsRes.ok) throw new Error("jobs");
+      const jobs: Job[] = await jobsRes.json();
+      const found = jobs.find((j) => j.id === jobId);
+      if (!found) {
+        setLoadState("notfound");
+        return;
+      }
+      setJob(found);
+      if (!subsRes.ok) throw new Error("submissions");
+      const data: Submission[] = await subsRes.json();
+      setSubmissions(data);
+      setSavedNotes(Object.fromEntries(data.map((s) => [s.id, s.admin_notes ?? ""])));
+
+      if (lastVisit.current === undefined) {
+        const key = `np_seen_job_${jobId}`;
+        try {
+          lastVisit.current = window.localStorage.getItem(key);
+          window.localStorage.setItem(key, new Date().toISOString());
+        } catch {
+          lastVisit.current = null;
+        }
+        setSinceLastVisit(lastVisit.current);
+      }
+      setLoadState("ready");
+    } catch {
+      setLoadState("error");
+    }
+  }, [jobId, signIn]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const retryLoad = () => {
+    setLoadState("loading");
+    load();
+  };
+
+  // Applied after your last visit to this casting.
+  const isNewSinceVisit = useCallback(
+    (s: Submission) => !!sinceLastVisit && s.created_at > sinceLastVisit,
+    [sinceLastVisit]
+  );
+  const newSinceVisitCount = useMemo(
+    () => submissions.filter(isNewSinceVisit).length,
+    [submissions, isNewSinceVisit]
+  );
+
+  usePageTitle(loadState === "notfound" ? "Casting not found" : job?.title);
+
+  // Client picks from every share link, by person ("Picked by Sarah"). A pick
+  // counts while that person is on the client links (shortlisted or booked, the
+  // same rule as the client page), going by their status here and now, so a
+  // change on this page shows at once and the numbers match the Share modal.
+  // Picks of people moved back to New or rejected stay, greyed out.
+  const onLinkIds = useMemo(
+    () => new Set(submissions.filter((s) => onClientLink(s.status)).map((s) => s.id)),
+    [submissions]
+  );
+  const picksBySubmission = useMemo(() => {
+    const map = new Map<string, Pick[]>();
+    shareLinks.forEach((link) =>
+      link.selections.forEach((p) => {
+        const list = map.get(p.submission_id) ?? [];
+        list.push({ client: link.client_name.trim() || "client", note: p.note, current: onLinkIds.has(p.submission_id) });
+        map.set(p.submission_id, list);
+      })
+    );
+    return map;
+  }, [shareLinks, onLinkIds]);
+  const hasCurrentPick = useCallback(
+    (id: string) => !!picksBySubmission.get(id)?.some((p) => p.current),
+    [picksBySubmission]
+  );
+  const nameOf = useCallback(
+    (id: string) => {
+      const s = submissions.find((x) => x.id === id);
+      return s ? fullName(s) : null;
+    },
+    [submissions]
+  );
+
+  const roleFiltered = useMemo(
+    () =>
+      filterRole === "all"
+        ? submissions
+        : submissions.filter((s) => parseRoleFromNotes(s.admin_notes) === filterRole),
+    [submissions, filterRole]
+  );
+  const statusCounts = useMemo(() => {
+    const counts: Record<Status, number> = { new: 0, shortlisted: 0, booked: 0, rejected: 0 };
+    roleFiltered.forEach((s) => {
+      if (s.status in counts) counts[s.status] += 1;
+    });
+    return counts;
+  }, [roleFiltered]);
+  const pickedCount = useMemo(() => roleFiltered.filter((s) => hasCurrentPick(s.id)).length, [roleFiltered, hasCurrentPick]);
+  // What's on screen, in order: status/picks filter, then search, then sort.
+  const filtered = useMemo(() => {
+    const byStatus =
+      filterStatus === "all"
+        ? roleFiltered
+        : filterStatus === "picked"
+          ? roleFiltered.filter((s) => hasCurrentPick(s.id))
+          : roleFiltered.filter((s) => s.status === filterStatus);
+    const q = query.trim();
+    return sortList(q ? byStatus.filter((s) => matchesSearch(s, q)) : byStatus, sort);
+  }, [roleFiltered, filterStatus, hasCurrentPick, query, sort]);
+  const picksFor = useCallback((id: string) => picksBySubmission.get(id), [picksBySubmission]);
+
+  const currentIndex = useMemo(() => {
+    if (filtered.length === 0) return 0;
+    const byId = cursor.id ? filtered.findIndex((s) => s.id === cursor.id) : -1;
+    return byId !== -1 ? byId : Math.min(cursor.index, filtered.length - 1);
+  }, [filtered, cursor]);
+  const current: Submission | undefined = filtered[currentIndex];
+  // Same curated order the strip shows and the client receives.
+  const currentPhotos = current ? shownPhotos(current) : [];
+  const currentPhoto =
+    current && photoCursor.id === current.id
+      ? Math.max(0, Math.min(photoCursor.index, currentPhotos.length - 1))
+      : 0;
+
+  // A new person starts at the top of the details, never mid-way down the last one's.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const currentId = current?.id;
+  useEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  }, [currentId]);
+  // The desktop slideshow fills the screen, so the photo strip (and a self
+  // tape's controls) sit along its bottom edge, where toasts appear. Lift the
+  // toasts just above them, so an Undo never covers Make first or Hide from
+  // client. Phones and tablets have their own review bar for that.
+  const [mediaEl, setMediaEl] = useState<HTMLDivElement | null>(null);
+  const [toastLift, setToastLift] = useState<number | null>(null);
+  useEffect(() => {
+    if (!mediaEl || !isDesktop) return;
+    const anchors = () => mediaEl.querySelectorAll<HTMLElement>("[data-toast-above]");
+    const measure = () => {
+      let top = Infinity;
+      anchors().forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.height > 0) top = Math.min(top, r.top);
+      });
+      setToastLift(top === Infinity ? null : Math.max(0, Math.ceil(window.innerHeight - top + 16)));
+    };
+    // The strip grows (hidden photos, uploads) and is swapped per person, and
+    // the self tape comes and goes: watch both, and the window size.
+    const resize = new ResizeObserver(measure);
+    const watch = () => {
+      resize.disconnect();
+      resize.observe(mediaEl);
+      anchors().forEach((el) => resize.observe(el));
+      measure();
+    };
+    const mutations = new MutationObserver(watch);
+    mutations.observe(mediaEl, { childList: true, subtree: true });
+    const frame = requestAnimationFrame(watch);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", measure);
+      setToastLift(null);
+    };
+  }, [mediaEl, isDesktop]);
+  useToastOffset(isDesktop && viewMode === "slideshow" ? toastLift : null);
+
+  // On phones the whole page scrolls: bring the next person's photo back into
+  // view if you'd scrolled down to their details (not on first load).
+  const slideshowRef = useRef<HTMLDivElement>(null);
+  const lastPersonId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const prev = lastPersonId.current;
+    lastPersonId.current = currentId;
+    if (!prev || !currentId || prev === currentId || isDesktop) return;
+    const el = slideshowRef.current;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY - 56;
+    if (window.scrollY > top) window.scrollTo({ top });
+  }, [currentId, isDesktop]);
+
+  const goToIndex = useCallback(
+    (index: number) => {
+      if (filtered.length === 0) return;
+      const i = Math.max(0, Math.min(index, filtered.length - 1));
+      setCursor({ id: filtered[i].id, index: i });
+    },
+    [filtered]
+  );
+  const setCurrentPhoto = (update: number | ((i: number) => number)) => {
+    if (!current) return;
+    const next = typeof update === "function" ? update(currentPhoto) : update;
+    setPhotoCursor({ id: current.id, index: next });
+  };
+  // A filter or search change starts again from the first person, and drops the
+  // selection so a bulk action never hits people you can't see.
+  const changeFilterStatus = (value: string) => {
+    setFilterStatus(value);
+    setCursor({ id: null, index: 0 });
+    setSelected(new Set());
+  };
+  const changeFilterRole = (value: string) => {
+    setFilterRole(value);
+    setCursor({ id: null, index: 0 });
+    setSelected(new Set());
+  };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    setCursor({ id: null, index: 0 });
+    setSelected(new Set());
+  };
+  const changeSort = (key: SortKey) => {
+    // Ascending, then descending, then back to newest applicant first.
+    setSort((prev) => (prev?.key !== key ? { key, dir: "asc" } : prev.dir === "asc" ? { key, dir: "desc" } : null));
+  };
+
+  // ---- Address bar ----------------------------------------------------------
+  // Switching view adds a history entry (Back returns to the grid you came
+  // from); everything else just updates the current one.
+  const pushNextUrl = useRef(false);
+  const changeView = (mode: ViewMode) => {
+    if (mode === viewMode) return;
+    pushNextUrl.current = true;
+    setViewMode(mode);
+    if (mode === "slideshow") {
+      setSelected(new Set());
+      window.scrollTo(0, 0);
+    }
+  };
+  // This page puts the scroll back itself (see below); the browser's own restore
+  // would jump to wherever the slideshow was.
+  useEffect(() => {
+    const before = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = before;
+    };
+  }, []);
+  const openPerson = (index: number) => {
+    goToIndex(index);
+    changeView("slideshow");
+  };
+  useEffect(() => {
+    if (loadState !== "ready") return;
+    const params = new URLSearchParams();
+    if (viewMode !== "slideshow") params.set("view", viewMode);
+    if (currentId) params.set("p", currentId);
+    if (filterStatus !== "all") params.set("status", filterStatus);
+    if (filterRole !== "all") params.set("role", filterRole);
+    if (query.trim()) params.set("q", query.trim());
+    const sortValue = sortParam(sort);
+    if (sortValue) params.set("sort", sortValue);
+    const search = params.toString();
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+    const push = pushNextUrl.current;
+    pushNextUrl.current = false;
+    if (url === window.location.pathname + window.location.search) return;
+    if (push) window.history.pushState(null, "", url);
+    else window.history.replaceState(null, "", url);
+  }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort]);
+  // Back and Forward between this page's own entries.
+  useEffect(() => {
+    const onPop = () => {
+      const p = new URLSearchParams(window.location.search);
+      const view = parseView(p.get("view"));
+      setViewMode(view);
+      if (view === "slideshow") window.scrollTo(0, 0);
+      setFilterStatus(p.get("status") || "all");
+      setFilterRole(p.get("role") || "all");
+      setQuery(p.get("q") || "");
+      setSort(parseSort(p.get("sort")));
+      // Back to Grid or Table keeps the person you last opened (and scrolls to
+      // them); back into the slideshow opens whoever that entry had.
+      const id = p.get("p");
+      if (id && view === "slideshow") setCursor((c) => (c.id === id ? c : { id, index: 0 }));
+      setSelected(new Set());
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // Coming back to Grid or Table: put the person you last had open in view.
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (loadState !== "ready" || viewMode === "slideshow" || !currentId) {
+      if (viewMode === "slideshow") scrolledFor.current = null;
+      return;
+    }
+    const key = `${viewMode}:${currentId}`;
+    if (scrolledFor.current === key) return;
+    scrolledFor.current = key;
+    const el = document.querySelector<HTMLElement>(`[data-card="${currentId}"]`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < chrome || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" });
+  }, [loadState, viewMode, currentId, chrome]);
+
+  // ---- Selection (Grid and Table) ---------------------------------------------
+  const lastToggled = useRef<number | null>(null);
+  const toggleSelect = (id: string, index: number, range: boolean) => {
+    const from = lastToggled.current;
+    lastToggled.current = index;
+    setSelected((prev) => {
+      const next = new Set(prev);
+      const on = !prev.has(id);
+      // Shift-click ticks (or unticks) everyone between the last box and this one.
+      const ids =
+        range && from !== null
+          ? filtered.slice(Math.min(from, index), Math.max(from, index) + 1).map((s) => s.id)
+          : [id];
+      ids.forEach((x) => (on ? next.add(x) : next.delete(x)));
+      return next;
+    });
+  };
+  const selectAll = () => setSelected(new Set(filtered.map((s) => s.id)));
+  const clearSelection = () => {
+    setSelected(new Set());
+    lastToggled.current = null;
+  };
+  const selectedPeople = useMemo(() => filtered.filter((s) => selected.has(s.id)), [filtered, selected]);
+
+  // Status changes show straight away and roll back if the save fails. A change
+  // made while an earlier one for the same person is still saving wins: only the
+  // newest request's answer is acted on.
+  const statusSeq = useRef(new Map<string, number>());
+  const [savingStatus, setSavingStatus] = useState<Set<string>>(() => new Set());
+  // An Undo runs later, so it reads everyone as they are then. Each person has at
+  // most one status toast up: a newer change to them closes the older toast, so
+  // an old Undo can never wipe out a later change.
+  const submissionsRef = useRef(submissions);
+  useEffect(() => {
+    submissionsRef.current = submissions;
+  });
+  const statusToasts = useRef(new Map<string, number>());
+  const closeStatusToast = (id: string) => {
+    const earlier = statusToasts.current.get(id);
+    if (earlier === undefined) return;
+    toast.dismiss(earlier);
+    statusToasts.current.delete(id);
+  };
+  const changeStatus = async (s: Submission, status: Status, { undoable = true } = {}) => {
+    const prev = s.status;
+    if (prev === status) return;
+    const seq = (statusSeq.current.get(s.id) ?? 0) + 1;
+    statusSeq.current.set(s.id, seq);
+    const apply = (value: Status) =>
+      setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, status: value } : x)));
+    apply(status);
+    setSavingStatus((set) => new Set(set).add(s.id));
+
+    let ok = false;
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, status }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    if (statusSeq.current.get(s.id) !== seq) return; // a newer change took over
+    setSavingStatus((set) => {
+      const next = new Set(set);
+      next.delete(s.id);
+      return next;
+    });
+
+    const name = fullName(s);
+    if (!ok) {
+      apply(prev);
+      toast(`Couldn't save ${name}'s status. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => changeStatus({ ...s, status: prev }, status, { undoable }) },
+      });
+      return;
+    }
+    closeStatusToast(s.id);
+    if (undoable) {
+      const toastId = toast(statusMessage(name, status), {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            if (statusToasts.current.get(s.id) === toastId) statusToasts.current.delete(s.id);
+            // Only if they're still what this toast set.
+            const now = submissionsRef.current.find((x) => x.id === s.id);
+            if (now && now.status === status) changeStatus(now, prev, { undoable: false });
+          },
+        },
+      });
+      statusToasts.current.set(s.id, toastId);
+    }
+  };
+
+  // Several people at once from the bulk bar: one request, all or nothing, with Undo.
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const patchStatuses = async (ids: string[], status: Status) => {
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids, status }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+  const bulkSetStatus = async (people: Submission[], status: Status) => {
+    const targets = people.filter((s) => s.status !== status);
+    const label = STATUSES.find((st) => st.value === status)!.label.toLowerCase();
+    if (targets.length === 0) {
+      toast(people.length === 1 ? `Already ${label}` : `They're all ${label} already`);
+      return;
+    }
+    const before = new Map(targets.map((s) => [s.id, s.status]));
+    setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status } : x)));
+    clearSelection();
+    setBulkSaving(true);
+    const ok = await patchStatuses([...before.keys()], status);
+    setBulkSaving(false);
+    const n = targets.length;
+    const who = `${n} ${n === 1 ? "person" : "people"}`;
+    if (!ok) {
+      setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
+      toast(`Couldn't update ${who}. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => bulkSetStatus(targets, status) },
+      });
+      return;
+    }
+    const done =
+      status === "shortlisted" ? `Shortlisted ${who}` : status === "booked" ? `Booked ${who}` : status === "rejected" ? `Rejected ${who}` : `Moved ${who} back to new`;
+    before.forEach((_, id) => closeStatusToast(id));
+    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before, status) } });
+  };
+  // Puts back only the people still at what the bulk change set. Anyone changed
+  // since keeps that later change.
+  const undoBulk = async (all: Map<string, Status>, status: Status) => {
+    const before = new Map(
+      [...all].filter(([id]) => submissionsRef.current.find((x) => x.id === id)?.status === status)
+    );
+    const changedSince = all.size - before.size;
+    if (changedSince > 0) {
+      toast(
+        before.size === 0
+          ? "Nothing to undo. They've all been changed since."
+          : `Undone, except ${changedSince} ${changedSince === 1 ? "person" : "people"} changed since.`
+      );
+    }
+    if (before.size === 0) return;
+    setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
+    const groups = new Map<Status, string[]>();
+    before.forEach((st, id) => groups.set(st, [...(groups.get(st) ?? []), id]));
+    const results = await Promise.all([...groups].map(([st, ids]) => patchStatuses(ids, st)));
+    if (results.every(Boolean)) return;
+    // Put back what the server actually has.
+    toast("Couldn't undo all of that. Reloading the list.", { tone: "error" });
+    load();
+  };
+
+  // ---- Notes ------------------------------------------------------------
+  // What the server has for each note, and whose notes are being sent right
+  // now. The notes box reads these when it opens, so coming back to someone
+  // whose note didn't save shows "Not saved" instead of looking fine.
+  const [savedNotes, setSavedNotes] = useState<Record<string, string>>({});
+  const [notesSending, setNotesSending] = useState<Record<string, number>>({});
+  const notesSeq = useRef(new Map<string, number>());
+  const saveNotes = useCallback(
+    async (id: string, admin_notes: string, { keepalive = false }: { keepalive?: boolean } = {}) => {
+      const seq = (notesSeq.current.get(id) ?? 0) + 1;
+      notesSeq.current.set(id, seq);
+      setNotesSending((m) => ({ ...m, [id]: (m[id] ?? 0) + 1 }));
+      let ok = false;
+      try {
+        const res = await fetch("/api/admin/submissions", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, admin_notes }),
+          keepalive,
+        });
+        ok = res.ok;
+      } catch {
+        ok = false;
+      }
+      setNotesSending((m) => {
+        const next = { ...m, [id]: (m[id] ?? 1) - 1 };
+        if (next[id] <= 0) delete next[id];
+        return next;
+      });
+      // Only the newest send for a person says what the server has.
+      if (ok && notesSeq.current.get(id) === seq) setSavedNotes((m) => ({ ...m, [id]: admin_notes }));
+      return ok;
+    },
+    []
+  );
+  const setNotesLocally = (id: string, admin_notes: string) =>
+    setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, admin_notes } : s)));
+
+  // Notes with changes the server doesn't have yet. While there are any, leaving
+  // or reloading the page asks first.
+  const unsavedNotes = useRef(new Set<string>());
+  const onNotesDirty = useCallback((id: string, dirty: boolean) => {
+    if (dirty) unsavedNotes.current.add(id);
+    else unsavedNotes.current.delete(id);
+  }, []);
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (unsavedNotes.current.size === 0) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+  const onNotesBackgroundFail = useCallback(
+    (id: string, name: string, notes: string) => {
+      const report = () =>
+        toast(`Couldn't save the note for ${name}.`, {
+          tone: "error",
+          action: {
+            label: "Retry",
+            onClick: async () => {
+              if (await saveNotes(id, notes)) {
+                onNotesDirty(id, false);
+                toast(`Saved the note for ${name}`);
+              } else {
+                report();
+              }
+            },
+          },
+        });
+      report();
+    },
+    [saveNotes, onNotesDirty, toast]
+  );
+
+  const deleteSubmission = async (s: Submission) => {
+    const ok = await confirm({
+      title: "Delete this applicant?",
+      body: `${fullName(s)} and their photos will be gone from this casting. This can't be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/admin/submissions?id=${s.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(String(res.status));
+      setSubmissions((prev) => prev.filter((x) => x.id !== s.id));
+      toast(`Deleted ${fullName(s)}`);
+    } catch {
+      toast(`Couldn't delete ${fullName(s)}. Try again.`, { tone: "error" });
+    }
+  };
+
+  // Closing or reopening applications: shows at once, Undo in the toast, rolls
+  // back with a message if the save fails.
+  const [savingJobStatus, setSavingJobStatus] = useState(false);
+  // The toast's Undo runs later, so read the job as it is then, not as it was.
+  const jobRef = useRef(job);
+  useEffect(() => {
+    jobRef.current = job;
+  });
+  const setJobStatus = async (status: "open" | "closed", { undoable = true } = {}) => {
+    const job = jobRef.current;
+    if (!job || job.status === status) return;
+    const prev = job.status;
+    setJob((j) => (j ? { ...j, status } : j));
+    setSavingJobStatus(true);
+    let ok = false;
+    try {
+      const res = await fetch("/api/admin/jobs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: job.id, status }),
+      });
+      ok = res.ok;
+    } catch {
+      ok = false;
+    }
+    setSavingJobStatus(false);
+    if (!ok) {
+      setJob((j) => (j ? { ...j, status: prev } : j));
+      toast(status === "closed" ? "Couldn't close applications. Try again." : "Couldn't reopen applications. Try again.", {
+        tone: "error",
+      });
+      return;
+    }
+    if (undoable) {
+      toast(status === "closed" ? "Applications closed" : "Applications reopened", {
+        action: { label: "Undo", onClick: () => setJobStatus(prev === "closed" ? "closed" : "open", { undoable: false }) },
+      });
+    }
+  };
+
+  const loadShareLinks = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/admin/share-links?job_id=${jobId}`);
+      if (!res.ok) throw new Error(String(res.status));
+      setShareLinks(await res.json());
+      setLinksState("ready");
+    } catch {
+      setLinksState("error");
+    }
+  }, [jobId]);
+
+  useEffect(() => {
+    loadShareLinks();
+  }, [loadShareLinks]);
+
+  // Optimistic: the strip responds at once; a failed save puts it back.
+  const savePhotoOrder = async (s: Submission, next: string[], onFail?: () => void) => {
+    const prev = s.display_photos;
+    setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: next } : x)));
+    try {
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, display_photos: next }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: prev } : x)));
+      onFail?.();
+      toast(`Couldn't save ${fullName(s)}'s photos. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => savePhotoOrder({ ...s, display_photos: prev }, next) },
+      });
+    }
+  };
+
+  const movePhoto = (s: Submission, from: number, to: number) => {
+    const list = [...shownPhotos(s)];
+    if (to < 0 || to >= list.length || from === to) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    // The photo you moved stays selected (and goes back with it if the save fails).
+    setPhotoCursor({ id: s.id, index: to });
+    savePhotoOrder(s, list, () => setPhotoCursor({ id: s.id, index: from }));
+  };
+
+  const hidePhoto = (s: Submission, url: string) => savePhotoOrder(s, shownPhotos(s).filter((p) => p !== url));
+
+  const restorePhoto = (s: Submission, url: string) => savePhotoOrder(s, [...shownPhotos(s), url]);
+
+  const restoreAllPhotos = (s: Submission) => savePhotoOrder(s, [...shownPhotos(s), ...hiddenPhotos(s)]);
+
+  // XHR rather than fetch so we can show real upload progress.
+  const uploadPhotos = (s: Submission, files: FileList) => {
+    if (upload) {
+      toast("Wait for the current upload to finish.");
+      return;
+    }
+    const count = files.length;
+    setUpload({ id: s.id, count, progress: 0 });
+    setPhotoNote(null);
+    const fd = new FormData();
+    fd.append("submission_id", s.id);
+    Array.from(files).forEach((f) => fd.append("photos", f));
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/admin/submissions/photos");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload({ id: s.id, count, progress: e.loaded / e.total });
+    };
+    xhr.onload = () => {
+      setUpload(null);
+      let data: { error?: string; failed?: { name: string; reason: string }[]; display_photos?: string[]; portfolio?: string[] } = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* not JSON */
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const text = data.error || "Upload failed. Try again.";
+        setPhotoNote({ id: s.id, text });
+        toast(`Couldn't add photos for ${fullName(s)}`, { tone: "error" });
+        return;
+      }
+      const added = count - (data.failed?.length ?? 0);
+      if (data.failed?.length) {
+        setPhotoNote({
+          id: s.id,
+          text: `${data.failed.length} file${data.failed.length === 1 ? "" : "s"} skipped: ${data.failed
+            .map((f) => `${f.name} (${f.reason})`)
+            .join(", ")}`,
+        });
+      }
+      setSubmissions((prev) =>
+        prev.map((x) =>
+          x.id === s.id ? { ...x, display_photos: data.display_photos ?? x.display_photos, portfolio: data.portfolio ?? x.portfolio } : x
+        )
+      );
+      if (added > 0) toast(`Added ${added} photo${added === 1 ? "" : "s"} for ${fullName(s)}`);
+    };
+    xhr.onerror = () => {
+      setUpload(null);
+      setPhotoNote({ id: s.id, text: "Couldn't upload. Check your connection and try again." });
+    };
+    xhr.send(fd);
+  };
+
+  // Preload next submission's photos
+  useEffect(() => {
+    if (viewMode !== "slideshow" || !filtered[currentIndex + 1]) return;
+    const next = filtered[currentIndex + 1];
+    const photos = [...(next.digis || []), ...(next.portfolio || [])];
+    photos.forEach((url) => {
+      const img = new window.Image();
+      img.src = url;
+    });
+  }, [currentIndex, filtered, viewMode]);
+
+  // Keyboard. Never while typing, with a modifier held (Cmd+S is "save", not
+  // "shortlist") or with a dialog open. The list of keys is in ShortcutsSheet.
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selected.size > 0 && !document.querySelector('[aria-modal="true"], [role="menu"]')) {
+        clearSelection();
+        return;
+      }
+      if (shouldIgnoreHotkey(e)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcuts(true);
+        return;
+      }
+      if (viewMode !== "slideshow") return;
+
+      if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        // Shift + arrows: through this person's photos.
+        e.preventDefault();
+        if (!current || currentPhotos.length === 0) return;
+        const step = e.key === "ArrowRight" ? 1 : -1;
+        setPhotoCursor({ id: current.id, index: Math.max(0, Math.min(currentPhotos.length - 1, currentPhoto + step)) });
+        if (current.self_tape_url) setMediaTab({ id: current.id, tab: "photos" });
+        return;
+      }
+      if (e.shiftKey) return;
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === "ArrowRight" || key === "ArrowDown" || key === "j") {
+        e.preventDefault();
+        goToIndex(currentIndex + 1);
+      } else if (key === "ArrowLeft" || key === "ArrowUp" || key === "k") {
+        e.preventDefault();
+        goToIndex(currentIndex - 1);
+      } else if (key === "Home") {
+        e.preventDefault();
+        goToIndex(0);
+      } else if (key === "End") {
+        e.preventDefault();
+        goToIndex(filtered.length - 1);
+      } else if (current && !e.repeat) {
+        const toggle = (status: Status) => changeStatus(current, current.status === status ? "new" : status);
+        if (key === "s") toggle("shortlisted");
+        else if (key === "b") toggle("booked");
+        else if (key === "r") toggle("rejected");
+        else if (key === "n") changeStatus(current, "new");
+      }
+    };
+
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  });
+
+  // Swipe support for mobile photo navigation
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStart.current) return;
+    const dx = e.changedTouches[0].clientX - touchStart.current.x;
+    const dy = e.changedTouches[0].clientY - touchStart.current.y;
+    // Only swipe if horizontal movement > vertical and > 50px
+    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) {
+      if (dx < 0 && currentPhoto < currentPhotos.length - 1) {
+        setCurrentPhoto((p) => p + 1);
+      } else if (dx > 0 && currentPhoto > 0) {
+        setCurrentPhoto((p) => p - 1);
+      }
+    }
+    touchStart.current = null;
+  };
+
+  // Exports what you're looking at (filters, search and sort), or just the ticked people.
+  const exportCSV = (people: Submission[] = filtered, { selection = false } = {}) => {
+    if (people.length === 0) {
+      toast("Nothing to export for this filter");
+      return;
+    }
+    const csv = buildCsv(people, (id) => (picksBySubmission.get(id) ?? []).map((p) => p.client));
+    // Name the file after the filters so several exports are easy to tell apart.
+    const parts = [job?.slug || "applicants"];
+    if (selection) parts.push("selected");
+    else {
+      if (filterRole !== "all") parts.push(slugPart(filterRole));
+      if (filterStatus !== "all") parts.push(filterStatus);
+      if (query.trim()) parts.push(slugPart(query.trim()));
+    }
+    parts.push(localDate());
+    downloadCsv(`${parts.filter(Boolean).join("-")}.csv`, csv);
+    toast(`Exported ${people.length} ${people.length === 1 ? "applicant" : "applicants"}`);
+  };
+
+  const clearFilters = () => {
+    setFilterStatus("all");
+    setFilterRole("all");
+    setQuery("");
+    setCursor({ id: null, index: 0 });
+    setSelected(new Set());
+  };
+  const emptyFilterMessage = (() => {
+    const status = STATUSES.find((st) => st.value === filterStatus)?.label.toLowerCase();
+    const who =
+      filterStatus === "picked" ? "applicants picked by a client" : status ? `${status} applicants` : "applicants";
+    const q = query.trim();
+    if (q) return `No ${who}${filterRole !== "all" ? ` for ${filterRole}` : ""} match “${q}”.`;
+    return `No ${who}${filterRole !== "all" ? ` for ${filterRole}` : ""}.`;
+  })();
+
+  const openShare = () => {
+    setShowShareModal(true);
+    loadShareLinks();
+  };
+  // Search: in the top bar on desktop, above the filters on phones and tablets.
+  const searchField = (className: string) => (
+    <div className={`relative ${className}`}>
+      <svg
+        className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-neutral-400"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+      <input
+        ref={searchRef}
+        type="search"
+        value={query}
+        onChange={(e) => changeQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (query) changeQuery("");
+            else e.currentTarget.blur();
+          } else if (e.key === "Enter" && viewMode !== "slideshow" && filtered.length === 1) {
+            openPerson(0);
+          }
+        }}
+        placeholder="Search name or Instagram"
+        aria-label="Search applicants"
+        aria-keyshortcuts="/"
+        autoComplete="off"
+        spellCheck={false}
+        className="field field-sm w-full pl-8 max-sm:h-10 max-sm:text-base lg:pr-8"
+      />
+      {!query && (
+        <kbd
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2 top-1/2 hidden h-5 min-w-5 -translate-y-1/2 items-center justify-center rounded border border-nice-border bg-neutral-50 px-1 font-sans text-xs text-neutral-500 lg:inline-flex"
+        >
+          /
+        </kbd>
+      )}
+    </div>
+  );
+
+  const closedLabel = job?.status === "open" ? "Close applications" : "Reopen applications";
+  const pageActions = (
+    <>
+      {isDesktop && searchField("w-64")}
+      <button type="button" onClick={openShare} className="btn btn-secondary btn-sm">
+        <ShareIcon />
+        <span className={isDesktop ? "" : "max-[359px]:sr-only"}>{isDesktop ? "Share shortlist" : "Share"}</span>
+      </button>
+      {isDesktop && (
+        <button type="button" onClick={() => exportCSV()} className="btn btn-secondary btn-sm">
+          Export CSV
+        </button>
+      )}
+      <MoreMenu
+        label="More actions"
+        items={[
+          ...(isDesktop ? [] : [{ label: "Export CSV", onSelect: () => exportCSV() }]),
+          ...(job
+            ? [
+                { label: closedLabel, onSelect: () => setJobStatus(job.status === "open" ? "closed" : "open") },
+                { label: "View application form", onSelect: () => window.open(`/${job.slug}`, "_blank", "noopener") },
+              ]
+            : []),
+          ...(isDesktop ? [{ label: "Keyboard shortcuts", hint: "?", onSelect: () => setShowShortcuts(true) }] : []),
+        ]}
+      />
+    </>
+  );
+
+  if (loadState === "notfound") return <JobNotFound />;
+
+  return (
+    <div className="min-h-screen bg-white" style={{ ["--chrome" as string]: `${chrome}px` }}>
+      <AdminHeader
+        current="/admin"
+        width="6xl"
+        actions={isDesktop ? pageActions : undefined}
+      />
+
+      {/* The casting: where you are, its status, and how you're looking at it.
+          Sticky under the admin header on desktop; scrolls away on phones. */}
+      <div ref={jobBarRef} className="border-b border-nice-border bg-white lg:sticky lg:top-14 lg:z-20">
+        <div className="mx-auto max-w-6xl px-5 sm:px-6 py-3 lg:py-2.5">
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-3 lg:items-center">
+            {/* Title block: never squeezed to nothing. Wraps to two lines on phones;
+                one line on desktop, with the full title on hover. */}
+            <div className="min-w-0 flex-1 basis-64">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1 lg:flex lg:h-8 lg:items-center lg:gap-3">
+                  <div className="min-w-0 lg:flex lg:items-baseline lg:gap-1.5">
+                    <nav aria-label="Breadcrumb" className="shrink-0 text-xs text-neutral-500 lg:text-sm">
+                      <AdminLink href="/admin" onClick={backToCastings} className="hover:text-nice-black">
+                        Castings
+                      </AdminLink>
+                      <span aria-hidden="true" className="mx-1.5 text-neutral-300">/</span>
+                    </nav>
+                    <h1
+                      className="mt-0.5 text-lg font-semibold leading-snug text-nice-black line-clamp-2 lg:mt-0 lg:block lg:truncate lg:text-base"
+                      title={job?.title}
+                    >
+                      {job?.title ?? <Skeleton className="mt-1 h-5 w-56 max-w-full lg:mt-0" />}
+                    </h1>
+                  </div>
+                  <div className="mt-1.5 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500 lg:mt-0">
+                    {job && (
+                      <JobStatusMenu status={job.status} slug={job.slug} saving={savingJobStatus} onSetStatus={setJobStatus} />
+                    )}
+                    {loadState === "ready" ? (
+                      <>
+                        <span aria-live="polite">
+                          {filtered.length !== submissions.length
+                            ? `Showing ${filtered.length} of ${submissions.length}`
+                            : `${submissions.length} applicant${submissions.length === 1 ? "" : "s"}`}
+                        </span>
+                        {newSinceVisitCount > 0 && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span aria-hidden="true" className="size-1.5 rounded-full bg-nice-black" />
+                            {newSinceVisitCount} since last visit
+                          </span>
+                        )}
+                      </>
+                    ) : loadState === "loading" ? (
+                      <Skeleton className="h-4 w-24" />
+                    ) : null}
+                  </div>
+                </div>
+                {!isDesktop && <div className="flex shrink-0 items-center gap-2 pt-1">{pageActions}</div>}
+              </div>
+            </div>
+
+            {/* Filters and view */}
+            <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
+              {/* Phones reviewing in the slideshow don't need the search taking a row;
+                  it's there in Grid and Table, or whenever a search is active. */}
+              {!isDesktop && searchField(`w-full sm:w-56 ${viewMode === "slideshow" && !query ? "max-sm:hidden" : ""}`)}
+              <select
+                aria-label="Filter by status"
+                value={filterStatus}
+                onChange={(e) => changeFilterStatus(e.target.value)}
+                className="field field-sm w-auto min-w-0 flex-1 max-sm:h-10 max-sm:text-base sm:flex-none"
+              >
+                <option value="all">All{loadState === "ready" ? ` (${roleFiltered.length})` : ""}</option>
+                {STATUSES.map((st) => (
+                  <option key={st.value} value={st.value}>
+                    {st.label}
+                    {loadState === "ready" ? ` (${statusCounts[st.value]})` : ""}
+                  </option>
+                ))}
+                {(pickedCount > 0 || filterStatus === "picked") && (
+                  <option value="picked">Picked by client ({pickedCount})</option>
+                )}
+              </select>
+              {availableRoles.length > 0 && (
+                <select
+                  aria-label="Filter by role"
+                  value={filterRole}
+                  onChange={(e) => changeFilterRole(e.target.value)}
+                  className="field field-sm w-auto min-w-0 flex-1 max-sm:h-10 max-sm:text-base sm:flex-none"
+                >
+                  <option value="all">All roles</option>
+                  {availableRoles.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {/* On phones the view switch gets its own row when there's a role filter too. */}
+              <div
+                className={`segmented ml-auto max-sm:h-10 ${
+                  availableRoles.length > 0 ? "max-sm:ml-0 max-sm:w-full max-sm:*:flex-1 max-sm:*:justify-center" : ""
+                }`}
+                role="group"
+                aria-label="View"
+              >
+                {(["slideshow", "grid", "table"] as ViewMode[]).map((mode) => (
+                  <button key={mode} type="button" aria-pressed={viewMode === mode} onClick={() => changeView(mode)}>
+                    {mode === "slideshow" ? "Slideshow" : mode === "grid" ? "Grid" : "Table"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <main id="main">
+      {loadState === "loading" ? (
+        <JobViewSkeleton view={viewMode} />
+      ) : loadState === "error" ? (
+        <ErrorState title="Couldn't load the applicants." message="Check your connection and try again." onRetry={retryLoad} />
+      ) : filtered.length === 0 ? (
+        <div className="px-6 py-16 text-center">
+          {submissions.length === 0 ? (
+            <>
+              <p className="text-sm text-neutral-600">No one has applied yet.</p>
+              {job && (
+                <a href={`/${job.slug}`} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm mt-4">
+                  View application form
+                </a>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="text-sm text-neutral-600">{emptyFilterMessage}</p>
+              <button type="button" onClick={clearFilters} className="btn btn-secondary btn-sm mt-4">
+                {query.trim() && filterStatus === "all" && filterRole === "all" ? "Clear search" : "Clear filters"}
+              </button>
+            </>
+          )}
+        </div>
+      ) : viewMode === "slideshow" ? (
+        /* ========== SLIDESHOW VIEW ========== */
+        <div ref={slideshowRef} className="mx-auto max-w-6xl px-4 py-4 max-lg:pb-24 sm:px-6 sm:py-6">
+          {/* Phones: who, then media, then details (with a bar at the bottom).
+              Desktop: media on the left; who and details on the right. */}
+          <div className="flex flex-col gap-4 lg:grid lg:h-[calc(100dvh-var(--chrome)-3rem)] lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[auto_minmax(0,1fr)] lg:gap-x-6 lg:gap-y-0">
+            {/* Who: counter, name, status. */}
+            <div className="lg:col-start-2 lg:row-start-1 lg:pb-4">
+              <div className="flex items-center justify-between lg:mb-4">
+                <span className="text-sm text-neutral-500 tabular-nums">
+                  {currentIndex + 1} of {filtered.length}
+                </span>
+                <div className="hidden gap-1 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => setShowShortcuts(true)}
+                    aria-label="Keyboard shortcuts"
+                    title="Keyboard shortcuts (?)"
+                    className="btn btn-ghost btn-icon size-8 p-0 text-sm text-neutral-500"
+                  >
+                    ?
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goToIndex(currentIndex - 1)}
+                    disabled={currentIndex === 0}
+                    aria-label="Previous person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
+                  >
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => goToIndex(currentIndex + 1)}
+                    disabled={currentIndex === filtered.length - 1}
+                    aria-label="Next person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
+                  >
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              {current && (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isNewSinceVisit(current) && <NewDot />}
+                    <h2 className="text-xl font-semibold">
+                      {current.first_name} {current.last_name}
+                    </h2>
+                    <StatusBadge status={current.status} />
+                    <PickBadge picks={picksBySubmission.get(current.id)} />
+                  </div>
+                  {/* "@handle", the same as Grid and Table, whether they typed
+                      @name, name or a whole instagram.com link. Anything that
+                      isn't a handle is shown as typed, without a link. */}
+                  {(() => {
+                    const handle = instagramHandle(current.instagram);
+                    if (handle) {
+                      return (
+                        <a
+                          href={`https://instagram.com/${handle}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-1 inline-block text-sm text-neutral-500 hover:text-nice-black"
+                        >
+                          @{handle}
+                        </a>
+                      );
+                    }
+                    const raw = current.instagram?.trim();
+                    return raw ? <p className="mt-1 break-words text-sm text-neutral-500">{raw}</p> : null;
+                  })()}
+                </>
+              )}
+            </div>
+
+            {/* Media: the self tape or the big photo, with the photo strip under it */}
+            <div ref={setMediaEl} className="flex min-h-0 flex-col gap-3 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+              {current && (() => {
+                const hidden = hiddenPhotos(current);
+                const showVideo = !!current.self_tape_url && !(mediaTab?.id === current.id && mediaTab.tab === "photos");
+                const isRegistration = job?.type === "registration";
+                const selectPhoto = (i: number) => {
+                  setCurrentPhoto(i);
+                  if (current.self_tape_url) setMediaTab({ id: current.id, tab: "photos" });
+                };
+                return (
+                  <>
+                    {current.self_tape_url && (
+                      <div className="segmented h-8 self-start" role="group" aria-label="Show">
+                        <button
+                          type="button"
+                          aria-pressed={showVideo}
+                          onClick={() => setMediaTab({ id: current.id, tab: "video" })}
+                        >
+                          Self tape
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!showVideo}
+                          onClick={() => setMediaTab({ id: current.id, tab: "photos" })}
+                        >
+                          Photos ({currentPhotos.length})
+                        </button>
+                      </div>
+                    )}
+                    {showVideo ? (
+                      <SelfTape
+                        key={`tape-${current.id}`}
+                        url={current.self_tape_url}
+                        shape={tapeShapes[current.id]}
+                        onShapeChange={(shape) => setTapeShapes((m) => ({ ...m, [current.id]: shape }))}
+                      />
+                    ) : (
+                      <PhotoViewer
+                        name={fullName(current)}
+                        photos={currentPhotos}
+                        index={currentPhoto}
+                        onIndex={setCurrentPhoto}
+                        hiddenCount={hidden.length}
+                        onRestoreAll={() => restoreAllPhotos(current)}
+                        onTouchStart={handleTouchStart}
+                        onTouchEnd={handleTouchEnd}
+                      />
+                    )}
+                    <PhotoStrip
+                      key={`strip-${current.id}`}
+                      photos={currentPhotos}
+                      hidden={hidden}
+                      index={currentPhoto}
+                      isRegistration={isRegistration}
+                      onSelect={selectPhoto}
+                      onMove={(from, to) => movePhoto(current, from, to)}
+                      onHide={(url) => hidePhoto(current, url)}
+                      onRestore={(url) => restorePhoto(current, url)}
+                      hiddenOpen={hiddenOpenFor === current.id}
+                      onToggleHidden={() => setHiddenOpenFor((v) => (v === current.id ? null : current.id))}
+                      onAdd={(files) => uploadPhotos(current, files)}
+                      upload={upload?.id === current.id ? upload : null}
+                      error={photoNote?.id === current.id ? photoNote.text : ""}
+                    />
+                  </>
+                );
+              })()}
+            </div>
+
+            {/* Details panel. On desktop it scrolls on its own, with a thin
+                scrollbar and a fade at the bottom so it's clear there's more.
+                `relative` keeps its screen-reader-only text (absolutely
+                positioned) inside its own scroll box: without it that text
+                lands far below the screen and the whole page grows a scroll. */}
+            <div
+              ref={panelRef}
+              className="relative flex min-h-0 flex-col pb-8 lg:col-start-2 lg:row-start-2 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
+            >
+              {current && (
+                <>
+                  {(() => {
+                    const role = parseRoleFromNotes(current.admin_notes);
+                    if (!role) return null;
+                    const theme = roleTheme(role);
+                    return (
+                      <div className={`mb-1 rounded-xl px-4 py-3 ${theme.bg}`}>
+                        <div className="flex items-center gap-2">
+                          <span aria-hidden="true" className={`size-2 rounded-full ${theme.dot}`} />
+                          <span className={`text-xs font-medium ${theme.text} opacity-70`}>Casting for</span>
+                        </div>
+                        <p className={`mt-0.5 text-lg font-semibold ${theme.text}`}>{role}</p>
+                      </div>
+                    );
+                  })()}
+                  <PickNotes picks={picksBySubmission.get(current.id)} />
+                  {job?.type === "registration" && current.registration_data && (
+                    <RegistrationSummary s={current} />
+                  )}
+
+                  {/* Status. On phones Shortlist lives in the bar at the bottom. */}
+                  <div className="mt-3 first:mt-0">
+                    <div className="max-lg:hidden">
+                      <ShortlistButton
+                        status={current.status}
+                        saving={savingStatus.has(current.id)}
+                        onChange={(next) => changeStatus(current, next)}
+                      />
+                    </div>
+                    <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
+                    {current.status === "shortlisted" && liveLinkCount > 0 && (
+                      <p className="hint mt-1.5">
+                        Booked people stay on the client link{liveLinkCount === 1 ? "" : "s"} with a Booked tag.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Notes sit right under the decision: they're used on almost everyone. */}
+                  <div className="mt-5">
+                    <NotesField
+                      key={`notes-${current.id}`}
+                      id={current.id}
+                      name={fullName(current)}
+                      value={current.admin_notes ?? ""}
+                      savedValue={savedNotes[current.id] ?? current.admin_notes ?? ""}
+                      sending={!!notesSending[current.id]}
+                      onChange={(text) => setNotesLocally(current.id, text)}
+                      save={saveNotes}
+                      onDirtyChange={onNotesDirty}
+                      onBackgroundFail={onNotesBackgroundFail}
+                    />
+                  </div>
+
+                  <div className="mt-4">
+                    <SubmissionDetails key={`details-${current.id}`} s={current} />
+                  </div>
+
+                  <div className="mt-6 border-t border-nice-border pt-4">
+                    <button
+                      type="button"
+                      onClick={() => deleteSubmission(current)}
+                      className="btn btn-ghost btn-sm w-full text-neutral-500 hover:bg-red-50 hover:text-red-600"
+                    >
+                      Delete applicant
+                    </button>
+                    <p className="mt-3 hidden text-center text-xs text-neutral-500 lg:block">
+                      Arrows move between people, S shortlists.{" "}
+                      <button
+                        type="button"
+                        onClick={() => setShowShortcuts(true)}
+                        className="underline decoration-neutral-300 underline-offset-2 hover:text-nice-black hover:decoration-nice-black"
+                      >
+                        All shortcuts
+                      </button>
+                    </p>
+                  </div>
+                  {/* The fade: stuck to the bottom while there's more below, and
+                      after the last line once you reach the end, so it never
+                      greys out the shortcuts hint. */}
+                  <div aria-hidden="true" className="pointer-events-none sticky bottom-0 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
+                </>
+              )}
+            </div>
+          </div>
+          {!isDesktop && current && (
+            <PhoneReviewBar
+              status={current.status}
+              saving={savingStatus.has(current.id)}
+              hasPrev={currentIndex > 0}
+              hasNext={currentIndex < filtered.length - 1}
+              onPrev={() => goToIndex(currentIndex - 1)}
+              onNext={() => goToIndex(currentIndex + 1)}
+              onStatus={(next) => changeStatus(current, next)}
+            />
+          )}
+        </div>
+      ) : (
+        <div className={`mx-auto max-w-6xl px-5 py-6 sm:px-6 ${selectedPeople.length > 0 ? "pb-28" : ""}`}>
+          {viewMode === "grid" ? (
+            <ApplicantGrid
+              list={filtered}
+              selected={selected}
+              onToggle={toggleSelect}
+              onOpen={openPerson}
+              isNew={isNewSinceVisit}
+              picksFor={picksFor}
+            />
+          ) : (
+            <ApplicantTable
+              list={filtered}
+              selected={selected}
+              onToggle={toggleSelect}
+              onToggleAll={() => (filtered.every((s) => selected.has(s.id)) ? clearSelection() : selectAll())}
+              onOpen={openPerson}
+              isNew={isNewSinceVisit}
+              picksFor={picksFor}
+              sort={sort}
+              onSort={changeSort}
+            />
+          )}
+          {selectedPeople.length > 0 && (
+            <BulkBar
+              count={selectedPeople.length}
+              total={filtered.length}
+              busy={bulkSaving}
+              onSelectAll={selectAll}
+              onClear={clearSelection}
+              onStatus={(status) => bulkSetStatus(selectedPeople, status)}
+              onExport={() => exportCSV(selectedPeople, { selection: true })}
+            />
+          )}
+        </div>
+      )}
+      </main>
+
+      <ShortcutsSheet open={showShortcuts} onClose={() => setShowShortcuts(false)} />
+      <ShareModal
+        open={showShareModal}
+        onClose={() => setShowShareModal(false)}
+        jobId={jobId}
+        links={shareLinks}
+        linksState={linksState}
+        onReload={loadShareLinks}
+        onLinkCount={onLinkIds.size}
+        nameOf={nameOf}
+      />
+    </div>
+  );
+}
