@@ -118,14 +118,14 @@ export function CastingCard({
   const config = mergeConfig(job.asset_config);
   const visibility = job.visibility === "private" ? "private" : "public";
   const open = job.status === "open";
-  const tags = isReg
+  // What the form asks for. A registration's form is fixed, so it gets none.
+  const asks = isReg
     ? []
     : ([
         config.digis.enabled && "Digitals",
         config.portfolio.enabled && "Portfolio",
         config.self_tape.enabled && "Self tape",
         config.previous_work.enabled && "Previous work",
-        job.brief_url && "PDF brief",
       ].filter(Boolean) as string[]);
   const shootPast = job.shoot_date ? isPastDate(job.shoot_date) : false;
   const stats = job.stats;
@@ -198,14 +198,20 @@ export function CastingCard({
             </span>
           </>
         )}
-        {tags.length > 0 && (
+        {(asks.length > 0 || job.brief_url) && (
           <span className="flex flex-wrap gap-1">
-            <span className="sr-only">Asks for:</span>
-            {tags.map((tag) => (
+            {asks.length > 0 && <span className="sr-only">Asks for:</span>}
+            {asks.map((tag) => (
               <span key={tag} className="badge badge-neutral">
                 {tag}
               </span>
             ))}
+            {job.brief_url && (
+              <span className="badge badge-neutral">
+                <span className="sr-only">{asks.length > 0 ? ". Has a " : "Has a "}</span>
+                PDF brief
+              </span>
+            )}
           </span>
         )}
       </div>

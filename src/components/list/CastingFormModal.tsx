@@ -399,13 +399,12 @@ export function EditCastingModal({
       const formData = new FormData();
       formData.append("id", job.id);
       formData.append("title", title.trim());
-      if (!isReg) {
-        formData.append("description", description);
-        formData.append("shoot_date", shootDate || "");
-        formData.append("asset_config", JSON.stringify(config));
-        if (briefFile) formData.append("brief", briefFile);
-        if (removeBrief) formData.append("remove_brief", "true");
-      }
+      formData.append("description", description);
+      formData.append("shoot_date", shootDate || "");
+      if (briefFile) formData.append("brief", briefFile);
+      if (removeBrief) formData.append("remove_brief", "true");
+      // A registration's form is fixed, so its form settings are left alone.
+      if (!isReg) formData.append("asset_config", JSON.stringify(config));
       const res = await fetch("/api/admin/jobs", { method: "PATCH", body: formData });
       if (res.status === 401) {
         onSignedOut();
@@ -461,30 +460,33 @@ export function EditCastingModal({
           placeholder="Title"
           autoFocus
         />
+        {/* Registrations show these on their first screen too, so they stay editable. */}
+        <DescriptionField
+          value={description}
+          onChange={setDescription}
+          hint={isReg ? "Shown at the start of the registration." : undefined}
+        />
+        <ShootDateField value={shootDate} onChange={setShootDate} />
+        <BriefField
+          file={briefFile}
+          onFile={(f) => {
+            setBriefFile(f);
+            if (f) setRemoveBrief(false);
+          }}
+          currentUrl={removeBrief ? null : job.brief_url}
+          onRemoveCurrent={() => setRemoveBrief(true)}
+          removed={removeBrief}
+        />
         {!isReg && (
-          <>
-            <DescriptionField value={description} onChange={setDescription} />
-            <ShootDateField value={shootDate} onChange={setShootDate} />
-            <BriefField
-              file={briefFile}
-              onFile={(f) => {
-                setBriefFile(f);
-                if (f) setRemoveBrief(false);
-              }}
-              currentUrl={removeBrief ? null : job.brief_url}
-              onRemoveCurrent={() => setRemoveBrief(true)}
-              removed={removeBrief}
-            />
-            <FormSettings
-              config={config}
-              open={settingsOpen}
-              onToggle={() => setSettingsOpen((o) => !o)}
-              onChange={(next) => {
-                setConfig(next);
-                if (error && !assetConfigError(next)) setError("");
-              }}
-            />
-          </>
+          <FormSettings
+            config={config}
+            open={settingsOpen}
+            onToggle={() => setSettingsOpen((o) => !o)}
+            onChange={(next) => {
+              setConfig(next);
+              if (error && !assetConfigError(next)) setError("");
+            }}
+          />
         )}
       </form>
     </Modal>
@@ -551,10 +553,10 @@ function TitleField({
   );
 }
 
-function DescriptionField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function DescriptionField({ value, onChange, hint = "Shown to applicants." }: { value: string; onChange: (v: string) => void; hint?: string }) {
   const id = useId();
   return (
-    <Field id={id} label="Description" hint="Shown to applicants.">
+    <Field id={id} label="Description" hint={hint}>
       <textarea
         id={id}
         value={value}
