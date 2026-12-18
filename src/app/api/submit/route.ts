@@ -206,25 +206,10 @@ function findSubmissionProblem(body: any, isRegistration: boolean, assetConfig: 
     return null;
   }
 
+  // Photo counts aren't checked here: the form checks them before sending, and
+  // an application is never turned away over how many photos it has (as before).
   // Same defaults the form uses when a casting has no settings saved.
   const cfg = (assetConfig && typeof assetConfig === "object" ? assetConfig : {}) as Record<string, Record<string, unknown> | undefined>;
-  const digis = { enabled: true, required: true, min: 4, max: 8, ...(cfg.digis || {}) };
-  const digiCount = Array.isArray(body.digis) ? body.digis.length : 0;
-  if (digis.enabled && digis.required) {
-    const min = Number(digis.min) || 1;
-    if (digiCount < min) {
-      return { error: `Add at least ${min} digital${min !== 1 ? "s" : ""}.`, step: "digis", field: "digis" };
-    }
-  }
-  const maxDigis = Number(digis.max) || 8;
-  if (digis.enabled && digiCount > maxDigis) {
-    const over = digiCount - maxDigis;
-    return {
-      error: `This casting takes up to ${maxDigis} digitals. Remove ${over} and send it again.`,
-      step: "digis",
-      field: "digis",
-    };
-  }
   const selfTape = { enabled: false, required: false, ...(cfg.self_tape || {}) };
   if (selfTape.enabled && selfTape.required && !text(body.self_tape_url)) {
     return { error: "Add a link to your self tape.", step: "self_tape", field: "self_tape_url" };
