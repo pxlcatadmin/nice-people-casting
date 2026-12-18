@@ -13,6 +13,11 @@ const SAVE_AFTER_MS = 700;
  *
  * Each note belongs to the person it was typed for (drafts are kept per id),
  * so text never carries over from one person to the next.
+ *
+ * A note that fails to save is kept and sent again the next time notes are
+ * saved (moving on, closing the sheet, switching apps, closing the tab) and
+ * when the connection comes back. onResult hears every result with the
+ * person's id, so the page can say so if that person is no longer on screen.
  */
 export function useNoteDrafts({
   write,
@@ -21,8 +26,8 @@ export function useNoteDrafts({
 }: {
   write: (id: string, patch: SelectionPatch) => Promise<WriteResult>;
   flushNow: () => void;
-  /** Lets the page react to a dead link or picks being switched off. */
-  onResult?: (result: WriteResult) => void;
+  /** Every save's result, with whose note it was. */
+  onResult?: (result: WriteResult, id: string) => void;
 }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [statuses, setStatuses] = useState<Record<string, NoteStatus>>({});
@@ -30,6 +35,8 @@ export function useNoteDrafts({
   // What the server has (or is being sent) for each person.
   const sent = useRef(new Map<string, string>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Notes whose last save failed: sent again by commitAll and when back online.
+  const failed = useRef(new Set<string>());
   const onResultRef = useRef(onResult);
   useEffect(() => {
     onResultRef.current = onResult;
@@ -59,14 +66,17 @@ export function useNoteDrafts({
       write(id, { note: draft }).then((result) => {
         const current = draftsRef.current[id];
         if (result.ok) {
+          failed.current.delete(id);
           // Only say "Saved" if nothing newer has been typed since.
           if (current === draft) setStatus(id, "saved");
         } else {
           // Forget it was sent, so the next commit or Try again sends it again.
           if (sent.current.get(id) === draft) sent.current.delete(id);
+          // Worth sending again later, unless the person or the link has gone.
+          if (!result.dead && !result.selectionsOff && !result.gone) failed.current.add(id);
           setStatus(id, "error");
         }
-        onResultRef.current?.(result);
+        onResultRef.current?.(result, id);
       });
     },
     [write, setStatus],
@@ -95,13 +105,13 @@ export function useNoteDrafts({
     [commit],
   );
 
-  /** Save every note still waiting for its pause. */
+  /** Save every note still waiting for its pause, and send failed ones again. */
   const commitAll = useCallback(() => {
-    for (const id of [...timers.current.keys()]) commit(id);
+    for (const id of new Set([...timers.current.keys(), ...failed.current])) commit(id);
   }, [commit]);
 
   // Switching apps on a phone or closing the tab doesn't blur the field,
-  // so save there too.
+  // so save there too. Notes that failed go again when the signal is back.
   useEffect(() => {
     const onHidden = () => {
       if (document.visibilityState === "hidden") commitAll();
@@ -110,13 +120,18 @@ export function useNoteDrafts({
       commitAll();
       flushNow();
     };
+    const onOnline = () => {
+      for (const id of [...failed.current]) commit(id);
+    };
     document.addEventListener("visibilitychange", onHidden);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("online", onOnline);
     return () => {
       document.removeEventListener("visibilitychange", onHidden);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("online", onOnline);
     };
-  }, [commitAll, flushNow]);
+  }, [commit, commitAll, flushNow]);
 
   /** The note to show for a person: what they've typed, else what's saved. */
   const valueFor = useCallback(

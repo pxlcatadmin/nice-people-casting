@@ -128,7 +128,68 @@ function ClientLookbook() {
     }
   }, [toast]);
 
-  const notes = useNoteDrafts({ write, flushNow, onResult: handleWriteResult });
+  // What's on screen right now, for save results that arrive later: a
+  // message only needs a toast if the place it belongs isn't showing.
+  const onScreen = useRef<{ data: ShareData | null; activeId: string | null; sheetIds: string[] | null }>({
+    data: null,
+    activeId: null,
+    sheetIds: null,
+  });
+  const firstNameOf = (id: string) =>
+    onScreen.current.data?.submissions.find((s) => s.id === id)?.first_name ?? "this person";
+  /** Is this person's note field showing (person view, or the picks sheet when it's open)? */
+  const noteOnScreen = (id: string) => {
+    const { data: d, activeId: a, sheetIds: sheet } = onScreen.current;
+    const person = d?.submissions.find((s) => s.id === id);
+    if (!d?.allow_selections || !person?.selected) return false;
+    return sheet ? sheet.includes(id) : a === id;
+  };
+
+  // Toasts about notes that couldn't be saved, one per person.
+  const noteToasts = useRef(new Map<string, number>());
+  // People whose last pick failed: that message's Try again sends their note too.
+  const pickFailed = useRef(new Set<string>());
+  const retryNote = useRef<(id: string) => void>(() => {});
+  const dismissNoteToast = useCallback((id: string) => {
+    const shown = noteToasts.current.get(id);
+    if (shown === undefined) return;
+    toast.dismiss(shown);
+    noteToasts.current.delete(id);
+  }, [toast]);
+
+  /**
+   * A note's save came back. If it failed and the client has moved on (next
+   * person, back to the grid, sheet closed), the error under the field can't
+   * be seen any more, so say it in a toast with Try again. The note is kept
+   * and sent again anyway when they leave the page or the signal comes back.
+   */
+  const handleNoteResult = useCallback((result: WriteResult, id: string) => {
+    if (result.ok) {
+      dismissNoteToast(id);
+      return;
+    }
+    if (result.dead || result.selectionsOff) {
+      handleWriteResult(result);
+      return;
+    }
+    if (pickFailed.current.has(id) || noteOnScreen(id)) return;
+    dismissNoteToast(id);
+    const name = firstNameOf(id);
+    noteToasts.current.set(
+      id,
+      result.gone
+        ? toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" })
+        : toast(`Couldn't save your note about ${name}.`, {
+            tone: "error",
+            action: { label: "Try again", onClick: () => retryNote.current(id) },
+          }),
+    );
+  }, [handleWriteResult, dismissNoteToast, toast]);
+
+  const notes = useNoteDrafts({ write, flushNow, onResult: handleNoteResult });
+  useEffect(() => {
+    retryNote.current = notes.retry;
+  });
 
   // Bumped by "Try again" to load the shortlist again.
   const [loadKey, setLoadKey] = useState(0);
@@ -183,6 +244,10 @@ function ClientLookbook() {
   const activeIndex = activeParam ? ordered.findIndex((s) => s.id === activeParam) : -1;
   const active = activeIndex >= 0 ? ordered[activeIndex] : null;
   const activeId = active?.id ?? null;
+
+  useEffect(() => {
+    onScreen.current = { data, activeId, sheetIds: picksOpen ? sheetIds : null };
+  });
 
   // Tab title: the casting, the open person, or what's wrong with the link.
   usePageTitle(
@@ -288,6 +353,7 @@ function ClientLookbook() {
 
     const tap = (pickTaps.current.get(id) ?? 0) + 1;
     pickTaps.current.set(id, tap);
+    pickFailed.current.delete(id);
     applyPick(id, selected);
     if (selected) setBounceId(id);
 
@@ -302,6 +368,7 @@ function ClientLookbook() {
     write(id, { selected }).then((result) => {
       if (result.ok) {
         savedPicks.current.set(id, selected);
+        if (pickTaps.current.get(id) === tap) pickFailed.current.delete(id);
         return;
       }
       if (undoToast !== null) toast.dismiss(undoToast);
@@ -312,6 +379,9 @@ function ClientLookbook() {
       // A newer tap on this person is in charge of what the heart shows.
       if (pickTaps.current.get(id) !== tap) return;
       applyPick(id, savedPicks.current.get(id) ?? !selected);
+      // One message for both: this one's Try again saves their note as well.
+      pickFailed.current.add(id);
+      dismissNoteToast(id);
       if (result.gone) {
         toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
       } else {
@@ -321,7 +391,7 @@ function ClientLookbook() {
         });
       }
     });
-  }, [data, notes, write, handleWriteResult, applyPick, toast]);
+  }, [data, notes, write, handleWriteResult, applyPick, toast, dismissNoteToast]);
 
   useEffect(() => {
     setPickRef.current = setPick;
