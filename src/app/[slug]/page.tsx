@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useParams } from "next/navigation";
 import {
   AGREEMENT_CLAUSES,
@@ -9,6 +9,13 @@ import {
 } from "@/lib/talent-agreement";
 import Image from "next/image";
 import { createClient } from "@supabase/supabase-js";
+import { StatePage } from "@/components/ui/StatePage";
+import { NotFoundState } from "@/components/ui/NotFoundState";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { usePageTitle } from "@/components/ui/usePageTitle";
+import { FormHeader } from "@/components/form/FormHeader";
+
+const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -86,37 +93,51 @@ function normalizeField(val: unknown, def: FieldConfig): FieldConfig {
   return def;
 }
 
+type JobError = "" | "not_found" | "closed" | "server" | "network";
+type JobFetchResult = { job: JobInfo | null; error: JobError };
+
+// Only a 404 means the casting doesn't exist. A 500 or a dropped connection
+// gets "Try again", so a valid link never looks dead.
+async function fetchJob(slug: string): Promise<JobFetchResult> {
+  try {
+    const res = await fetch(`/api/jobs/${slug}`, { cache: "no-store" });
+    if (res.status === 404) return { job: null, error: "not_found" };
+    if (!res.ok) return { job: null, error: "server" };
+    const job: JobInfo = await res.json();
+    return { job, error: job.status === "closed" ? "closed" : "" };
+  } catch {
+    return { job: null, error: "network" };
+  }
+}
+
 export default function SubmissionForm() {
   const { slug } = useParams();
   const [job, setJob] = useState<JobInfo | null>(null);
   const [jobLoading, setJobLoading] = useState(true);
-  const [jobError, setJobError] = useState("");
+  const [jobError, setJobError] = useState<JobError>("");
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [submitProgress, setSubmitProgress] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
+  usePageTitle(job?.title);
+
+  const applyJobResult = useCallback((result: JobFetchResult) => {
+    setJobError(result.error);
+    if (result.job) setJob(result.job);
+    setJobLoading(false);
+  }, []);
+
   useEffect(() => {
-    async function fetchJob() {
-      try {
-        const res = await fetch(`/api/jobs/${slug}`);
-        if (!res.ok) {
-          setJobError("not_found");
-        } else {
-          const data = await res.json();
-          if (data.status === "closed") {
-            setJobError("closed");
-          }
-          setJob(data);
-        }
-      } catch {
-        setJobError("error");
-      }
-      setJobLoading(false);
-    }
-    fetchJob();
-  }, [slug]);
+    fetchJob(String(slug)).then(applyJobResult);
+  }, [slug, applyJobResult]);
+
+  const retryJob = () => {
+    setJobError("");
+    setJobLoading(true);
+    fetchJob(String(slug)).then(applyJobResult);
+  };
 
   // A "back" link, but only when we actually know where the visitor came from.
   //
@@ -668,61 +689,53 @@ export default function SubmissionForm() {
   };
 
   if (jobLoading) {
+    // The real header and a page-shaped placeholder, so nothing jumps when the casting arrives.
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={108}
-          height={48}
-          className="mb-6 animate-pulse"
-          unoptimized
-        />
+      <div className="min-h-screen bg-white">
+        <FormHeader step={0} total={0} />
+        <main id="main" aria-busy="true" className="max-w-lg mx-auto px-6 py-8">
+          <p role="status" className="sr-only">Loading the casting</p>
+          <Skeleton className="h-8 w-3/4" />
+          <Skeleton className="mt-5 h-4 w-full" />
+          <Skeleton className="mt-2 h-4 w-11/12" />
+          <Skeleton className="mt-2 h-4 w-2/3" />
+          <Skeleton className="mt-10 h-11 w-full rounded-full" />
+        </main>
       </div>
     );
   }
 
   if (jobError === "not_found") {
+    return <NotFoundState />;
+  }
+
+  if (jobError === "server" || jobError === "network" || !job) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={135}
-          height={60}
-          className="mb-6"
-          unoptimized
-        />
-        <h1 className="text-2xl font-semibold text-center mb-3">
-          Page not found
-        </h1>
-        <p className="text-gray-500 text-center max-w-sm">
-          This casting link doesn&apos;t exist. Check the URL and try again,
-          or contact Nice People if you think this is a mistake.
-        </p>
-      </div>
+      <StatePage
+        title="We couldn't load this casting"
+        message={
+          jobError === "network"
+            ? "Check your connection and try again."
+            : "Something went wrong on our side. Please try again in a moment."
+        }
+        primary={{ label: "Try again", onClick: retryJob }}
+        secondary={{ label: "See open castings", href: "/castings" }}
+      />
     );
   }
 
   if (jobError === "closed") {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={135}
-          height={60}
-          className="mb-6"
-          unoptimized
-        />
-        <h1 className="text-2xl font-semibold text-center mb-3">
-          Applications closed
-        </h1>
-        <p className="text-gray-500 text-center max-w-sm">
-          This casting call is no longer accepting submissions.
-          Follow us on Instagram for future opportunities.
-        </p>
-      </div>
+      <StatePage
+        title={job.type === "registration" ? "Registration closed" : "Applications closed"}
+        message={
+          job.type === "registration"
+            ? "This registration link is no longer active."
+            : `${job.title} is no longer taking applications. We post new castings on Instagram first.`
+        }
+        primary={{ label: "See open castings", href: "/castings" }}
+        secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
+      />
     );
   }
 
@@ -784,34 +797,13 @@ export default function SubmissionForm() {
 
   return (
     <div className="min-h-screen bg-white">
-      {/* Header */}
-      <div className="sticky top-0 bg-white/90 backdrop-blur-sm border-b border-nice-border z-10">
-        <div className="max-w-lg mx-auto px-6 py-4 flex items-center justify-between">
-          <Image
-            src="/nice-people-logo.png"
-            alt="Nice People"
-            width={81}
-            height={36}
-            unoptimized
-          />
-          <div className="flex gap-1.5">
-            {Array.from({ length: TOTAL_STEPS }, (_, i) => i + 1).map((s) => (
-              <div
-                key={s}
-                className={`h-1 w-8 rounded-full transition-colors ${
-                  s <= step ? "bg-nice-black" : "bg-nice-border"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
+      <FormHeader step={step} total={TOTAL_STEPS} />
 
       {/* Form */}
-      <div className="max-w-lg mx-auto px-6 py-8">
+      <main id="main" className="max-w-lg mx-auto px-6 py-8">
         <div key={step} className="animate-fade-in">
         {/* Welcome Screen */}
-        {currentStepName === "welcome" && job && (
+        {currentStepName === "welcome" && (
           <div className="space-y-6">
             {backLink && (
               <a
@@ -1948,7 +1940,7 @@ export default function SubmissionForm() {
             </button>
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 }
