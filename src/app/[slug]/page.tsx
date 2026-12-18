@@ -216,6 +216,8 @@ export default function SubmissionForm() {
   const restoredRef = useRef(false);
   const hasDraftRef = useRef(false);
   const [restoredNote, setRestoredNote] = useState<{ when: string; photos: number } | null>(null);
+  // When this device last sent an application for this casting (castings only).
+  const [appliedOn, setAppliedOn] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [reg, setReg] = useState<RegState>(EMPTY_REG);
@@ -224,6 +226,12 @@ export default function SubmissionForm() {
   const restoreProgress = useCallback((loaded: JobInfo) => {
     if (restoredRef.current) return;
     restoredRef.current = true;
+    if (loaded.type !== "registration") {
+      try {
+        const applied = localStorage.getItem(`np_applied_${slug}`);
+        if (applied) setAppliedOn(applied);
+      } catch {}
+    }
     const { draft, autofill } = readSavedProgress(String(slug));
     if (!draft && !autofill) return;
 
@@ -461,6 +469,7 @@ export default function SubmissionForm() {
   const stepProblems = (name: string) => stepProblemsWith(name, checkContext());
 
   const getButtonLabel = () => {
+    if (currentStepName === "welcome" && appliedOn) return "Apply again";
     if (step === TOTAL_STEPS) return submitting ? "Submitting..." : isRegistration ? "Submit registration" : "Submit application";
     if (currentStepName === "portfolio" && portfolioFiles.length === 0) return "Skip";
     if (currentStepName === "portfolio_reg" && portfolioFiles.length === 0) return "Skip";
@@ -741,6 +750,11 @@ export default function SubmissionForm() {
         console.error("Profile save error:", profileErr);
       }
 
+      if (!isRegistration) {
+        try {
+          localStorage.setItem(`np_applied_${slug}`, new Date().toISOString());
+        } catch {}
+      }
       setSubmitted(true);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
@@ -886,8 +900,13 @@ export default function SubmissionForm() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [changeStep]);
 
-  // Once the application is sent, drop the extra entry so Back leaves normally.
+  // Once the application is sent, start the thank-you page at the top and drop
+  // the extra history entry so Back leaves normally.
   useEffect(() => {
+    if (submitted) {
+      window.scrollTo({ top: 0 });
+      document.getElementById("main")?.focus({ preventScroll: true });
+    }
     if (submitted && historyGuardRef.current) {
       historyGuardRef.current = false;
       ignorePopRef.current = true;
@@ -1007,6 +1026,52 @@ export default function SubmissionForm() {
     );
   }
 
+  if (submitted && !isRegistration) {
+    const moreHref = backLink?.href.startsWith("/") ? backLink.href : "/castings";
+    return (
+      <StatePage
+        title="Thanks for applying"
+        message={
+          <>
+            We&apos;ve received your application for {job.title}. If you&apos;re selected, we&apos;ll be in touch by
+            email or Instagram.
+          </>
+        }
+        logoHref={moreHref}
+        primary={{ label: "See other castings", href: moreHref }}
+        secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
+      >
+        {!profileId && (
+          <div className="mx-auto mt-4 w-full max-w-xs border-t border-nice-border pt-8 sm:max-w-sm">
+            <p className="text-neutral-500 text-xs mb-3">
+              Save your details for next time - no re-typing, no re-uploading photos.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const profileData = {
+                  ...form,
+                  digis: uploadedDigiUrls,
+                };
+                localStorage.setItem("np_auth_action", "save_profile");
+                localStorage.setItem("np_profile_data", JSON.stringify(profileData));
+                if (submissionId) localStorage.setItem("np_submission_id", submissionId);
+                supabase.auth.signInWithOAuth({
+                  provider: "google",
+                  options: { redirectTo: `${window.location.origin}/auth/callback` },
+                });
+              }}
+              className="btn btn-secondary btn-lg w-full text-neutral-700"
+            >
+              <GoogleIcon />
+              Save profile with Google
+            </button>
+          </div>
+        )}
+      </StatePage>
+    );
+  }
+
   if (submitted) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
@@ -1111,6 +1176,13 @@ export default function SubmissionForm() {
                 <span aria-hidden="true">←</span>
                 {backLink?.label ?? "All castings"}
               </a>
+            )}
+            {appliedOn && (
+              <div role="status" className="rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
+                You applied for this casting on{" "}
+                {new Date(appliedOn).toLocaleDateString("en-AU", { day: "numeric", month: "long" })}. We&apos;ll be
+                in touch if you&apos;re selected. If something&apos;s changed, you can apply again.
+              </div>
             )}
             <div>
               <h1 className="text-2xl font-semibold">{job.title}</h1>
