@@ -13,14 +13,14 @@ import { NotFoundState } from "@/components/ui/NotFoundState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 import { Spinner } from "@/components/ui/Spinner";
-import { useConfirm } from "@/components/ui/UIProvider";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
 import { RegistrationReview } from "@/components/form/RegistrationReview";
-import { startHandoff, dropStaleProfileHandoff } from "@/components/form/authHandoff";
+import { startHandoff, dropStaleProfileHandoff, signOutHere, withTimeout } from "@/components/form/authHandoff";
 import {
   type Issues,
   format,
@@ -121,10 +121,36 @@ function withoutPrivateFields(reg: Partial<RegState> | undefined) {
   return copy;
 }
 
+/**
+ * Who is signed in with Google on this form, kept for this tab only so a
+ * refresh doesn't sign them out. savedDigis is everything on their profile.
+ */
+type ProfileSession = {
+  id: string;
+  email: string;
+  slug: string;
+  savedDigis: string[];
+  found: boolean;
+};
+const PROFILE_SESSION_KEY = "np_profile_session";
+// Most digitals kept on a saved profile.
+const PROFILE_DIGI_MAX = 30;
+
+function forgetProfileSession() {
+  try {
+    sessionStorage.removeItem(PROFILE_SESSION_KEY);
+  } catch {}
+}
+
 /** Progress saved on this device, and details from a Google sign-in, if any. */
-function readSavedProgress(slug: string): { draft: SavedDraft | null; autofill: AutofillProfile | null } {
+function readSavedProgress(slug: string): {
+  draft: SavedDraft | null;
+  autofill: AutofillProfile | null;
+  session: ProfileSession | null;
+} {
   let draft: SavedDraft | null = null;
   let autofill: AutofillProfile | null = null;
+  let session: ProfileSession | null = null;
   try {
     const saved = localStorage.getItem(`np_draft_${slug}`);
     if (saved) {
@@ -150,7 +176,16 @@ function readSavedProgress(slug: string): { draft: SavedDraft | null; autofill: 
   } catch {
     autofill = null;
   }
-  return { draft, autofill };
+  try {
+    const raw = sessionStorage.getItem(PROFILE_SESSION_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as ProfileSession;
+      if (saved && saved.id && saved.slug === slug) session = saved;
+    }
+  } catch {
+    session = null;
+  }
+  return { draft, autofill, session };
 }
 
 /** "earlier today", "yesterday" or "3 December". */
@@ -232,6 +267,7 @@ export default function SubmissionForm() {
   const [uploadCount, setUploadCount] = useState({ done: 0, total: 0 });
   const router = useRouter();
   const confirm = useConfirm();
+  const toast = useToast();
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
@@ -248,7 +284,7 @@ export default function SubmissionForm() {
   const hasDraftRef = useRef(false);
   const [restoredNote, setRestoredNote] = useState<
     | { kind: "draft"; when: string; photos: number; bank: boolean }
-    | { kind: "profile"; found: boolean; photos: number }
+    | { kind: "profile"; found: boolean; failed: boolean; kept: boolean; photos: number; email: string }
     | null
   >(null);
   // When this device last sent an application for this casting (castings only).
@@ -257,6 +293,12 @@ export default function SubmissionForm() {
   // Register again opens the form anyway.
   const [registerAgain, setRegisterAgain] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
+  const [signedInEmail, setSignedInEmail] = useState("");
+  // Saved digitals that didn't fit this casting's limit, or were taken out:
+  // shown under the grid so they can be added back.
+  const [spareSavedDigis, setSpareSavedDigis] = useState<string[]>([]);
+  // How updating the saved profile went after sending, for the thank-you page.
+  const [profileUpdate, setProfileUpdate] = useState<"saved" | "failed" | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [reg, setReg] = useState<RegState>(EMPTY_REG);
   const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
@@ -270,13 +312,19 @@ export default function SubmissionForm() {
         if (applied) setAppliedOn(applied);
       } catch {}
     }
-    const { draft, autofill } = readSavedProgress(String(slug));
-    if (!draft && !autofill) return;
+    const { draft, autofill, session } = readSavedProgress(String(slug));
+    if (!draft && !autofill && !session) return;
 
+    const isReg = loaded.type === "registration";
+    const cfg = buildConfig(loaded.asset_config);
+    const digiMax = cfg.digis?.max || 8;
     let nextForm: FormState = { ...EMPTY_FORM };
     let nextReg: RegState = { ...EMPTY_REG };
     let target = 1;
     let saved: string[] = [];
+    let spare: string[] = [];
+    let signedIn: ProfileSession | null = null;
+    let kept = false;
 
     if (draft) {
       nextForm = { ...nextForm, ...draft.form };
@@ -286,35 +334,57 @@ export default function SubmissionForm() {
     }
     if (autofill) {
       const p = autofill;
-      setProfileId(p.id);
+      // Anything already typed on this device stays; the profile fills the gaps.
+      const fill = (key: keyof FormState, fromProfile: unknown) => {
+        const current = nextForm[key];
+        const value = fromProfile === null || fromProfile === undefined ? "" : String(fromProfile);
+        if (current && current !== EMPTY_FORM[key]) {
+          if (value && value !== current) kept = true;
+          return current;
+        }
+        return value || current;
+      };
       nextForm = {
         ...nextForm,
-        first_name: p.first_name || nextForm.first_name,
-        last_name: p.last_name || nextForm.last_name,
-        email: p.email || nextForm.email,
-        phone: p.phone || nextForm.phone,
-        instagram: p.instagram || nextForm.instagram,
-        date_of_birth: p.date_of_birth || nextForm.date_of_birth,
-        gender: p.gender || nextForm.gender,
-        height_cm: p.height_cm ? String(p.height_cm) : nextForm.height_cm,
-        bust_cm: p.bust_cm ? String(p.bust_cm) : nextForm.bust_cm,
-        waist_cm: p.waist_cm ? String(p.waist_cm) : nextForm.waist_cm,
-        hips_cm: p.hips_cm ? String(p.hips_cm) : nextForm.hips_cm,
-        shoe_size: p.shoe_size || nextForm.shoe_size,
-        hair_color: p.hair_color || nextForm.hair_color,
-        eye_color: p.eye_color || nextForm.eye_color,
-        experience_level: p.experience_level || nextForm.experience_level,
-        experience_notes: p.experience_notes || nextForm.experience_notes,
+        first_name: fill("first_name", p.first_name),
+        last_name: fill("last_name", p.last_name),
+        email: fill("email", p.email),
+        phone: fill("phone", p.phone),
+        instagram: fill("instagram", p.instagram),
+        date_of_birth: fill("date_of_birth", p.date_of_birth),
+        gender: fill("gender", p.gender),
+        height_cm: fill("height_cm", p.height_cm),
+        bust_cm: fill("bust_cm", p.bust_cm),
+        waist_cm: fill("waist_cm", p.waist_cm),
+        hips_cm: fill("hips_cm", p.hips_cm),
+        shoe_size: fill("shoe_size", p.shoe_size),
+        hair_color: fill("hair_color", p.hair_color),
+        eye_color: fill("eye_color", p.eye_color),
+        experience_level: fill("experience_level", p.experience_level),
+        experience_notes: fill("experience_notes", p.experience_notes),
       };
-      // Pre-load saved digis
-      if (Array.isArray(p.saved_digis) && p.saved_digis.length > 0) saved = p.saved_digis;
-      // Back from Google: carry on at About you (step 2)
-      target = 2;
+      const all: string[] = Array.isArray(p.saved_digis)
+        ? p.saved_digis.filter((u: unknown): u is string => typeof u === "string")
+        : [];
+      signedIn = {
+        id: String(p.id),
+        email: String(p.email || ""),
+        slug: String(slug),
+        savedDigis: all,
+        found: Boolean(p.first_name),
+      };
+      // Back from Google: carry on at About you, or further on if they'd got there.
+      if (target < 2) target = 2;
+    } else if (session) {
+      signedIn = session;
+    }
+    if (signedIn) {
+      // Only as many saved digitals as this casting takes; the rest wait under the grid.
+      saved = signedIn.savedDigis.slice(0, digiMax);
+      spare = signedIn.savedDigis.slice(digiMax);
     }
 
     // Never open past a step that still needs something (photos aren't kept).
-    const isReg = loaded.type === "registration";
-    const cfg = buildConfig(loaded.asset_config);
     const stepList = buildSteps(cfg, isReg);
     target = Math.min(target, stepList.length);
     const ctx: StepContext = { form: nextForm, reg: nextReg, config: cfg, isRegistration: isReg, digiCount: saved.length, portfolioCount: 0 };
@@ -329,8 +399,38 @@ export default function SubmissionForm() {
     setReg(nextReg);
     setSavedDigiUrls(saved);
     setStep(target);
-    if (autofill) {
-      setRestoredNote({ kind: "profile", found: Boolean(autofill.first_name), photos: saved.length });
+    if (signedIn) {
+      const who = signedIn;
+      setProfileId(who.id);
+      setSignedInEmail(who.email);
+      setSpareSavedDigis(spare);
+      try {
+        sessionStorage.setItem(PROFILE_SESSION_KEY, JSON.stringify(who));
+      } catch {}
+      if (!autofill) {
+        // After a refresh: only stay signed in if Google still says it's them.
+        supabase.auth
+          .getSession()
+          .then(({ data }) => {
+            if (data.session?.user.id === who.id) return;
+            forgetProfileSession();
+            setProfileId(null);
+            setSignedInEmail("");
+            setSavedDigiUrls([]);
+            setSpareSavedDigis([]);
+          })
+          .catch(() => {});
+      }
+    }
+    if (autofill && signedIn) {
+      setRestoredNote({
+        kind: "profile",
+        found: signedIn.found,
+        failed: Boolean(autofill.load_failed),
+        kept,
+        photos: saved.length,
+        email: signedIn.email,
+      });
     } else if (draft && (target > 1 || nextForm.first_name)) {
       setRestoredNote({
         kind: "draft",
@@ -368,7 +468,7 @@ export default function SubmissionForm() {
   // Previews come straight from the photos, so they can't drift out of step.
   const digiItems = useMemo(
     () => [
-      ...savedDigiUrls.map((url) => ({ key: url, src: url })),
+      ...savedDigiUrls.map((url) => ({ key: url, src: url, tag: "Saved" })),
       ...digiFiles.map((f) => ({ key: previewFor(f), src: previewFor(f) })),
     ],
     [savedDigiUrls, digiFiles]
@@ -441,19 +541,37 @@ export default function SubmissionForm() {
     setDigiFiles((prev) => [...prev, ...files]);
   };
 
+  // Latest number of digitals, for Undo and the saved-photo tray (their
+  // callbacks can run after later changes).
+  const digiTotalRef = useRef(0);
+  useEffect(() => {
+    digiTotalRef.current = savedDigiUrls.length + digiFiles.length;
+  }, [savedDigiUrls.length, digiFiles.length]);
+
+  /** Puts a saved digital (back) into the grid, if there's room. */
+  const addSavedDigi = (url: string, at?: number) => {
+    const max = config.digis?.max || 8;
+    if (digiTotalRef.current >= max) return;
+    digiTotalRef.current += 1;
+    clearFieldError("digis");
+    setSpareSavedDigis((prev) => prev.filter((u) => u !== url));
+    setSavedDigiUrls((prev) => {
+      if (prev.includes(url)) return prev;
+      const next = [...prev];
+      next.splice(at ?? next.length, 0, url);
+      return next;
+    });
+  };
+
   /** Removes a digital and returns a function that puts it back (for Undo). */
   const removeDigis = (index: number) => {
     const max = config.digis?.max || 8;
     if (index < savedDigiUrls.length) {
+      // A saved digital moves to the tray under the grid, so it can come back.
       const url = savedDigiUrls[index];
       setSavedDigiUrls((prev) => prev.filter((_, i) => i !== index));
-      return () =>
-        setSavedDigiUrls((prev) => {
-          if (prev.includes(url) || prev.length + digiFiles.length >= max) return prev;
-          const next = [...prev];
-          next.splice(index, 0, url);
-          return next;
-        });
+      setSpareSavedDigis((prev) => [url, ...prev.filter((u) => u !== url)]);
+      return () => addSavedDigi(url, index);
     }
     const fileIndex = index - savedDigiUrls.length;
     const file = digiFiles[fileIndex];
@@ -751,50 +869,62 @@ export default function SubmissionForm() {
 
       if (data.submission_id) setSubmissionId(data.submission_id);
 
-      // If user is signed in, auto-save their profile so they don't need to sign in again.
-      // The application has already been received at this point, so a problem
-      // here must not show an error (it would make people send it twice).
-      if (profileId) try {
-        // Check if this is a new profile (first-timer who signed in on welcome step)
-        const { data: existingProfile } = await supabase
-          .from("profiles")
-          .select("id")
-          .eq("id", profileId)
-          .single();
-        const isNewProfile = !existingProfile;
+      // If they're signed in, update their saved profile too, then sign out of
+      // this device. The application has already been received at this point,
+      // so a problem here must not show an error (it would make people send it twice).
+      if (profileId) {
+        let outcome: "saved" | "failed" = "failed";
+        try {
+          const { data: existingProfile, error: lookupError } = await withTimeout(
+            supabase.from("profiles").select("id, saved_digis").eq("id", profileId).maybeSingle()
+          );
+          // A failed lookup isn't "no profile": don't save over one we couldn't read.
+          if (lookupError) throw lookupError;
+          const isNewProfile = !existingProfile;
+          const before: string[] = Array.isArray(existingProfile?.saved_digis) ? existingProfile.saved_digis : [];
+          // Keep every saved digital: this application's first, then the others.
+          const keepDigis = Array.from(new Set([...allDigiUrls, ...before])).slice(0, PROFILE_DIGI_MAX);
 
-        await supabase.from("profiles").upsert({
-          id: profileId,
-          email: form.email,
-          first_name: form.first_name,
-          last_name: form.last_name,
-          phone: form.phone,
-          instagram: form.instagram,
-          date_of_birth: form.date_of_birth || null,
-          gender: form.gender,
-          height_cm: form.height_cm ? parseInt(form.height_cm) : null,
-          bust_cm: form.bust_cm ? parseInt(form.bust_cm) : null,
-          waist_cm: form.waist_cm ? parseInt(form.waist_cm) : null,
-          hips_cm: form.hips_cm ? parseInt(form.hips_cm) : null,
-          shoe_size: form.shoe_size,
-          hair_color: form.hair_color,
-          eye_color: form.eye_color,
-          experience_level: form.experience_level,
-          experience_notes: form.experience_notes,
-          saved_digis: allDigiUrls,
-          updated_at: new Date().toISOString(),
-        });
+          const { error: upsertError } = await withTimeout(
+            supabase.from("profiles").upsert({
+              id: profileId,
+              email: form.email,
+              first_name: form.first_name,
+              last_name: form.last_name,
+              phone: form.phone,
+              instagram: form.instagram,
+              date_of_birth: form.date_of_birth || null,
+              gender: form.gender,
+              height_cm: form.height_cm ? parseInt(form.height_cm) : null,
+              bust_cm: form.bust_cm ? parseInt(form.bust_cm) : null,
+              waist_cm: form.waist_cm ? parseInt(form.waist_cm) : null,
+              hips_cm: form.hips_cm ? parseInt(form.hips_cm) : null,
+              shoe_size: form.shoe_size,
+              hair_color: form.hair_color,
+              eye_color: form.eye_color,
+              experience_level: form.experience_level,
+              experience_notes: form.experience_notes,
+              saved_digis: keepDigis,
+              updated_at: new Date().toISOString(),
+            })
+          );
+          if (upsertError) throw upsertError;
+          outcome = "saved";
 
-        // Send welcome email for first-time profile creation
-        if (isNewProfile) {
-          fetch("/api/welcome-email", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: form.email, first_name: form.first_name }),
-          }).catch(() => {});
+          // Send welcome email for first-time profile creation
+          if (isNewProfile) {
+            fetch("/api/welcome-email", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: form.email, first_name: form.first_name }),
+            }).catch(() => {});
+          }
+        } catch (profileErr) {
+          console.error("Profile save error:", profileErr);
         }
-      } catch (profileErr) {
-        console.error("Profile save error:", profileErr);
+        setProfileUpdate(outcome);
+        forgetProfileSession();
+        void signOutHere(supabase.auth);
       }
 
       if (!isRegistration) {
@@ -993,6 +1123,31 @@ export default function SubmissionForm() {
     }
   };
 
+  // "Not you?": sign out of Google on this device and clear the form, so
+  // someone else can fill it in without seeing or saving over these details.
+  const notYou = async () => {
+    const ok = await confirm({
+      title: "Sign out?",
+      body: `This signs ${signedInEmail || "you"} out and clears the form on this device.`,
+      confirmLabel: "Sign out",
+    });
+    if (!ok) return;
+    await signOutHere(supabase.auth);
+    forgetProfileSession();
+    localStorage.removeItem(draftKey);
+    hasDraftRef.current = false;
+    setProfileId(null);
+    setSignedInEmail("");
+    setSavedDigiUrls([]);
+    setSpareSavedDigis([]);
+    setForm(EMPTY_FORM);
+    setReg(EMPTY_REG);
+    setDigiFiles([]);
+    setPortfolioFiles([]);
+    changeStep(1);
+    toast("Signed out. The form is empty again.");
+  };
+
   const showProblems = (p: { issues: Issues; message: string }) => {
     setFieldErrors(p.issues);
     setError(p.message);
@@ -1155,6 +1310,14 @@ export default function SubmissionForm() {
     );
   }
 
+  const profileUpdateLine = profileUpdate && (
+    <p className="mx-auto mt-4 max-w-xs sm:max-w-sm">
+      {profileUpdate === "saved"
+        ? "Your saved profile was updated too."
+        : `We couldn't update your saved profile this time. Your ${isRegistration ? "registration" : "application"} was still sent.`}
+    </p>
+  );
+
   if (submitted && !isRegistration) {
     const moreHref = backLink?.href.startsWith("/") ? backLink.href : "/castings";
     return (
@@ -1170,6 +1333,7 @@ export default function SubmissionForm() {
         primary={{ label: "See other castings", href: moreHref }}
         secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
       >
+        {profileUpdateLine}
         {saveProfileOffer}
       </StatePage>
     );
@@ -1199,6 +1363,7 @@ export default function SubmissionForm() {
             ))}
           </ul>
         </div>
+        {profileUpdateLine}
         {saveProfileOffer}
       </StatePage>
     );
@@ -1220,10 +1385,30 @@ export default function SubmissionForm() {
         <fieldset disabled={submitting} className="m-0 min-w-0 border-0 p-0">
         <div key={step} ref={stepRef} className="animate-fade-in">
         {restoredNote?.kind === "profile" && (
-          <div role="status" className="mb-6 rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
-            {restoredNote.found
-              ? `We've filled in your details from your profile. Check they're still right.${restoredNote.photos > 0 ? ` Your ${restoredNote.photos} saved digitals are ready on the Digitals step.` : ""}`
-              : "You're signed in. When you send this, we'll save your details for next time."}
+          <div role="status" className="mb-6 flex items-start justify-between gap-3 rounded-lg bg-nice-gray p-3 text-sm text-neutral-700">
+            <p className="min-w-0 break-words">
+              {restoredNote.failed
+                ? `You're signed in as ${restoredNote.email}, but we couldn't load your saved profile just now. Fill in the form as usual.`
+                : restoredNote.found
+                  ? `We've filled in your details from your profile${restoredNote.kept ? " and kept what you'd already typed" : ""}. Check they're still right.${
+                      restoredNote.photos > 0
+                        ? ` Your ${restoredNote.photos} saved digital${restoredNote.photos !== 1 ? "s are" : " is"} ready on the Digitals step.`
+                        : ""
+                    }`
+                  : `You're signed in as ${restoredNote.email}. When you send this, we'll save your details for next time.`}
+              {appliedOn &&
+                ` You already applied for this casting on ${new Date(appliedOn).toLocaleDateString("en-AU", {
+                  day: "numeric",
+                  month: "long",
+                })}.`}
+            </p>
+            <button
+              type="button"
+              onClick={notYou}
+              className="-my-2 shrink-0 rounded-md px-1 py-2 text-sm font-medium text-nice-black underline underline-offset-2"
+            >
+              Not you?
+            </button>
           </div>
         )}
         {restoredNote?.kind === "draft" && (
@@ -1242,9 +1427,28 @@ export default function SubmissionForm() {
             </button>
           </div>
         )}
+        {profileId && signedInEmail && restoredNote?.kind !== "profile" && (
+          <p className="mb-3 flex flex-wrap items-center gap-x-1.5 text-xs text-neutral-500">
+            <span className="min-w-0 break-all">
+              Signed in as <span className="text-neutral-700">{signedInEmail}</span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={notYou}
+              className="-my-2 rounded-md py-2 underline underline-offset-2 hover:text-nice-black"
+            >
+              Not you?
+            </button>
+          </p>
+        )}
         {step > 1 && (
-          <p className="text-xs text-neutral-500 mb-2">
-            Step {step} of {TOTAL_STEPS}
+          <p className="mb-2 flex min-w-0 gap-1.5 text-xs text-neutral-500">
+            <span className="truncate">{job.title}</span>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0">
+              Step {step} of {TOTAL_STEPS}
+            </span>
           </p>
         )}
         {/* Welcome Screen */}
@@ -1625,6 +1829,44 @@ export default function SubmissionForm() {
               onAdd={addDigiFiles}
               onRemove={removeDigis}
             />
+
+            {(savedDigiUrls.length > 0 || spareSavedDigis.length > 0) && (
+              <div>
+                <p className="text-xs text-neutral-500">
+                  Photos marked Saved come from your profile. Remove any that don&apos;t look like you now.
+                </p>
+                {spareSavedDigis.length > 0 && (
+                  <div className="mt-4">
+                    <p className="mb-2 text-xs font-medium text-neutral-600">
+                      More saved digitals{digiItems.length >= (config.digis?.max || 8) ? ". Remove one above to use one of these." : ""}
+                    </p>
+                    <div className="grid grid-cols-5 gap-2 sm:grid-cols-6">
+                      {spareSavedDigis.map((url, i) => (
+                        <button
+                          key={url}
+                          type="button"
+                          onClick={() => addSavedDigi(url)}
+                          disabled={digiItems.length >= (config.digis?.max || 8)}
+                          aria-label={`Add saved digital ${i + 1}`}
+                          className="relative aspect-[3/4] overflow-hidden rounded-md bg-nice-gray transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element -- stored photos */}
+                          <img src={url} alt="" className="h-full w-full object-cover" />
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-white/90 text-neutral-700"
+                          >
+                            <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round">
+                              <path d="M8 3v10M3 8h10" />
+                            </svg>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

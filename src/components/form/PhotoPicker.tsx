@@ -15,7 +15,8 @@ import { useToast } from "@/components/ui/UIProvider";
  * - Removing a photo can be undone from the toast.
  */
 
-export type PhotoItem = { key: string; src: string };
+/** tag: a small label on the photo, e.g. "Saved" for one from a saved profile. */
+export type PhotoItem = { key: string; src: string; tag?: string };
 
 // One preview URL per File for the life of the page, so re-renders and Undo
 // reuse it instead of making a new one each time.
@@ -180,7 +181,19 @@ export function PhotoPicker({
         {items.map((item, i) => (
           <div key={item.key} className="relative aspect-[3/4] rounded-lg overflow-hidden bg-nice-gray">
             {/* eslint-disable-next-line @next/next/no-img-element -- local previews and stored photos */}
-            <img src={item.src} alt={`${noun[0].toUpperCase()}${noun.slice(1)} ${i + 1}`} className="w-full h-full object-cover" />
+            <img
+              src={item.src}
+              alt={`${item.tag ? `${item.tag} ${noun}` : `${noun[0].toUpperCase()}${noun.slice(1)}`} ${i + 1}`}
+              className="w-full h-full object-cover"
+            />
+            {item.tag && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1.5 left-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-medium text-neutral-700"
+              >
+                {item.tag}
+              </span>
+            )}
             <button
               type="button"
               data-remove
