@@ -20,25 +20,328 @@ body {
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
 }
 
-/* Responsive button presses */
-button, a {
-  -webkit-tap-highlight-color: transparent;
+/*
+ * Site-wide interaction rules.
+ *
+ * These live in the base layer so a Tailwind class on an element (for example
+ * transition-transform, cursor-grab or focus-visible:outline-none) still wins.
+ */
+@layer base {
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+    /* Only what actually changes on hover or press. Never width, height or
+       layout, so text swaps like "Copy link" -> "Copied" don't ease in size. */
+    transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+    transition-duration: 150ms;
+    transition-timing-function: ease;
+  }
+
+  /* Press feedback for buttons only. Links (whole cards, rows, the page) don't shrink. */
+  @media (prefers-reduced-motion: no-preference) {
+    button:active:not(:disabled),
+    .btn:active:not(:disabled, [aria-disabled="true"]) {
+      transform: scale(0.97);
+      transition-duration: 100ms;
+    }
+  }
+
+  /* Things you can click show the hand. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+  button:disabled,
+  select:disabled,
+  [role="button"][aria-disabled="true"] {
+    cursor: not-allowed;
+  }
+
+  /* One keyboard focus style: a 2px near-black ring, only for keyboard users. */
+  :focus-visible {
+    outline: 2px solid #1a1a1a;
+    outline-offset: 2px;
+  }
+  a:focus-visible {
+    border-radius: 4px;
+  }
+  /* Containers focused from code (dialogs, page regions) don't get a ring. */
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+
+  /* "Skip to content": hidden until a keyboard user tabs to it. */
+  .skip-link {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 100;
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 9999px;
+    background: #1a1a1a;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 500;
+    text-decoration: none;
+    transform: translateY(-200%);
+  }
+  .skip-link:focus,
+  .skip-link:focus-visible {
+    transform: none;
+    border-radius: 9999px;
+  }
+  /* Pages opt in by giving their content id="main". Until then the link isn't there at all. */
+  body:not(:has(#main)) .skip-link {
+    display: none;
+  }
 }
 
-button:active:not(:disabled),
-a:active {
-  transform: scale(0.97);
-  transition: transform 0.1s ease;
+/*
+ * Fields (text inputs, selects, textareas): a visible but quiet focus.
+ * Outside any layer on purpose, so it beats the old per-field
+ * focus:border-gray-400 classes and every field gets the same focus.
+ */
+:is(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
+    select,
+    textarea
+  ):focus-visible {
+  outline: none;
+  border-color: #1a1a1a;
+  box-shadow: 0 0 0 3px rgb(0 0 0 / 0.08);
 }
 
-/* Smooth transition defaults */
-button, a {
-  transition: all 0.15s ease;
+/*
+ * iPhone zooms the page in when you tap a field with text under 16px.
+ * On phone-width screens every field gets 16px. Outside any layer on purpose,
+ * so it beats text-sm / text-xs classes (Tailwind utilities live in a layer).
+ * Fields that are already bigger (text-lg and up) are left alone.
+ */
+@media (max-width: 639.98px) {
+  :is(
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="submit"], [type="button"], [type="reset"], [type="image"]),
+      select
+    ):not(.text-lg, .text-xl, .text-2xl, .text-3xl) {
+    font-size: 16px;
+    line-height: 1.25;
+  }
+  textarea:not(.text-lg, .text-xl, .text-2xl, .text-3xl) {
+    font-size: 16px;
+  }
 }
 
-/* Smooth page transitions */
-@view-transition {
-  navigation: auto;
+/*
+ * Shared design tokens as classes. Nothing here changes a page until a page uses it.
+ * See src/components/ui/README.md for how to use them.
+ *
+ * Text colours are plain Tailwind classes:
+ *   primary   text-nice-black   (#1a1a1a)
+ *   secondary text-neutral-600  (#525252)
+ *   muted     text-neutral-500  (#737373) - the lightest grey for anything someone needs to read
+ *   faint     text-neutral-400  - placeholders and disabled only, never information
+ *   neutral-300 is for dividers and decoration only
+ *   status    text-green-700 / text-amber-700 / text-red-600
+ *
+ * Utilities always win over these, so `btn btn-primary w-full` or `field h-12` work.
+ * Variant prefixes (sm:btn-lg, hover:card) don't work on component classes.
+ */
+@layer components {
+  /* ---------- Buttons ---------- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-full font-medium whitespace-nowrap select-none;
+    /* md is the default size */
+    @apply h-10 px-5 text-sm;
+    text-decoration: none;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    @apply opacity-40;
+  }
+  .btn[aria-disabled="true"] {
+    pointer-events: none;
+  }
+
+  .btn-primary {
+    @apply bg-nice-black text-white;
+  }
+  .btn-secondary {
+    @apply border border-nice-border bg-white text-nice-black;
+  }
+  .btn-ghost {
+    @apply bg-transparent text-neutral-600;
+  }
+  .btn-danger {
+    @apply border border-red-200 bg-white text-red-600;
+  }
+
+  @media (hover: hover) {
+    .btn-primary:hover:not(:disabled, [aria-disabled="true"]) {
+      @apply bg-neutral-800;
+    }
+    .btn-secondary:hover:not(:disabled, [aria-disabled="true"]) {
+      @apply border-neutral-400 bg-neutral-50;
+    }
+    .btn-ghost:hover:not(:disabled, [aria-disabled="true"]) {
+      @apply bg-neutral-100 text-nice-black;
+    }
+    .btn-danger:hover:not(:disabled, [aria-disabled="true"]) {
+      @apply bg-red-50;
+    }
+  }
+
+  /* Sizes */
+  .btn-md {
+    @apply h-10 px-5 text-sm;
+  }
+  .btn-lg {
+    @apply h-11 px-6 text-sm;
+  }
+  .btn-sm {
+    @apply h-8 gap-1 px-3 text-[13px];
+  }
+  .btn-icon {
+    @apply size-8 p-0 rounded-full;
+    display: inline-grid;
+    place-items: center;
+  }
+
+  /* On phones, small buttons get a 40px tall hit area without looking any bigger. */
+  @media (max-width: 639.98px) {
+    .btn-sm,
+    .btn-icon {
+      position: relative;
+    }
+    .btn-sm::before,
+    .btn-icon::before {
+      content: "";
+      position: absolute;
+      inset: -4px 0;
+    }
+    .btn-icon::before {
+      inset: -4px;
+    }
+  }
+
+  /* ---------- Fields ---------- */
+  .field {
+    @apply h-11 w-full rounded-lg border border-nice-border bg-white px-4 text-sm text-nice-black;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+  .field::placeholder {
+    @apply text-neutral-400;
+  }
+  .field:focus {
+    outline: none;
+    border-color: #1a1a1a;
+    box-shadow: 0 0 0 3px rgb(0 0 0 / 0.08);
+  }
+  .field:disabled {
+    @apply bg-neutral-50 text-neutral-400;
+    cursor: not-allowed;
+  }
+  .field[aria-invalid="true"] {
+    @apply border-red-300;
+  }
+  .field-sm {
+    @apply h-8 rounded-md px-3 text-[13px];
+  }
+  textarea.field {
+    @apply h-auto py-3;
+  }
+  textarea.field-sm {
+    @apply py-2;
+  }
+  select.field {
+    @apply pr-9;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23737373' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 16px 16px;
+  }
+  select.field-sm {
+    background-position: right 8px center;
+    @apply pr-8;
+  }
+
+  .label {
+    @apply mb-1.5 block text-[13px] font-medium text-neutral-700;
+  }
+  .hint {
+    @apply text-xs text-neutral-500;
+  }
+  .error-text {
+    @apply text-xs text-red-600;
+  }
+
+  /* ---------- Badges (read-only labels) ---------- */
+  .badge {
+    @apply inline-flex h-5 items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap;
+  }
+  .badge-neutral {
+    @apply bg-neutral-100 text-neutral-600;
+  }
+  .badge-green {
+    @apply bg-green-50 text-green-700;
+  }
+  .badge-amber {
+    @apply bg-amber-50 text-amber-700;
+  }
+  .badge-red {
+    @apply bg-red-50 text-red-700;
+  }
+  .badge-blue {
+    @apply bg-sky-50 text-sky-700;
+  }
+
+  /* ---------- Cards ---------- */
+  .card {
+    @apply rounded-xl border border-nice-border bg-white;
+  }
+  .card-hover {
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+  @media (hover: hover) {
+    .card-hover:hover {
+      @apply border-neutral-300 shadow-sm;
+    }
+  }
+
+  /* ---------- Segmented control (view switchers) ---------- */
+  .segmented {
+    @apply inline-flex h-8 items-center gap-0.5 rounded-full border border-nice-border bg-white p-0.5;
+  }
+  .segmented > :is(button, a) {
+    @apply inline-flex h-full items-center rounded-full px-3 text-[13px] font-medium whitespace-nowrap text-neutral-500;
+    text-decoration: none;
+  }
+  @media (hover: hover) {
+    .segmented > :is(button, a):hover:not([aria-pressed="true"], [data-active="true"]) {
+      @apply text-nice-black;
+    }
+  }
+  .segmented > :is([aria-pressed="true"], [data-active="true"]) {
+    @apply bg-nice-black text-white;
+  }
+  .segmented > :is(button, a):active {
+    transform: none;
+  }
+
+  /* ---------- Loading placeholder ---------- */
+  .skeleton {
+    @apply animate-pulse rounded-lg bg-neutral-100;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton {
+      animation: none;
+    }
+  }
 }
 
 /* Faster image loading feel */
