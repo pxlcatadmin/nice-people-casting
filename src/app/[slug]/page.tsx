@@ -917,53 +917,64 @@ export default function SubmissionForm() {
       // so a problem here must not show an error (it would make people send it twice).
       if (profileId) {
         let outcome: "saved" | "failed" = "failed";
+        let existingProfile: { saved_digis?: unknown } | null = null;
+        let lookedUp = false;
         try {
-          const { data: existingProfile, error: lookupError } = await withTimeout(
+          const { data, error: lookupError } = await withTimeout(
             supabase.from("profiles").select("id, saved_digis").eq("id", profileId).maybeSingle()
           );
-          // A failed lookup isn't "no profile": don't save over one we couldn't read.
           if (lookupError) throw lookupError;
-          const isNewProfile = !existingProfile;
-          const before: string[] = Array.isArray(existingProfile?.saved_digis) ? existingProfile.saved_digis : [];
-          // Keep every saved digital: this application's first, then the others.
-          const keepDigis = Array.from(new Set([...allDigiUrls, ...before])).slice(0, PROFILE_DIGI_MAX);
+          existingProfile = data;
+          lookedUp = true;
+        } catch (lookupErr) {
+          console.error("Profile lookup error:", lookupErr);
+        }
+        // A failed lookup isn't "no profile": don't save over one we couldn't read.
+        if (lookedUp) {
+          try {
+            const before: string[] = Array.isArray(existingProfile?.saved_digis) ? existingProfile.saved_digis : [];
+            // Keep every saved digital: this application's first, then the others.
+            const keepDigis = Array.from(new Set([...allDigiUrls, ...before])).slice(0, PROFILE_DIGI_MAX);
 
-          const { error: upsertError } = await withTimeout(
-            supabase.from("profiles").upsert({
-              id: profileId,
-              email: form.email,
-              first_name: form.first_name,
-              last_name: form.last_name,
-              phone: form.phone,
-              instagram: form.instagram.trim(),
-              date_of_birth: form.date_of_birth || null,
-              gender: form.gender,
-              height_cm: form.height_cm ? parseInt(form.height_cm) : null,
-              bust_cm: form.bust_cm ? parseInt(form.bust_cm) : null,
-              waist_cm: form.waist_cm ? parseInt(form.waist_cm) : null,
-              hips_cm: form.hips_cm ? parseInt(form.hips_cm) : null,
-              shoe_size: form.shoe_size,
-              hair_color: form.hair_color,
-              eye_color: form.eye_color,
-              experience_level: form.experience_level,
-              experience_notes: form.experience_notes,
-              saved_digis: keepDigis,
-              updated_at: new Date().toISOString(),
-            })
-          );
-          if (upsertError) throw upsertError;
-          outcome = "saved";
-
-          // Send welcome email for first-time profile creation
-          if (isNewProfile) {
-            fetch("/api/welcome-email", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: form.email, first_name: form.first_name }),
-            }).catch(() => {});
+            const { error: upsertError } = await withTimeout(
+              supabase.from("profiles").upsert({
+                id: profileId,
+                email: form.email,
+                first_name: form.first_name,
+                last_name: form.last_name,
+                phone: form.phone,
+                instagram: form.instagram.trim(),
+                date_of_birth: form.date_of_birth || null,
+                gender: form.gender,
+                height_cm: form.height_cm ? parseInt(form.height_cm) : null,
+                bust_cm: form.bust_cm ? parseInt(form.bust_cm) : null,
+                waist_cm: form.waist_cm ? parseInt(form.waist_cm) : null,
+                hips_cm: form.hips_cm ? parseInt(form.hips_cm) : null,
+                shoe_size: form.shoe_size,
+                hair_color: form.hair_color,
+                eye_color: form.eye_color,
+                experience_level: form.experience_level,
+                experience_notes: form.experience_notes,
+                saved_digis: keepDigis,
+                updated_at: new Date().toISOString(),
+              })
+            );
+            if (upsertError) throw upsertError;
+            outcome = "saved";
+          } catch (profileErr) {
+            console.error("Profile save error:", profileErr);
           }
-        } catch (profileErr) {
-          console.error("Profile save error:", profileErr);
+        }
+
+        // Send welcome email for first-time profile creation: whenever no saved
+        // profile was found (or the lookup didn't work), even if saving this one
+        // didn't, same as it always has.
+        if (!existingProfile) {
+          fetch("/api/welcome-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: form.email, first_name: form.first_name }),
+          }).catch(() => {});
         }
         setProfileUpdate(outcome);
         forgetProfileSession();
