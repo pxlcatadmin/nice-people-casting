@@ -245,12 +245,12 @@ export function linkLabel(link: Pick<ShareLink, "client_name">) {
 }
 
 /**
- * "rowan.k" from "rowan.k", "@rowan.k" or a link to their profile
- * (instagram.com/rowan.k or instagram.com/@rowan.k, with or without https://,
- * www., a slash at the end or ?...), or from a story link
+ * "rowan.k" from "rowan.k", "@rowan.k" (either with a slash at the end) or a
+ * link to their profile (instagram.com/rowan.k or instagram.com/@rowan.k, with
+ * or without https://, www., a slash at the end or ?...), or from a story link
  * (instagram.com/stories/rowan.k/...). Null if empty, and for anything that
- * isn't a profile: a post, reel or explore link, another website, or text
- * with spaces. What's saved is never changed, only what's shown.
+ * isn't a profile: a post, reel, highlight or explore link, another website,
+ * or text with spaces. What's saved is never changed, only what's shown.
  */
 export function instagramHandle(raw: string | null | undefined): string | null {
   const text = (raw || "").trim();
@@ -260,10 +260,12 @@ export function instagramHandle(raw: string | null | undefined): string | null {
     const [first = "", second = ""] = (link[1] || "").split("/");
     const page = first.toLowerCase();
     const name = (page === "stories" ? second : first).replace(/^@/, "");
-    const notProfile = ["p", "reel", "reels", "tv", "explore", "accounts", "direct", "share", "s"].includes(page);
+    const notProfile =
+      ["p", "reel", "reels", "tv", "explore", "accounts", "direct", "share", "s"].includes(page) ||
+      (page === "stories" && name.toLowerCase() === "highlights");
     return !notProfile && /^[A-Za-z0-9._]+$/.test(name) ? name : null;
   }
-  const handle = text.replace(/^@+/, "");
+  const handle = text.replace(/^@+/, "").replace(/\/+$/, "");
   // A slash or colon means a link or a note, not a handle ("-" isn't one either).
   return /[A-Za-z0-9]/.test(handle) && !/[\s/:]/.test(handle) ? handle : null;
 }
