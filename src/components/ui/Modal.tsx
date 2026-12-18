@@ -13,6 +13,9 @@ type ModalProps = {
   footer?: ReactNode;
   /** sm = max-w-md, md = max-w-lg, lg = max-w-2xl. Phones always get a full-width bottom sheet. */
   size?: "sm" | "md" | "lg";
+  /** "top": on a computer it sits near the top of the screen instead of in the middle,
+   *  so a form that grows or shrinks (a switch that shows more fields) doesn't jump. */
+  align?: "center" | "top";
   /** Set to false while saving: Escape, the backdrop and the X stop closing it. */
   dismissible?: boolean;
   /** Name for screen readers when there is no visible title. */
@@ -85,6 +88,7 @@ export function Modal({
   description,
   footer,
   size = "md",
+  align = "center",
   dismissible = true,
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
@@ -172,7 +176,11 @@ export function Modal({
   const safeBottom = "pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6";
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
+    <div
+      className={`fixed inset-0 z-50 flex items-end justify-center sm:p-6 ${
+        align === "top" ? "sm:items-start" : "sm:items-center"
+      }`}
+    >
       <div
         aria-hidden="true"
         className="absolute inset-0 bg-black/40 motion-safe:animate-[fadeImage_150ms_ease-out]"
@@ -186,7 +194,9 @@ export function Modal({
         aria-label={title ? undefined : ariaLabel}
         aria-describedby={ariaDescribedBy ?? (description ? descId : undefined)}
         tabIndex={-1}
-        className={`relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none motion-safe:animate-[fadeIn_150ms_ease-out] sm:max-h-[85dvh] sm:rounded-2xl ${SIZES[size]} ${className}`}
+        className={`relative flex max-h-[92dvh] w-full flex-col rounded-t-2xl bg-white shadow-xl outline-none motion-safe:animate-[fadeIn_150ms_ease-out] sm:max-h-[85dvh] sm:rounded-2xl ${
+          align === "top" ? "sm:mt-[6vh]" : ""
+        } ${SIZES[size]} ${className}`}
       >
         <div
           className={`flex shrink-0 items-start gap-3 px-5 pt-5 sm:px-6 sm:pt-6 ${

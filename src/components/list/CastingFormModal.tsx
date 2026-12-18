@@ -100,9 +100,9 @@ function focusFirstInvalid(formId: string) {
   el?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
-// Top-aligned on desktop and a steady full-height sheet on phones, so switching
+// A steady full-height sheet on phones (and align="top" on desktop), so switching
 // Casting / Registration (which changes how much the form holds) never makes it jump.
-const PANEL = "max-sm:h-[92dvh] sm:self-start sm:mt-[6vh]";
+const PANEL = "max-sm:h-[92dvh]";
 
 /* ------------------------------------------------------------------ */
 /* New casting                                                         */
@@ -221,6 +221,7 @@ export function NewCastingModal({
       description={draft.copiedFrom ? `A copy of “${draft.copiedFrom}”, with the same description and form settings.` : undefined}
       size="md"
       dismissible={!creating}
+      align="top"
       className={PANEL}
       footer={
         <>
@@ -449,6 +450,7 @@ export function EditCastingModal({
       title={isReg ? "Edit registration" : "Edit casting"}
       size="md"
       dismissible={!saving}
+      align="top"
       className={PANEL}
       footer={
         <>

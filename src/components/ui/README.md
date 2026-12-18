@@ -168,6 +168,7 @@ Enter confirms. Screen readers read the body with the title.
   title="New callout"
   description="Optional one line under the title."
   size="sm"                       // sm (448px) | md (512px, default) | lg (672px)
+  align="top"                     // optional: sits near the top on desktop (forms that grow)
   dismissible={!saving}           // false: Escape, backdrop and X stop closing it
   footer={<>
     <button className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
@@ -178,7 +179,8 @@ Enter confirms. Screen readers read the body with the title.
 </Modal>
 ```
 
-Centred on desktop, a bottom sheet on phones. The body scrolls, the footer stays.
+Centred on desktop (or near the top with `align="top"`, for a long form whose
+height changes as you fill it in), a bottom sheet on phones. The body scrolls, the footer stays.
 Focus goes to `data-autofocus` (or `autoFocus`), else the first field. Tab stays
 inside, and focus returns to the button that opened it.
 
