@@ -1,10 +1,8 @@
 import {
   ageFrom,
-  experienceLabel,
   fullName,
   parseRoleFromNotes,
   shownPhotos,
-  statusMeta,
   type Status,
   type Submission,
 } from "./model";
@@ -89,8 +87,11 @@ const HEADERS = [
 ];
 
 /**
- * The same columns as before, plus the photos the client sees and who picked
- * them. Starts with a byte-order mark so Excel reads accents (Zoë) correctly.
+ * The same 23 columns as before, holding the same stored values (status
+ * "shortlisted", experience "some"), so sheets and scripts built on older
+ * exports keep working. Two columns at the end: the photos the client sees,
+ * and who picked them. Starts with a byte-order mark so Excel reads accents
+ * (Zoë) correctly.
  */
 export function buildCsv(list: Submission[], pickedBy: (id: string) => string[]) {
   const rows = list.map((s) => [
@@ -98,7 +99,7 @@ export function buildCsv(list: Submission[], pickedBy: (id: string) => string[])
     s.email, s.phone, s.instagram,
     s.date_of_birth, s.gender, s.height_cm || "", s.bust_cm || "",
     s.waist_cm || "", s.hips_cm || "", s.shoe_size, s.hair_color,
-    s.eye_color, experienceLabel(s.experience_level), s.experience_notes, statusMeta(s.status).label,
+    s.eye_color, s.experience_level, s.experience_notes, s.status,
     s.admin_notes,
     (s.digis || []).join(" | "),
     (s.portfolio || []).join(" | "),
