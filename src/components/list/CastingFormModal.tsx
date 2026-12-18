@@ -194,6 +194,10 @@ export function NewCastingModal({
         if (draft.shootDate) formData.append("shoot_date", draft.shootDate);
         formData.append("asset_config", JSON.stringify(draft.config));
         if (draft.briefFile) formData.append("brief", draft.briefFile);
+      } else {
+        // A registration's form is fixed and ignores these settings, but store the
+        // standard ones (as the list always has), not the database's old default.
+        formData.append("asset_config", JSON.stringify(DEFAULT_ASSET_CONFIG));
       }
       const res = await fetch("/api/admin/jobs", { method: "POST", body: formData });
       if (res.status === 401) {

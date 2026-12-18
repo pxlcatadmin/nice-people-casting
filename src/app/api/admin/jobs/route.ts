@@ -248,8 +248,9 @@ export async function POST(request: NextRequest) {
     };
     if (fields.asset_config) insert.asset_config = clean("asset_config", fields.asset_config);
     if (fields.status) insert.status = clean("status", fields.status);
-    // Registrations never appear on the public board, so they're private by default.
-    insert.visibility = fields.visibility ? clean("visibility", fields.visibility) : type === "registration" ? "private" : "public";
+    // Not sent (as for a registration): the database default (public), as before.
+    // The castings boards only list type "casting", so a registration never shows there.
+    if (fields.visibility) insert.visibility = clean("visibility", fields.visibility);
 
     if (fields.slug) {
       const slug = clean("slug", fields.slug) as string;
