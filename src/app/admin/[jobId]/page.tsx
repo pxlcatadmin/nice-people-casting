@@ -25,6 +25,7 @@ import { useMediaQuery } from "@/components/job/useMediaQuery";
 import { JobViewSkeleton } from "@/components/job/JobSkeletons";
 import { RegistrationSummary, SubmissionDetails } from "@/components/job/SubmissionDetails";
 import { SelfTape } from "@/components/job/SelfTape";
+import { PhotoStrip, PhotoViewer } from "@/components/job/Photos";
 import type { VideoShape } from "@/components/VideoEmbed";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
@@ -76,12 +77,15 @@ export default function JobReview() {
   const [cursor, setCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
   // Which photo of which person is in the main viewer.
   const [photoCursor, setPhotoCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
-  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  // Photo upload in progress (one at a time), and the last upload message,
+  // both tied to the person so they don't follow you to the next one.
+  const [upload, setUpload] = useState<{ id: string; count: number; progress: number } | null>(null);
+  const [photoNote, setPhotoNote] = useState<{ id: string; text: string } | null>(null);
+  // Whose hidden-photos list is open, and Video vs Photos for self-tape people.
+  const [hiddenOpenFor, setHiddenOpenFor] = useState<string | null>(null);
+  const [mediaTab, setMediaTab] = useState<{ id: string; tab: "video" | "photos" } | null>(null);
   // Portrait / Landscape picked for a self tape, by submission, for this visit.
   const [tapeShapes, setTapeShapes] = useState<Record<string, VideoShape>>({});
-  const [photoError, setPhotoError] = useState("");
-  const [showHidden, setShowHidden] = useState(false);
-  const addPhotoInputRef = useRef<HTMLInputElement>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("slideshow");
   const [filterStatus, setFilterStatus] = useState("all");
   const [filterRole, setFilterRole] = useState("all");
@@ -161,16 +165,6 @@ export default function JobReview() {
     setLoadState("loading");
     load();
   };
-
-  // Quietly re-reads the list (after a save we couldn't make), keeping the page as is.
-  const refreshSubmissions = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/admin/submissions?job_id=${jobId}`);
-      if (res.ok) setSubmissions(await res.json());
-    } catch {
-      /* the page keeps what it has */
-    }
-  }, [jobId]);
 
   // Applied after your last visit to this casting.
   const isNewSinceVisit = useCallback(
@@ -459,73 +453,96 @@ export default function JobReview() {
     setTimeout(() => setCopiedLinkId(null), 2000);
   };
 
-  const savePhotoOrder = async (id: string, next: string[]) => {
-    // Optimistic — the strip should respond instantly to an arrow press.
-    setSubmissions((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, display_photos: next } : s))
-    );
-    const res = await fetch("/api/admin/submissions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, display_photos: next }),
-    });
-    if (!res.ok) {
-      setPhotoError("Couldn't save photo order. Refresh and try again.");
-      refreshSubmissions();
-    }
-  };
-
-  const movePhoto = (s: Submission, index: number, dir: -1 | 1) => {
-    const list = [...shownPhotos(s)];
-    const target = index + dir;
-    if (target < 0 || target >= list.length) return;
-    [list[index], list[target]] = [list[target], list[index]];
-    savePhotoOrder(s.id, list);
-  };
-
-  const hidePhoto = (s: Submission, url: string) =>
-    savePhotoOrder(s.id, shownPhotos(s).filter((p) => p !== url));
-
-  const restorePhoto = (s: Submission, url: string) =>
-    savePhotoOrder(s.id, [...shownPhotos(s), url]);
-
-  const uploadPhotos = async (s: Submission, files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setUploadingPhotos(true);
-    setPhotoError("");
+  // Optimistic: the strip responds at once; a failed save puts it back.
+  const savePhotoOrder = async (s: Submission, next: string[], onFail?: () => void) => {
+    const prev = s.display_photos;
+    setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: next } : x)));
     try {
-      const fd = new FormData();
-      fd.append("submission_id", s.id);
-      Array.from(files).forEach((f) => fd.append("photos", f));
-
-      const res = await fetch("/api/admin/submissions/photos", {
-        method: "POST",
-        body: fd,
+      const res = await fetch("/api/admin/submissions", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, display_photos: next }),
       });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        setPhotoError(data.error || "Upload failed.");
-      } else {
-        if (data.failed?.length) {
-          setPhotoError(
-            `${data.failed.length} file(s) skipped: ${data.failed
-              .map((f: { name: string; reason: string }) => `${f.name} (${f.reason})`)
-              .join(", ")}`
-          );
-        }
-        setSubmissions((prev) =>
-          prev.map((x) =>
-            x.id === s.id
-              ? { ...x, display_photos: data.display_photos, portfolio: data.portfolio }
-              : x
-          )
-        );
-      }
+      if (!res.ok) throw new Error(String(res.status));
     } catch {
-      setPhotoError("Network error while uploading.");
+      setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: prev } : x)));
+      onFail?.();
+      toast(`Couldn't save ${fullName(s)}'s photos. Try again.`, {
+        tone: "error",
+        action: { label: "Retry", onClick: () => savePhotoOrder({ ...s, display_photos: prev }, next) },
+      });
     }
-    setUploadingPhotos(false);
+  };
+
+  const movePhoto = (s: Submission, from: number, to: number) => {
+    const list = [...shownPhotos(s)];
+    if (to < 0 || to >= list.length || from === to) return;
+    const [moved] = list.splice(from, 1);
+    list.splice(to, 0, moved);
+    // The photo you moved stays selected (and goes back with it if the save fails).
+    setPhotoCursor({ id: s.id, index: to });
+    savePhotoOrder(s, list, () => setPhotoCursor({ id: s.id, index: from }));
+  };
+
+  const hidePhoto = (s: Submission, url: string) => savePhotoOrder(s, shownPhotos(s).filter((p) => p !== url));
+
+  const restorePhoto = (s: Submission, url: string) => savePhotoOrder(s, [...shownPhotos(s), url]);
+
+  const restoreAllPhotos = (s: Submission) => savePhotoOrder(s, [...shownPhotos(s), ...hiddenPhotos(s)]);
+
+  // XHR rather than fetch so we can show real upload progress.
+  const uploadPhotos = (s: Submission, files: FileList) => {
+    if (upload) {
+      toast("Wait for the current upload to finish.");
+      return;
+    }
+    const count = files.length;
+    setUpload({ id: s.id, count, progress: 0 });
+    setPhotoNote(null);
+    const fd = new FormData();
+    fd.append("submission_id", s.id);
+    Array.from(files).forEach((f) => fd.append("photos", f));
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/admin/submissions/photos");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) setUpload({ id: s.id, count, progress: e.loaded / e.total });
+    };
+    xhr.onload = () => {
+      setUpload(null);
+      let data: { error?: string; failed?: { name: string; reason: string }[]; display_photos?: string[]; portfolio?: string[] } = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        /* not JSON */
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const text = data.error || "Upload failed. Try again.";
+        setPhotoNote({ id: s.id, text });
+        toast(`Couldn't add photos for ${fullName(s)}`, { tone: "error" });
+        return;
+      }
+      const added = count - (data.failed?.length ?? 0);
+      if (data.failed?.length) {
+        setPhotoNote({
+          id: s.id,
+          text: `${data.failed.length} file${data.failed.length === 1 ? "" : "s"} skipped: ${data.failed
+            .map((f) => `${f.name} (${f.reason})`)
+            .join(", ")}`,
+        });
+      }
+      setSubmissions((prev) =>
+        prev.map((x) =>
+          x.id === s.id ? { ...x, display_photos: data.display_photos ?? x.display_photos, portfolio: data.portfolio ?? x.portfolio } : x
+        )
+      );
+      if (added > 0) toast(`Added ${added} photo${added === 1 ? "" : "s"} for ${fullName(s)}`);
+    };
+    xhr.onerror = () => {
+      setUpload(null);
+      setPhotoNote({ id: s.id, text: "Couldn't upload. Check your connection and try again." });
+    };
+    xhr.send(fd);
   };
 
   // Preload next submission's photos
@@ -547,7 +564,14 @@ export default function JobReview() {
     const handleKey = (e: KeyboardEvent) => {
       if (shouldIgnoreHotkey(e)) return;
 
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        // Shift + arrows: through this person's photos.
+        e.preventDefault();
+        if (!current || currentPhotos.length === 0) return;
+        const step = e.key === "ArrowRight" ? 1 : -1;
+        setPhotoCursor({ id: current.id, index: Math.max(0, Math.min(currentPhotos.length - 1, currentPhoto + step)) });
+        if (current.self_tape_url) setMediaTab({ id: current.id, tab: "photos" });
+      } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
         goToIndex(currentIndex + 1);
       } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
@@ -816,179 +840,72 @@ export default function JobReview() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
           {/* Desktop: side by side. Mobile: stacked */}
           <div className="flex flex-col lg:flex-row gap-4 lg:gap-6 lg:h-[calc(100dvh-var(--chrome)-3rem)]">
-            {/* Media Section — video primary, photos as thumbnails below */}
-            <div className="flex-1 flex flex-col min-h-0 gap-3">
-              {/* Video — main focal point */}
-              {!current ? null : current.self_tape_url ? (
-                <SelfTape
-                  key={current.id}
-                  url={current.self_tape_url}
-                  shape={tapeShapes[current.id]}
-                  onShapeChange={(shape) => setTapeShapes((m) => ({ ...m, [current.id]: shape }))}
-                />
-              ) : currentPhotos.length > 0 ? (
-                // No video — fall back to large photo display
-                <div
-                  // Fixed 3:4 box on mobile. Without it the container height is
-                  // driven by each photo's aspect ratio, so the arrows — centred
-                  // with top-1/2 — jump up and down between shots. Desktop has a
-                  // fixed height from the parent, so it can flex there.
-                  className="relative rounded-xl overflow-hidden bg-nice-gray aspect-[3/4] lg:aspect-auto lg:flex-1 lg:min-h-0"
-                  onTouchStart={handleTouchStart}
-                  onTouchEnd={handleTouchEnd}
-                >
-                  <img
-                    key={`${current.id}-${currentPhoto}`}
-                    src={currentPhotos[currentPhoto]}
-                    alt={`${current.first_name} ${current.last_name}`}
-                    className="w-full h-full object-contain animate-fade-image"
-                  />
-                  {currentPhotos.length > 1 && (
-                    <>
-                      <button
-                        onClick={() => setCurrentPhoto((p) => Math.max(0, p - 1))}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 text-white rounded-full flex items-center justify-center hover:bg-black/60"
-                        disabled={currentPhoto === 0}
-                      >
-                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => setCurrentPhoto((p) => Math.min(currentPhotos.length - 1, p + 1))}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 bg-black/40 text-white rounded-full flex items-center justify-center hover:bg-black/60"
-                        disabled={currentPhoto === currentPhotos.length - 1}
-                      >
-                        <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                        </svg>
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <div className="flex-1 rounded-xl bg-nice-gray flex items-center justify-center text-gray-400">
-                  No media uploaded
-                </div>
-              )}
-
-              {/* Photo manager — this order is what the client sees */}
+            {/* Media: the self tape or the big photo, with the photo strip under it */}
+            <div className="flex min-h-0 flex-1 flex-col gap-3">
               {current && (() => {
-                const shown = shownPhotos(current);
                 const hidden = hiddenPhotos(current);
+                const showVideo = !!current.self_tape_url && !(mediaTab?.id === current.id && mediaTab.tab === "photos");
+                const isRegistration = job?.type === "registration";
+                const selectPhoto = (i: number) => {
+                  setCurrentPhoto(i);
+                  if (current.self_tape_url) setMediaTab({ id: current.id, tab: "photos" });
+                };
                 return (
-                  <div className="flex-shrink-0">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[11px] text-gray-400">
-                        Client sees {shown.length} photo{shown.length === 1 ? "" : "s"}, in this order
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {hidden.length > 0 && (
-                          <button
-                            onClick={() => setShowHidden((v) => !v)}
-                            className="text-[11px] text-gray-500 hover:text-black underline"
-                          >
-                            {showHidden ? "Hide" : `Hidden (${hidden.length})`}
-                          </button>
-                        )}
+                  <>
+                    {current.self_tape_url && (
+                      <div className="segmented h-8 self-start" role="group" aria-label="Show">
                         <button
-                          onClick={() => addPhotoInputRef.current?.click()}
-                          disabled={uploadingPhotos}
-                          className="text-[11px] font-medium text-black hover:underline disabled:opacity-50"
+                          type="button"
+                          aria-pressed={showVideo}
+                          onClick={() => setMediaTab({ id: current.id, tab: "video" })}
                         >
-                          {uploadingPhotos ? "Uploading…" : "+ Add photos"}
+                          Self tape
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={!showVideo}
+                          onClick={() => setMediaTab({ id: current.id, tab: "photos" })}
+                        >
+                          Photos ({currentPhotos.length})
                         </button>
                       </div>
-                    </div>
-
-                    {photoError && (
-                      <p className="text-[11px] text-red-500 mb-1.5">{photoError}</p>
                     )}
-
-                    {shown.length === 0 ? (
-                      <div className="h-24 rounded-lg border border-dashed border-nice-border flex items-center justify-center text-[11px] text-gray-400">
-                        No photos shown to the client
-                      </div>
+                    {showVideo ? (
+                      <SelfTape
+                        key={`tape-${current.id}`}
+                        url={current.self_tape_url}
+                        shape={tapeShapes[current.id]}
+                        onShapeChange={(shape) => setTapeShapes((m) => ({ ...m, [current.id]: shape }))}
+                      />
                     ) : (
-                      <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
-                        {shown.map((photo, i) => (
-                          <div
-                            key={photo}
-                            className="relative h-24 rounded-lg overflow-hidden flex-shrink-0 bg-nice-gray group"
-                          >
-                            <a href={photo} target="_blank" rel="noopener noreferrer">
-                              <img src={photo} alt="" className="h-24 w-auto object-contain" />
-                            </a>
-                            <span className="absolute top-1 left-1 bg-black/60 text-white text-[10px] px-1.5 rounded">
-                              {i + 1}
-                            </span>
-                            {/* Controls: always visible on touch, on hover for pointer devices */}
-                            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between px-1 py-1 bg-black/55 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={() => movePhoto(current, i, -1)}
-                                disabled={i === 0}
-                                title="Move earlier"
-                                className="text-white text-xs px-1 disabled:opacity-30"
-                              >
-                                ←
-                              </button>
-                              <button
-                                onClick={() => hidePhoto(current, photo)}
-                                title="Hide from client"
-                                className="text-white text-[10px] px-1 hover:text-red-300"
-                              >
-                                Hide
-                              </button>
-                              <button
-                                onClick={() => movePhoto(current, i, 1)}
-                                disabled={i === shown.length - 1}
-                                title="Move later"
-                                className="text-white text-xs px-1 disabled:opacity-30"
-                              >
-                                →
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      <PhotoViewer
+                        name={fullName(current)}
+                        photos={currentPhotos}
+                        index={currentPhoto}
+                        onIndex={setCurrentPhoto}
+                        hiddenCount={hidden.length}
+                        onRestoreAll={() => restoreAllPhotos(current)}
+                        onTouchStart={handleTouchStart}
+                        onTouchEnd={handleTouchEnd}
+                      />
                     )}
-
-                    {showHidden && hidden.length > 0 && (
-                      <div className="mt-2">
-                        <p className="text-[11px] text-gray-400 mb-1.5">
-                          Hidden from the client. Originals are kept, nothing is deleted.
-                        </p>
-                        <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
-                          {hidden.map((photo) => (
-                            <div
-                              key={photo}
-                              className="relative h-20 rounded-lg overflow-hidden flex-shrink-0 bg-nice-gray group"
-                            >
-                              <img src={photo} alt="" className="h-20 w-auto object-contain opacity-40" />
-                              <button
-                                onClick={() => restorePhoto(current, photo)}
-                                className="absolute inset-0 flex items-center justify-center bg-black/40 text-white text-[10px] font-medium"
-                              >
-                                Restore
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    <input
-                      ref={addPhotoInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => {
-                        uploadPhotos(current, e.target.files);
-                        e.target.value = "";
-                      }}
-                      className="hidden"
+                    <PhotoStrip
+                      key={`strip-${current.id}`}
+                      photos={currentPhotos}
+                      hidden={hidden}
+                      index={currentPhoto}
+                      isRegistration={isRegistration}
+                      onSelect={selectPhoto}
+                      onMove={(from, to) => movePhoto(current, from, to)}
+                      onHide={(url) => hidePhoto(current, url)}
+                      onRestore={(url) => restorePhoto(current, url)}
+                      hiddenOpen={hiddenOpenFor === current.id}
+                      onToggleHidden={() => setHiddenOpenFor((v) => (v === current.id ? null : current.id))}
+                      onAdd={(files) => uploadPhotos(current, files)}
+                      upload={upload?.id === current.id ? upload : null}
+                      error={photoNote?.id === current.id ? photoNote.text : ""}
                     />
-                  </div>
+                  </>
                 );
               })()}
             </div>
@@ -1081,7 +998,7 @@ export default function JobReview() {
                   {/* Notes sit right under the decision: they're used on almost everyone. */}
                   <div className="mt-5">
                     <NotesField
-                      key={current.id}
+                      key={`notes-${current.id}`}
                       id={current.id}
                       name={fullName(current)}
                       value={current.admin_notes ?? ""}
@@ -1093,7 +1010,7 @@ export default function JobReview() {
                   </div>
 
                   <div className="mt-4">
-                    <SubmissionDetails key={current.id} s={current} />
+                    <SubmissionDetails key={`details-${current.id}`} s={current} />
                   </div>
 
                   <div className="mt-6 border-t border-nice-border pt-4">
@@ -1105,7 +1022,7 @@ export default function JobReview() {
                       Delete submission
                     </button>
                     <p className="mt-3 hidden text-xs leading-relaxed text-neutral-500 lg:block">
-                      Keys: Arrow keys = navigate, S = shortlist, B = book, R = reject, N = back to new
+                      Keys: ← → people, Shift + ← → photos, S shortlist, B book, R reject, N back to new
                     </p>
                   </div>
                   <div aria-hidden="true" className="pointer-events-none sticky bottom-0 -mt-6 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
