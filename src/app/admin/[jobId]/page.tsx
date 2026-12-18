@@ -1271,10 +1271,13 @@ function JobReview() {
             </div>
 
             {/* Details panel. On desktop it scrolls on its own, with a thin
-                scrollbar and a fade at the bottom so it's clear there's more. */}
+                scrollbar and a fade at the bottom so it's clear there's more.
+                `relative` keeps its screen-reader-only text (absolutely
+                positioned) inside its own scroll box: without it that text
+                lands far below the screen and the whole page grows a scroll. */}
             <div
               ref={panelRef}
-              className="flex min-h-0 flex-col pb-8 lg:col-start-2 lg:row-start-2 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
+              className="relative flex min-h-0 flex-col pb-8 lg:col-start-2 lg:row-start-2 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
             >
               {current && (
                 <>
