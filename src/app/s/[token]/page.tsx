@@ -127,9 +127,9 @@ function ClientLookbook() {
   const [picksOpen, setPicksOpen] = useState(false);
   // Who the sheet lists: the picks when it opened (un-hearting in it keeps the row).
   const [sheetIds, setSheetIds] = useState<string[]>([]);
-  // Picks that didn't save, shown next to the heart or Select button that
-  // was tapped: what the client asked for, and where they asked.
-  const [pickErrors, setPickErrors] = useState<Record<string, { selected: boolean; from: PickSource }>>({});
+  // Picks that didn't save, shown next to the person's heart or Select
+  // button wherever it shows: what the client asked for.
+  const [pickErrors, setPickErrors] = useState<Record<string, boolean>>({});
   const clearPickError = useCallback((id: string) => {
     setPickErrors((prev) => {
       if (!(id in prev)) return prev;
@@ -306,7 +306,6 @@ function ClientLookbook() {
     setStatus("loading");
     setLoadKey((k) => k + 1);
   }, []);
-
 
   const groups = useMemo(() => (data ? groupByRole(data.submissions) : []), [data]);
   const everyone = useMemo(() => groups.flatMap((g) => g.people), [groups]);
@@ -520,7 +519,7 @@ function ClientLookbook() {
         notify(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
         return;
       }
-      setPickErrors((prev) => ({ ...prev, [id]: { selected, from } }));
+      setPickErrors((prev) => ({ ...prev, [id]: selected }));
       if (!pickOnScreen(id)) {
         notify(`Couldn't save your pick of ${name}. Check your connection.`, {
           tone: "error",
@@ -540,14 +539,17 @@ function ClientLookbook() {
     if (sub) setPick(id, !sub.selected, from);
   }, [data, setPick]);
 
-  /** The "Couldn't save your pick. Try again" line for a person, if their pick failed. */
-  const pickNoticeFor = useCallback((id: string): Notice | null => {
-    const failed = pickErrors[id];
-    if (!failed || !data?.allow_selections) return null;
+  /**
+   * The "Couldn't save your pick. Try again" line for a person whose pick
+   * failed. Try again counts as a tap where the line is showing.
+   */
+  const pickNoticeFor = useCallback((id: string, where: PickSource): Notice | null => {
+    const wanted = pickErrors[id];
+    if (wanted === undefined || !data?.allow_selections) return null;
     return {
       message: "Couldn't save your pick.",
       tone: "error",
-      action: { label: "Try again", onClick: () => setPick(id, failed.selected, failed.from) },
+      action: { label: "Try again", onClick: () => setPick(id, wanted, where) },
     };
   }, [pickErrors, data, setPick]);
 
@@ -597,7 +599,7 @@ function ClientLookbook() {
       pickedCount={selectedCount}
       notes={notes}
       onTogglePick={(id) => toggleSelection(id, "sheet")}
-      pickNoticeFor={pickNoticeFor}
+      pickNoticeFor={(id) => pickNoticeFor(id, "sheet")}
       onOpenPerson={(id) => {
         closePicks();
         if (active) showPerson(id);
@@ -640,7 +642,7 @@ function ClientLookbook() {
           }}
           picksCount={selectedCount}
           onOpenPicks={openPicks}
-          pickNotice={pickNoticeFor(active.id)}
+          pickNotice={pickNoticeFor(active.id, "person")}
           barNotice={barNotice}
         />
       </>
