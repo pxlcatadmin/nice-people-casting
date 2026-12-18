@@ -112,6 +112,25 @@ async function shrinkForUpload(file: File): Promise<File> {
 
 type Draft = { full_name: string; measurements: Measurements };
 
+/** Where people were on the board when moved to Pending, so going live puts them back there. */
+const POSITIONS_KEY = "np-website-last-positions";
+function readPositions(): Record<string, number> {
+  try {
+    return JSON.parse(localStorage.getItem(POSITIONS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function rememberPosition(slug: string, index: number) {
+  try {
+    localStorage.setItem(POSITIONS_KEY, JSON.stringify({ ...readPositions(), [slug]: index }));
+  } catch {}
+}
+function lastPosition(slug: string): number | undefined {
+  const v = readPositions()[slug];
+  return typeof v === "number" && v >= 0 ? v : undefined;
+}
+
 /** True when the editor holds something different from what is saved. */
 function isDraftChanged(d?: Draft, m?: Model) {
   if (!d || !m) return false;
@@ -443,27 +462,56 @@ export default function WebsitePage() {
     queueBoard(next, 400, slug);
   };
 
-  const setLive = async (slug: string, live: boolean) => {
+  /**
+   * Move someone between Live and Pending. Nothing is lost either way, so it
+   * happens straight away with an Undo rather than behind a confirm box.
+   * Going live puts them back where they last were on the board, if we know;
+   * otherwise at the end.
+   */
+  const setLive = async (slug: string, live: boolean, opts: { at?: number; quiet?: boolean } = {}) => {
     if (!manifest) return;
     // Any order still waiting to save goes first, so it isn't checked against
     // a board that has already lost (or gained) this person.
     void flushBoard();
-    // Move them across on screen straight away. The server does exactly this:
-    // out of both lists, then onto the end of one.
+    const was = manifest.board;
+    const wasAt = was.indexOf(slug);
+    const without = was.filter((x) => x !== slug);
+    let board: string[] | undefined;
+    if (live) {
+      const at = opts.at ?? lastPosition(slug);
+      board = [...without];
+      board.splice(at === undefined ? board.length : Math.min(at, board.length), 0, slug);
+    } else if (wasAt >= 0) {
+      rememberPosition(slug, wasAt);
+    }
     setBusy(slug);
     applyLocal((m) => ({
       ...m,
-      board: live ? [...m.board.filter((x) => x !== slug), slug] : m.board.filter((x) => x !== slug),
+      board: live ? board! : m.board.filter((x) => x !== slug),
       waiting: live
         ? (m.waiting || []).filter((x) => x !== slug)
         : [...(m.waiting || []).filter((x) => x !== slug), slug],
     }));
     const r = await save(
-      { slug, live },
+      live ? { slug, live, board } : { slug, live },
       { failed: live ? `Couldn't make ${nameOf(slug)} live.` : `Couldn't move ${nameOf(slug)} to Pending.`, slug }
     );
     setBusy("");
-    if (r.ok) reloadWhenIdle();
+    if (!r.ok) return;
+    reloadWhenIdle();
+    if (opts.quiet) return;
+    const pos = board ? board.indexOf(slug) + 1 : 0;
+    toast(
+      live
+        ? `${nameOf(slug)} is live, at number ${pos} of ${board!.length}`
+        : `${nameOf(slug)} moved to Pending`,
+      {
+        action: {
+          label: "Undo",
+          onClick: () => void (live ? setLive(slug, false, { quiet: true }) : setLive(slug, true, { at: wasAt, quiet: true })),
+        },
+      }
+    );
   };
 
   const addPerson = async (n: NewSigning) => {
@@ -1544,28 +1592,33 @@ export default function WebsitePage() {
                       )}
                       {tab === "live" ? (
                         <button
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `Move ${m.full_name || slug} to Pending?\n\nThey come off the public site but keep their photos, and you can make them live again any time.`
-                              )
-                            )
-                              setLive(slug, false);
-                          }}
+                          type="button"
+                          onClick={() => void setLive(slug, false)}
                           disabled={busy === slug}
-                          className="text-[12px] px-2.5 py-1 rounded-md text-neutral-400 hover:text-neutral-800 hover:bg-neutral-100 transition-colors disabled:opacity-50"
+                          title="Takes them off the site. Their photos and details stay here."
+                          className="btn btn-ghost btn-sm"
                         >
-                          {busy === slug ? "moving…" : "Move to Pending"}
+                          {busy === slug && <Spinner />}
+                          Move to Pending
                         </button>
                       ) : (
-                        <button
-                          onClick={() => setLive(slug, true)}
-                          disabled={m.photos.length === 0 || busy === slug}
-                          title={m.photos.length === 0 ? "add at least one photo first" : undefined}
-                          className="text-[12px] px-2.5 py-1 rounded-md bg-neutral-900 text-white hover:bg-neutral-700 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                        >
-                          {busy === slug ? "making live…" : "Make live"}
-                        </button>
+                        <>
+                          {m.photos.length === 0 && <span className="hint">Add a photo to make them live</span>}
+                          <button
+                            type="button"
+                            onClick={() => void setLive(slug, true)}
+                            disabled={m.photos.length === 0 || busy === slug}
+                            className="btn btn-primary btn-sm"
+                          >
+                            {busy === slug && <Spinner />}
+                            {(() => {
+                              const at = lastPosition(slug);
+                              return at !== undefined && at < manifest.board.length
+                                ? `Make live, back at number ${at + 1}`
+                                : "Make live";
+                            })()}
+                          </button>
+                        </>
                       )}
                     </div>
 
