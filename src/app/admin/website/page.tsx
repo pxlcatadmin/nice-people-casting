@@ -1741,7 +1741,8 @@ export default function WebsitePage() {
   /** The longer note: what's happening, what went wrong, and what to do next. */
   const publishNote = showNote ? (
     <div id="publish-note" className="text-[13px]">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      {/* queued or building there's only the ×, so it stays beside the sentence even on the narrowest phones */}
+      <div className={`flex items-center gap-x-3 gap-y-1.5 ${waitingOnBuild ? "" : "flex-wrap"}`}>
         <p
           className={`min-w-0 flex-1 basis-60 ${
             pub.phase === "error" ? "text-red-600" : pub.phase === "done" ? "text-nice-black" : "text-neutral-600"
