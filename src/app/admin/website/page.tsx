@@ -1387,6 +1387,8 @@ export default function WebsitePage() {
   // Leaving the page: send any reorder still waiting (and any on its way, in
   // case the closing page cuts it off) with keepalive, so a quick close or
   // reload doesn't lose it. Ask first only for other saves still on their way.
+  // Removed photos are only deleted once the page is really going (pagehide or
+  // unmount): after "Leave site?" and Stay, their Undo still works.
   useEffect(() => {
     const sendNow = (body: Record<string, unknown>) =>
       fetch("/api/admin/website", {
@@ -1409,8 +1411,13 @@ export default function WebsitePage() {
       recent.set(key, Date.now());
       sendNow(body);
     };
-    const flushNow = () => {
-      const sent: Flushed = { at: Date.now() };
+    const flushNow = (withRemovals = true) => {
+      // beforeunload and then pagehide on the same way out add to one note
+      let sent: Flushed = { at: Date.now() };
+      try {
+        const f = JSON.parse(sessionStorage.getItem(FLUSHED_KEY) || "null") as Flushed | null;
+        if (f && typeof f.at === "number" && Date.now() - f.at < 5000) sent = f;
+      } catch {}
       // The same order saved twice changes nothing, so one already on its way is sent again too.
       const board = drafts.current ?? sendingBoard.current;
       if (board) {
@@ -1427,7 +1434,7 @@ export default function WebsitePage() {
       photos.current.clear();
       // Removed photos whose Undo hasn't run out are gone as far as the person
       // is concerned, so delete them now rather than leave them on the site.
-      for (const { slug, file, timer } of removed.current.values()) {
+      for (const { slug, file, timer } of withRemovals ? removed.current.values() : []) {
         window.clearTimeout(timer);
         fetch(`/api/admin/website?slug=${encodeURIComponent(slug)}&file=${encodeURIComponent(file)}`, {
           method: "DELETE",
@@ -1435,7 +1442,7 @@ export default function WebsitePage() {
         }).catch(() => {});
         (sent.removed ??= []).push(`${slug}/${file}`);
       }
-      removed.current.clear();
+      if (withRemovals) removed.current.clear();
       // so the next page (a reload, or coming back) shows these until they land
       if (sent.board || sent.photos || sent.removed) {
         try {
@@ -1444,16 +1451,21 @@ export default function WebsitePage() {
       }
     };
     const beforeUnload = (e: BeforeUnloadEvent) => {
-      flushNow();
-      // orders are taken care of above; anything else on its way is worth a warning
+      // orders are taken care of by the flush; anything else on its way is worth a warning
       const others = inFlight.current - (sendingBoard.current ? 1 : 0) - sendingPhotos.current.size;
       if (others > 0) e.preventDefault();
+      // The admin tabs ask "would leaving lose anything?" with a made-up event, and may
+      // not leave at all (the tab you're on, or Stay). Answer only: send and delete nothing.
+      if (!e.isTrusted) return;
+      // The browser may still ask "Leave site?", so removed photos wait for pagehide.
+      flushNow(false);
     };
+    const pageHide = () => flushNow();
     window.addEventListener("beforeunload", beforeUnload);
-    window.addEventListener("pagehide", flushNow);
+    window.addEventListener("pagehide", pageHide);
     return () => {
       window.removeEventListener("beforeunload", beforeUnload);
-      window.removeEventListener("pagehide", flushNow);
+      window.removeEventListener("pagehide", pageHide);
       flushNow();   // leaving the page inside the app (the logo link) unmounts without a pagehide
     };
   }, []);
