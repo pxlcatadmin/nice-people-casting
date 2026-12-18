@@ -9,7 +9,7 @@ import { PhotoGallery } from "./PhotoGallery";
 import { NoteField, type NoteStatus } from "./NoteField";
 import { InlineNotice, type Notice } from "./InlineNotice";
 import { ChevronLeftIcon, ChevronRightIcon, HeartIcon } from "./icons";
-import { fullName, instagramHandle, type ShortlistPerson } from "./types";
+import { fullName, instagramLink, type ShortlistPerson } from "./types";
 
 // YouTube and Vimeo tapes are usually wide: give them a 16:9 box rather than
 // squeezing them into the default 9:16 (phone) frame.
@@ -63,7 +63,7 @@ export function PersonView({
   pickNotice: Notice | null;
 }) {
   const name = fullName(person);
-  const handle = instagramHandle(person.instagram || "");
+  const instagram = instagramLink(person.instagram || "");
 
   // Opening a person puts keyboard and screen reader focus on their name
   // (moving between people keeps focus where it is; the counter announces them).
@@ -206,14 +206,14 @@ export function PersonView({
                 </h1>
                 {person.booked && <span className="badge badge-neutral">Booked</span>}
               </div>
-              {handle && (
+              {instagram && (
                 <a
-                  href={`https://instagram.com/${handle.slice(1)}`}
+                  href={instagram.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="-my-2 inline-flex min-h-11 items-center text-sm text-neutral-500 underline-offset-2 hover:text-nice-black hover:underline"
+                  className="-my-2 inline-flex min-h-11 items-center text-sm text-neutral-500 underline-offset-2 [overflow-wrap:anywhere] hover:text-nice-black hover:underline"
                 >
-                  {handle}
+                  {instagram.label}
                 </a>
               )}
             </div>

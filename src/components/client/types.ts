@@ -33,10 +33,23 @@ export function fullName(p: Pick<ShortlistPerson, "first_name" | "last_name">) {
 }
 
 /**
- * "@rowan.k" from "@rowan.k", "rowan.k" or an instagram.com link, the same
- * handle the admin pages show. Empty when there's no usable handle.
+ * What to show for what someone typed in Instagram, and where it links:
+ * "@rowan.k" (their profile) for a handle or a profile link, the same handle
+ * the admin pages show; "Instagram" for a link to a post or reel; and any
+ * other website as typed. Null when there's nothing usable (empty, or text
+ * with spaces).
  */
-export function instagramHandle(raw: string) {
+export function instagramLink(raw: string): { label: string; href: string } | null {
   const handle = handleFrom(raw);
-  return handle ? `@${handle}` : "";
+  if (handle) return { label: `@${handle}`, href: `https://instagram.com/${handle}` };
+  const text = raw.trim();
+  // A web address: with https://, or a site name followed by a path (linktr.ee/rowan).
+  if (/\s/.test(text) || !/^(https?:\/\/\S|[\w-]+(\.[\w-]+)+\/)/i.test(text)) return null;
+  const href = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  return { label: /\binstagram\.com\b/i.test(text) ? "Instagram" : text, href };
+}
+
+/** The Instagram line on cards and in the picks list (see instagramLink). Empty if none. */
+export function instagramHandle(raw: string) {
+  return instagramLink(raw)?.label ?? "";
 }
