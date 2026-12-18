@@ -675,6 +675,101 @@ export default function SubmissionForm() {
     }
   };
 
+  // ---------- Moving between steps ----------
+  //
+  // Every step change goes through changeStep, so an old error never follows the
+  // person onto the next step. Each new step opens at the top with focus on its
+  // heading, so the title and instructions are never hidden under the header and
+  // keyboard and screen reader users carry on from the right place.
+  const stepRef = useRef<HTMLDivElement>(null);
+  const shownStepRef = useRef(step);
+  const changeStep = useCallback((next: number) => {
+    setError("");
+    setStep(next);
+  }, []);
+
+  useEffect(() => {
+    if (shownStepRef.current === step) return;
+    shownStepRef.current = step;
+    window.scrollTo({ top: 0 });
+    const heading = stepRef.current?.querySelector<HTMLElement>("h1, h2");
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  }, [step]);
+
+  // Browser Back and the phone's swipe-back go to the previous step instead of
+  // leaving the form. While past step 1 we keep one extra history entry (same URL);
+  // Back pops it, we step back one, and put it back if there's still a step to go back to.
+  const historyGuardRef = useRef(false);
+  const ignorePopRef = useRef(false);
+  const liveRef = useRef({ step, submitting, submitted });
+  useEffect(() => {
+    liveRef.current = { step, submitting, submitted };
+  }, [step, submitting, submitted]);
+
+  const formIsOpen = !!job && !jobError && !submitted;
+  useEffect(() => {
+    if (!formIsOpen) return;
+    if (step > 1 && !historyGuardRef.current) {
+      window.history.pushState({ npFormStep: true }, "");
+      historyGuardRef.current = true;
+    }
+  }, [step, formIsOpen]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (ignorePopRef.current) {
+        ignorePopRef.current = false;
+        return;
+      }
+      if (!historyGuardRef.current) return;
+      historyGuardRef.current = false;
+      const live = liveRef.current;
+      if (live.submitted) return;
+      if (live.submitting) {
+        // Don't leave the step mid-upload: put the entry straight back.
+        window.history.pushState({ npFormStep: true }, "");
+        historyGuardRef.current = true;
+        return;
+      }
+      if (live.step > 1) changeStep(live.step - 1);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [changeStep]);
+
+  // Once the application is sent, drop the extra entry so Back leaves normally.
+  useEffect(() => {
+    if (submitted && historyGuardRef.current) {
+      historyGuardRef.current = false;
+      ignorePopRef.current = true;
+      window.history.back();
+    }
+  }, [submitted]);
+
+  const goBack = () => {
+    const prev = step - 1;
+    changeStep(prev);
+    if (prev === 1 && historyGuardRef.current) {
+      historyGuardRef.current = false;
+      ignorePopRef.current = true;
+      window.history.back();
+    }
+  };
+
+  // Enter in any field means Continue (or Submit on the last step).
+  const onFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (submitting) return;
+    if (step < TOTAL_STEPS) {
+      if (canProceed()) changeStep(step + 1);
+    } else {
+      handleSubmit();
+    }
+  };
+
   if (jobLoading) {
     // The real header and a page-shaped placeholder, so nothing jumps when the casting arrives.
     return (
@@ -793,7 +888,8 @@ export default function SubmissionForm() {
 
       {/* Form */}
       <main id="main" className="max-w-lg mx-auto px-6 py-8">
-        <div key={step} className="animate-fade-in">
+        <form noValidate onSubmit={onFormSubmit}>
+        <div key={step} ref={stepRef} className="animate-fade-in">
         {step > 1 && (
           <p className="text-xs text-neutral-500 mb-2">
             Step {step} of {TOTAL_STEPS}
@@ -1907,7 +2003,7 @@ export default function SubmissionForm() {
 
         {/* Error */}
         {error && (
-          <div className="mt-4 p-3 bg-red-50 text-red-600 text-sm rounded-lg">
+          <div role="alert" className="mt-6 p-3 bg-red-50 text-red-600 text-sm rounded-lg">
             {error}
           </div>
         )}
@@ -1915,35 +2011,22 @@ export default function SubmissionForm() {
         {/* Navigation */}
         <div className="flex gap-3 mt-8">
           {step > 1 && (
-            <button
-              type="button"
-              onClick={() => setStep(step - 1)}
-              className="px-6 py-3 rounded-full border border-nice-border text-sm font-medium hover:border-gray-400 transition-colors"
-            >
+            <button type="button" onClick={goBack} className="btn btn-secondary btn-lg px-6">
               Back
             </button>
           )}
 
           {step < TOTAL_STEPS ? (
-            <button
-              type="button"
-              onClick={() => setStep(step + 1)}
-              disabled={!canProceed()}
-              className="flex-1 py-3 rounded-full bg-nice-black text-white text-sm font-medium disabled:opacity-30 disabled:cursor-not-allowed hover:bg-black transition-colors"
-            >
+            <button type="submit" disabled={!canProceed()} className="btn btn-primary btn-lg flex-1 disabled:opacity-30">
               {getButtonLabel()}
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={submitting}
-              className="flex-1 py-3 rounded-full bg-nice-black text-white text-sm font-medium disabled:opacity-50 hover:bg-black transition-colors"
-            >
+            <button type="submit" disabled={submitting} className="btn btn-primary btn-lg flex-1">
               {submitting ? (submitProgress || "Submitting...") : "Submit application"}
             </button>
           )}
         </div>
+        </form>
       </main>
     </div>
   );
