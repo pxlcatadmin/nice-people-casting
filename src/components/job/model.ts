@@ -129,3 +129,82 @@ export function hiddenPhotos(s: Submission): string[] {
   const shown = new Set(shownPhotos(s));
   return allPhotos(s).filter((p) => !shown.has(p));
 }
+
+// ---- Formatting for the details panel, table and CSV ------------------------
+
+const EXPERIENCE: Record<string, string> = {
+  none: "None",
+  some: "A little",
+  experienced: "Experienced",
+  professional: "Professional",
+};
+
+/** One short label for the experience level, the same everywhere in admin. */
+export function experienceLabel(level: string | null | undefined) {
+  if (!level) return "";
+  return EXPERIENCE[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/** Parses "2010-04-03" as a local date (no time-zone shift). */
+function parseDay(iso: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Whole years old today, or null if the date can't be read. */
+export function ageFrom(iso: string, today = new Date()): number | null {
+  const d = parseDay(iso);
+  if (!d) return null;
+  let age = today.getFullYear() - d.getFullYear();
+  const beforeBirthday =
+    today.getMonth() < d.getMonth() || (today.getMonth() === d.getMonth() && today.getDate() < d.getDate());
+  if (beforeBirthday) age -= 1;
+  return age >= 0 && age < 130 ? age : null;
+}
+
+/** "3 Apr 2010", from an ISO date or timestamp. Falls back to the raw text. */
+export function formatDay(value: string) {
+  if (!value) return "";
+  // Plain dates are read as local days; timestamps keep their time zone.
+  const d = value.length <= 10 ? parseDay(value) : new Date(value);
+  if (!d || Number.isNaN(d.getTime())) return value;
+  return d.toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** "3 Apr 2010 · 16" */
+export function formatDob(iso: string) {
+  if (!iso) return "";
+  const age = ageFrom(iso);
+  return age === null ? formatDay(iso) : `${formatDay(iso)} · ${age}`;
+}
+
+// Previous work is free text ("one link per line" isn't enforced), so only
+// real-looking links become links: http(s)://, www., or a bare domain on a
+// common ending. Everything else stays plain text.
+const LINKY =
+  /(https?:\/\/[^\s,]+|www\.[^\s,]+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|net|org|au|io|co|tv|me|app|dev|uk|nz|ly|be|gl|link|studio|site|art|xyz)(?:\/[^\s,]*)?)/gi;
+
+export type TextPart = { text: string; href?: string };
+
+/** Splits one line of free text into plain parts and links. */
+export function linkify(line: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let last = 0;
+  for (const m of line.matchAll(LINKY)) {
+    const raw = m[0].replace(/[).;:!?'"]+$/, "");
+    const start = m.index ?? 0;
+    if (start > last) parts.push({ text: line.slice(last, start) });
+    const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    parts.push({ text: raw, href });
+    last = start + raw.length;
+  }
+  if (last < line.length) parts.push({ text: line.slice(last) });
+  return parts;
+}
+
+/** "tiktok.com/@sam/video/1" from a full link, for showing. */
+export function shortUrl(href: string) {
+  return href.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
+}

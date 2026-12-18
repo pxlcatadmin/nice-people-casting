@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
-import { useToast } from "@/components/ui/UIProvider";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import {
   STATUSES,
   fullName,
@@ -23,6 +23,7 @@ import { NotesField } from "@/components/job/NotesField";
 import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
 import { useMediaQuery } from "@/components/job/useMediaQuery";
 import { JobViewSkeleton } from "@/components/job/JobSkeletons";
+import { RegistrationSummary, SubmissionDetails } from "@/components/job/SubmissionDetails";
 import { SelfTape } from "@/components/job/SelfTape";
 import type { VideoShape } from "@/components/VideoEmbed";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -36,6 +37,7 @@ export default function JobReview() {
   const { jobId } = useParams();
   const router = useRouter();
   const toast = useToast();
+  const confirm = useConfirm();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   // Height of the sticky admin header plus the job bar, so the desktop slideshow
   // fills exactly the rest of the screen.
@@ -214,6 +216,13 @@ export default function JobReview() {
       ? Math.max(0, Math.min(photoCursor.index, currentPhotos.length - 1))
       : 0;
 
+  // A new person starts at the top of the details, never mid-way down the last one's.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const currentId = current?.id;
+  useEffect(() => {
+    if (panelRef.current) panelRef.current.scrollTop = 0;
+  }, [currentId]);
+
   const goToIndex = useCallback(
     (index: number) => {
       if (filtered.length === 0) return;
@@ -344,10 +353,22 @@ export default function JobReview() {
     [saveNotes, onNotesDirty, toast]
   );
 
-  const deleteSubmission = async (id: string) => {
-    if (!confirm("Delete this submission? This can't be undone.")) return;
-    await fetch(`/api/admin/submissions?id=${id}`, { method: "DELETE" });
-    setSubmissions((prev) => prev.filter((s) => s.id !== id));
+  const deleteSubmission = async (s: Submission) => {
+    const ok = await confirm({
+      title: "Delete this submission?",
+      body: `${fullName(s)} and their photos will be gone from this casting. This can't be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/admin/submissions?id=${s.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(String(res.status));
+      setSubmissions((prev) => prev.filter((x) => x.id !== s.id));
+      toast(`Deleted ${fullName(s)}`);
+    } catch {
+      toast(`Couldn't delete ${fullName(s)}. Try again.`, { tone: "error" });
+    }
   };
 
   // Closing or reopening applications: shows at once, Undo in the toast, rolls
@@ -420,7 +441,13 @@ export default function JobReview() {
   };
 
   const deleteShareLink = async (id: string) => {
-    if (!confirm("Delete this share link? The client will lose access.")) return;
+    const ok = await confirm({
+      title: "Delete this share link?",
+      body: "The client will lose access.",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     await fetch(`/api/admin/share-links?id=${id}`, { method: "DELETE" });
     fetchShareLinks();
   };
@@ -966,29 +993,37 @@ export default function JobReview() {
               })()}
             </div>
 
-            {/* Details Panel */}
-            <div className="lg:w-80 flex flex-col pb-8 lg:pb-0 lg:overflow-y-auto hide-scrollbar">
+            {/* Details panel. On desktop it scrolls on its own, with a thin
+                scrollbar and a fade at the bottom so it's clear there's more. */}
+            <div
+              ref={panelRef}
+              className="flex flex-col pb-8 lg:w-80 lg:overflow-y-auto lg:pb-0 lg:pr-1 lg:[scrollbar-width:thin]"
+            >
               {/* Navigation counter */}
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-sm text-gray-400">
+              <div className="mb-4 flex items-center justify-between">
+                <span className="text-sm text-neutral-500 tabular-nums">
                   {currentIndex + 1} of {filtered.length}
                 </span>
                 <div className="flex gap-1">
                   <button
+                    type="button"
                     onClick={() => goToIndex(currentIndex - 1)}
                     disabled={currentIndex === 0}
-                    className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30"
+                    aria-label="Previous person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
                   >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
                     </svg>
                   </button>
                   <button
+                    type="button"
                     onClick={() => goToIndex(currentIndex + 1)}
                     disabled={currentIndex === filtered.length - 1}
-                    className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30"
+                    aria-label="Next person"
+                    className="btn btn-secondary btn-icon size-8 p-0 disabled:opacity-30"
                   >
-                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <svg className="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                     </svg>
                   </button>
@@ -1002,20 +1037,16 @@ export default function JobReview() {
                     if (!role) return null;
                     const theme = roleTheme(role);
                     return (
-                      <div className={`mb-4 px-4 py-3 rounded-xl ${theme.bg}`}>
+                      <div className={`mb-4 rounded-xl px-4 py-3 ${theme.bg}`}>
                         <div className="flex items-center gap-2">
-                          <span className={`w-2 h-2 rounded-full ${theme.dot}`} />
-                          <span className={`text-[10px] uppercase tracking-[0.2em] font-semibold ${theme.text} opacity-70`}>
-                            Casting for
-                          </span>
+                          <span aria-hidden="true" className={`size-2 rounded-full ${theme.dot}`} />
+                          <span className={`text-xs font-medium ${theme.text} opacity-70`}>Casting for</span>
                         </div>
-                        <p className={`text-2xl font-bold mt-0.5 ${theme.text}`}>
-                          {role}
-                        </p>
+                        <p className={`mt-0.5 text-lg font-semibold ${theme.text}`}>{role}</p>
                       </div>
                     );
                   })()}
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     {isNewSinceVisit(current) && <NewDot />}
                     <h2 className="text-xl font-semibold">
                       {current.first_name} {current.last_name}
@@ -1027,10 +1058,14 @@ export default function JobReview() {
                       href={`https://instagram.com/${current.instagram.replace("@", "")}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm text-gray-400 hover:text-gray-600 mt-1"
+                      className="mt-1 self-start text-sm text-neutral-500 hover:text-nice-black"
                     >
                       {current.instagram.startsWith("@") ? current.instagram : `@${current.instagram}`}
                     </a>
+                  )}
+
+                  {job?.type === "registration" && current.registration_data && (
+                    <RegistrationSummary s={current} />
                   )}
 
                   {/* Status */}
@@ -1043,110 +1078,8 @@ export default function JobReview() {
                     <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
                   </div>
 
-                  {/* Details - compact grid on mobile */}
-                  <div className="mt-6 space-y-4 text-sm">
-                    <div className="grid grid-cols-2 lg:grid-cols-1 gap-4">
-                      <DetailSection title="Contact">
-                        <DetailRow label="Email" value={current.email} />
-                        <DetailRow label="Phone" value={current.phone} />
-                        <DetailRow label="DOB" value={current.date_of_birth} />
-                        <DetailRow label="Gender" value={current.gender} />
-                      </DetailSection>
-
-                      <DetailSection title="Measurements">
-                        <DetailRow label="Height" value={current.height_cm ? `${current.height_cm}cm` : ""} />
-                        <DetailRow label="Bust" value={current.bust_cm ? `${current.bust_cm}cm` : ""} />
-                        <DetailRow label="Waist" value={current.waist_cm ? `${current.waist_cm}cm` : ""} />
-                        <DetailRow label="Hips" value={current.hips_cm ? `${current.hips_cm}cm` : ""} />
-                        <DetailRow label="Shoe" value={current.shoe_size} />
-                        <DetailRow label="Hair" value={current.hair_color} />
-                        <DetailRow label="Eyes" value={current.eye_color} />
-                      </DetailSection>
-                    </div>
-
-                    <DetailSection title="Experience">
-                      <DetailRow label="Level" value={current.experience_level} />
-                      {current.experience_notes && (
-                        <p className="text-gray-500 mt-1">{current.experience_notes}</p>
-                      )}
-                    </DetailSection>
-
-                    {current.self_tape_url && (
-                      <DetailSection title="Self Tape">
-                        <a
-                          href={current.self_tape_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs text-blue-500 hover:underline break-all"
-                        >
-                          Open in new tab
-                        </a>
-                      </DetailSection>
-                    )}
-
-                    {current.previous_work && current.previous_work.trim() && (
-                      <DetailSection title="Previous Work">
-                        <div className="space-y-1">
-                          {current.previous_work.split("\n").filter((l) => l.trim()).map((link, i) => (
-                            <a
-                              key={i}
-                              href={link.trim()}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="block text-blue-500 hover:text-blue-700 underline break-all"
-                            >
-                              {link.trim()}
-                            </a>
-                          ))}
-                        </div>
-                      </DetailSection>
-                    )}
-
-                    <DetailSection title="Photos">
-                      <DetailRow label="Digis" value={`${(current.digis || []).length} uploaded`} />
-                      <DetailRow label="Portfolio" value={`${(current.portfolio || []).length} uploaded`} />
-                    </DetailSection>
-
-                    {current.registration_data && (
-                      <>
-                        <DetailSection title="Registration Details">
-                          <DetailRow label="Address" value={current.registration_data.address as string} />
-                          <DetailRow label="Weight" value={current.registration_data.weight ? `${current.registration_data.weight}kg` : ""} />
-                          <DetailRow label="Pants" value={current.registration_data.pants_size as string} />
-                          <DetailRow label="Top" value={current.registration_data.top_size as string} />
-                          <DetailRow label="Hair length" value={current.registration_data.hair_length as string} />
-                          <DetailRow label="Inseam" value={current.registration_data.inseam ? `${current.registration_data.inseam}cm` : ""} />
-                          <DetailRow label="Languages" value={current.registration_data.languages as string} />
-                          <DetailRow label="Talents" value={current.registration_data.special_talents as string} />
-                          <DetailRow label="Clients" value={current.registration_data.notable_clients as string} />
-                          <DetailRow label="TikTok" value={current.registration_data.social_tiktok as string} />
-                          <DetailRow label="Availability" value={current.registration_data.availability as string} />
-                          <DetailRow label="How heard" value={current.registration_data.how_heard as string} />
-                        </DetailSection>
-
-                        <DetailSection title="Emergency Contact">
-                          <DetailRow label="Name" value={current.registration_data.emergency_contact_name as string} />
-                          <DetailRow label="Relation" value={current.registration_data.emergency_contact_relationship as string} />
-                          <DetailRow label="Phone" value={current.registration_data.emergency_contact_phone as string} />
-                        </DetailSection>
-
-                        <DetailSection title="Payment">
-                          <DetailRow label="ABN" value={current.registration_data.abn as string} />
-                          <DetailRow label="TFN" value={current.registration_data.tfn as string} />
-                          <DetailRow label="Bank" value={current.registration_data.bank_name as string} />
-                          <DetailRow label="BSB" value={current.registration_data.bank_bsb as string} />
-                          <DetailRow label="Account" value={current.registration_data.bank_account as string} />
-                        </DetailSection>
-
-                        <DetailSection title="Agreements">
-                          <DetailRow label="Code of Conduct" value={current.registration_data.code_of_conduct_agreed ? "Agreed" : "Not agreed"} />
-                          <DetailRow label="Contract" value={current.registration_data.agreement_signed ? "Signed" : "Not signed"} />
-                          <DetailRow label="Signature" value={current.registration_data.agreement_signature as string} />
-                          <DetailRow label="Signed at" value={current.registration_data.agreement_signed_at ? new Date(current.registration_data.agreement_signed_at as string).toLocaleDateString("en-AU") : ""} />
-                        </DetailSection>
-                      </>
-                    )}
-
+                  {/* Notes sit right under the decision: they're used on almost everyone. */}
+                  <div className="mt-5">
                     <NotesField
                       key={current.id}
                       id={current.id}
@@ -1159,18 +1092,23 @@ export default function JobReview() {
                     />
                   </div>
 
-                  <button
-                    onClick={() => deleteSubmission(current.id)}
-                    className="mt-4 w-full py-2 rounded-lg text-xs text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-                  >
-                    Delete submission
-                  </button>
+                  <div className="mt-4">
+                    <SubmissionDetails key={current.id} s={current} />
+                  </div>
 
-                  <div className="mt-4 pt-4 border-t border-nice-border hidden lg:block">
-                    <p className="text-xs text-gray-300 leading-relaxed">
+                  <div className="mt-6 border-t border-nice-border pt-4">
+                    <button
+                      type="button"
+                      onClick={() => deleteSubmission(current)}
+                      className="btn btn-ghost btn-sm w-full text-neutral-500 hover:bg-red-50 hover:text-red-600"
+                    >
+                      Delete submission
+                    </button>
+                    <p className="mt-3 hidden text-xs leading-relaxed text-neutral-500 lg:block">
                       Keys: Arrow keys = navigate, S = shortlist, B = book, R = reject, N = back to new
                     </p>
                   </div>
+                  <div aria-hidden="true" className="pointer-events-none sticky bottom-0 -mt-6 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
                 </>
               )}
             </div>
@@ -1392,30 +1330,5 @@ function NewDot() {
     <span title="Applied since your last visit" className="inline-flex size-1.5 shrink-0 rounded-full bg-nice-black">
       <span className="sr-only">Applied since your last visit</span>
     </span>
-  );
-}
-
-function DetailSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <h4 className="font-medium text-gray-700 mb-2">{title}</h4>
-      <div className="space-y-1">{children}</div>
-    </div>
-  );
-}
-
-function DetailRow({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <div className="flex justify-between">
-      <span className="text-gray-400">{label}</span>
-      <span className="text-gray-700">{value}</span>
-    </div>
   );
 }
