@@ -7,7 +7,6 @@ import {
   AGREEMENT_CLAUSE_COUNT,
   AGENCY_ADDRESS,
 } from "@/lib/talent-agreement";
-import Image from "next/image";
 import { createClient } from "@supabase/supabase-js";
 import { StatePage } from "@/components/ui/StatePage";
 import { NotFoundState } from "@/components/ui/NotFoundState";
@@ -21,6 +20,7 @@ import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field"
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
 import { RegistrationReview } from "@/components/form/RegistrationReview";
+import { startHandoff, dropStaleProfileHandoff } from "@/components/form/authHandoff";
 import {
   type Issues,
   format,
@@ -347,6 +347,7 @@ export default function SubmissionForm() {
   }, [slug, restoreProgress]);
 
   useEffect(() => {
+    dropStaleProfileHandoff();
     fetchJob(String(slug)).then(applyJobResult);
   }, [slug, applyJobResult]);
 
@@ -824,8 +825,7 @@ export default function SubmissionForm() {
 
   // Google sign-in fills in details (and saved digitals) from a past application.
   const signInWithGoogle = () => {
-    localStorage.setItem("np_auth_action", "autofill");
-    localStorage.setItem("np_auth_return", slug as string);
+    startHandoff({ action: "autofill", slug: String(slug), title: job?.title });
     supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback` },
@@ -1088,6 +1088,43 @@ export default function SubmissionForm() {
     );
   }
 
+  // Offered after sending, when the person isn't signed in: keep these details
+  // (and digitals) with a Google sign-in so the next form fills itself in.
+  const saveProfileOffer = !profileId && (
+    <div className="mx-auto mt-4 w-full max-w-xs border-t border-nice-border pt-8 sm:max-w-sm">
+      <p className="text-neutral-500 text-xs mb-3">
+        {isRegistration
+          ? "Save your details with Google and casting forms will fill themselves in when you apply."
+          : "Save your details and digitals with Google, and next time the form fills itself in."}{" "}
+        We only use Google to sign you in. To have your saved details deleted, email{" "}
+        <a href="mailto:info@nicepeople.au" className="underline underline-offset-2 hover:text-nice-black">
+          info@nicepeople.au
+        </a>
+        .
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          startHandoff({
+            action: "save_profile",
+            slug: String(slug),
+            title: job.title,
+            profileData: { ...form, digis: uploadedDigiUrls },
+            submissionId,
+          });
+          supabase.auth.signInWithOAuth({
+            provider: "google",
+            options: { redirectTo: `${window.location.origin}/auth/callback` },
+          });
+        }}
+        className="btn btn-secondary btn-lg w-full text-neutral-700"
+      >
+        <GoogleIcon />
+        Save profile with Google
+      </button>
+    </div>
+  );
+
   if (submitted && !isRegistration) {
     const moreHref = backLink?.href.startsWith("/") ? backLink.href : "/castings";
     return (
@@ -1103,90 +1140,37 @@ export default function SubmissionForm() {
         primary={{ label: "See other castings", href: moreHref }}
         secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
       >
-        {!profileId && (
-          <div className="mx-auto mt-4 w-full max-w-xs border-t border-nice-border pt-8 sm:max-w-sm">
-            <p className="text-neutral-500 text-xs mb-3">
-              Save your details for next time - no re-typing, no re-uploading photos.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                const profileData = {
-                  ...form,
-                  digis: uploadedDigiUrls,
-                };
-                localStorage.setItem("np_auth_action", "save_profile");
-                localStorage.setItem("np_profile_data", JSON.stringify(profileData));
-                if (submissionId) localStorage.setItem("np_submission_id", submissionId);
-                supabase.auth.signInWithOAuth({
-                  provider: "google",
-                  options: { redirectTo: `${window.location.origin}/auth/callback` },
-                });
-              }}
-              className="btn btn-secondary btn-lg w-full text-neutral-700"
-            >
-              <GoogleIcon />
-              Save profile with Google
-            </button>
-          </div>
-        )}
+        {saveProfileOffer}
       </StatePage>
     );
   }
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={135}
-          height={60}
-          className="mb-6"
-          unoptimized
-        />
-        <h1 className="text-2xl font-semibold text-center mb-3">
-          {isRegistration ? "Registration complete!" : "Thanks for applying!"}
-        </h1>
-        <p className="text-gray-500 text-center max-w-sm">
-          {isRegistration
-            ? "Welcome to Nice People. We've received your registration and will be in touch shortly."
-            : "We've received your submission. If you're selected, we'll be in touch via email or Instagram."}
-        </p>
-
-        {!profileId && (
-          <div className="mt-8 w-full max-w-sm">
-            <p className="text-gray-400 text-xs text-center mb-3">
-              Save your details for next time - no re-typing, no re-uploading photos.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                const profileData = {
-                  ...form,
-                  digis: uploadedDigiUrls,
-                };
-                localStorage.setItem("np_auth_action", "save_profile");
-                localStorage.setItem("np_profile_data", JSON.stringify(profileData));
-                if (submissionId) localStorage.setItem("np_submission_id", submissionId);
-                supabase.auth.signInWithOAuth({
-                  provider: "google",
-                  options: { redirectTo: `${window.location.origin}/auth/callback` },
-                });
-              }}
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-full border border-nice-border text-sm font-medium text-gray-600 hover:border-gray-400 hover:text-gray-800 transition-colors"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" />
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18A11.96 11.96 0 001 12c0 1.94.46 3.77 1.18 5.39l3.66-2.84z" />
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-              </svg>
-              Save profile with Google
-            </button>
-          </div>
-        )}
-      </div>
+      <StatePage
+        title="Registration complete"
+        message="Welcome to Nice People. We've received your registration and your signed agreement."
+        logoHref="https://nicepeople.au"
+        primary={{ label: "Visit nicepeople.au", href: "https://nicepeople.au" }}
+        secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
+      >
+        <div className="mx-auto w-full max-w-xs rounded-lg bg-nice-gray p-4 text-left sm:max-w-sm">
+          <p className="text-xs font-medium text-neutral-600 mb-2">What happens next</p>
+          <ul className="space-y-1.5 text-sm text-neutral-600">
+            {[
+              `A copy of your signed agreement is on its way to ${form.email}.`,
+              "We'll add you to our talent WhatsApp group.",
+              "We'll set up your profile on nicepeople.au.",
+            ].map((item) => (
+              <li key={item} className="flex gap-2">
+                <span aria-hidden="true">•</span>
+                <span className="min-w-0 break-words">{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {saveProfileOffer}
+      </StatePage>
     );
   }
 
