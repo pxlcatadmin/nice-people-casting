@@ -16,6 +16,7 @@ import { usePageTitle } from "@/components/ui/usePageTitle";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
+import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import {
   type Issues,
   required,
@@ -192,11 +193,21 @@ export default function SubmissionForm() {
 
 
   const [digiFiles, setDigiFiles] = useState<File[]>([]);
-  const [digiPreviews, setDigiPreviews] = useState<string[]>([]);
   const [savedDigiUrls, setSavedDigiUrls] = useState<string[]>([]);
   const [portfolioFiles, setPortfolioFiles] = useState<File[]>([]);
-  const [portfolioPreviews, setPortfolioPreviews] = useState<string[]>([]);
-  const digiInputRef = useRef<HTMLInputElement>(null);
+  // Previews come straight from the photos, so they can't drift out of step.
+  const digiItems = useMemo(
+    () => [
+      ...savedDigiUrls.map((url) => ({ key: url, src: url })),
+      ...digiFiles.map((f) => ({ key: previewFor(f), src: previewFor(f) })),
+    ],
+    [savedDigiUrls, digiFiles]
+  );
+  const portfolioItems = useMemo(
+    () => portfolioFiles.map((f) => ({ key: previewFor(f), src: previewFor(f) })),
+    [portfolioFiles]
+  );
+  const portfolioPreviews = portfolioItems.map((item) => item.src);
   const portfolioInputRef = useRef<HTMLInputElement>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
@@ -334,7 +345,6 @@ export default function SubmissionForm() {
       // Pre-load saved digis
       if (p.saved_digis && p.saved_digis.length > 0) {
         setSavedDigiUrls(p.saved_digis);
-        setDigiPreviews(p.saved_digis);
       }
       // Skip to About You step (step 2)
       setStep(2);
@@ -400,41 +410,60 @@ export default function SubmissionForm() {
     clearFieldError(field);
   };
 
-  const handleDigis = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    const max = config.digis?.max || 8;
-    const available = max - savedDigiUrls.length;
-    const newFiles = [...digiFiles, ...files].slice(0, available);
-    if (newFiles.length > digiFiles.length) clearFieldError("digis");
-    setDigiFiles(newFiles);
-    setDigiPreviews([...savedDigiUrls, ...newFiles.map((f) => URL.createObjectURL(f))]);
+  const addDigiFiles = (files: File[]) => {
+    clearFieldError("digis");
+    setDigiFiles((prev) => [...prev, ...files]);
   };
 
+  /** Removes a digital and returns a function that puts it back (for Undo). */
   const removeDigis = (index: number) => {
+    const max = config.digis?.max || 8;
     if (index < savedDigiUrls.length) {
-      // Removing a saved digi
+      const url = savedDigiUrls[index];
       setSavedDigiUrls((prev) => prev.filter((_, i) => i !== index));
-      setDigiPreviews((prev) => prev.filter((_, i) => i !== index));
-    } else {
-      // Removing a newly added file
-      const fileIndex = index - savedDigiUrls.length;
-      setDigiFiles((prev) => prev.filter((_, i) => i !== fileIndex));
-      setDigiPreviews((prev) => prev.filter((_, i) => i !== index));
+      return () =>
+        setSavedDigiUrls((prev) => {
+          if (prev.includes(url) || prev.length + digiFiles.length >= max) return prev;
+          const next = [...prev];
+          next.splice(index, 0, url);
+          return next;
+        });
     }
+    const fileIndex = index - savedDigiUrls.length;
+    const file = digiFiles[fileIndex];
+    setDigiFiles((prev) => prev.filter((_, i) => i !== fileIndex));
+    return () =>
+      setDigiFiles((prev) => {
+        if (prev.includes(file) || prev.length + savedDigiUrls.length >= max) return prev;
+        const next = [...prev];
+        next.splice(fileIndex, 0, file);
+        return next;
+      });
+  };
+
+  const addPortfolioFiles = (files: File[]) => {
+    const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
+    clearFieldError("portfolio");
+    setPortfolioFiles((prev) => [...prev, ...files].slice(0, max));
   };
 
   const handlePortfolio = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
-    const newFiles = [...portfolioFiles, ...files].slice(0, max);
-    if (newFiles.length > portfolioFiles.length) clearFieldError("portfolio");
-    setPortfolioFiles(newFiles);
-    setPortfolioPreviews(newFiles.map((f) => URL.createObjectURL(f)));
+    addPortfolioFiles(Array.from(e.target.files || []));
+    e.target.value = "";
   };
 
+  /** Removes a portfolio photo and returns a function that puts it back (for Undo). */
   const removePortfolio = (index: number) => {
+    const file = portfolioFiles[index];
+    const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
     setPortfolioFiles((prev) => prev.filter((_, i) => i !== index));
-    setPortfolioPreviews((prev) => prev.filter((_, i) => i !== index));
+    return () =>
+      setPortfolioFiles((prev) => {
+        if (prev.includes(file) || prev.length >= max) return prev;
+        const next = [...prev];
+        next.splice(index, 0, file);
+        return next;
+      });
   };
 
   const canProceed = (name: string) => {
@@ -852,7 +881,7 @@ export default function SubmissionForm() {
     setFieldErrors({});
     setPreviousWorkHint("");
     setStep(next);
-  }, []);
+  }, [setPreviousWorkHint]);
 
   useEffect(() => {
     if (shownStepRef.current === step) return;
@@ -1425,69 +1454,15 @@ export default function SubmissionForm() {
               </div>
             </div>
 
-            <p className="text-xs text-neutral-500">
-              {config.digis?.required
-                ? `Minimum ${config.digis.min} photo${config.digis.min !== 1 ? "s" : ""} required`
-                : "Optional"}{" "}
-              • Up to {config.digis?.max || 8}
-            </p>
-            {errFor("digis") && (
-              <p id="digis-error" className="error-text -mt-3">
-                {errFor("digis")}
-              </p>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              {digiPreviews.map((preview, i) => (
-                <div key={i} className="relative aspect-[3/4] rounded-lg overflow-hidden bg-nice-gray">
-                  <img
-                    src={preview}
-                    alt={`Digital ${i + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeDigis(i)}
-                    className="absolute top-2 right-2 w-7 h-7 bg-black/60 text-white rounded-full flex items-center justify-center text-sm hover:bg-black/80"
-                  >
-                    x
-                  </button>
-                </div>
-              ))}
-
-              {(digiFiles.length + savedDigiUrls.length) < (config.digis?.max || 8) && (
-                <button
-                  type="button"
-                  onClick={() => digiInputRef.current?.click()}
-                  data-invalid={errFor("digis") ? "true" : undefined}
-                  aria-describedby={errFor("digis") ? "digis-error" : undefined}
-                  className="aspect-[3/4] rounded-lg border-2 border-dashed border-nice-border flex flex-col items-center justify-center gap-2 text-gray-400 hover:border-gray-400 hover:text-gray-500 transition-colors"
-                >
-                  <svg
-                    className="w-8 h-8"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.5}
-                      d="M12 4v16m8-8H4"
-                    />
-                  </svg>
-                  <span className="text-xs">Add photo</span>
-                </button>
-              )}
-            </div>
-
-            <input
-              ref={digiInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handleDigis}
-              className="hidden"
+            <PhotoPicker
+              id="digis"
+              items={digiItems}
+              max={config.digis?.max || 8}
+              min={config.digis?.min || 1}
+              required={!!config.digis?.required}
+              error={errFor("digis")}
+              onAdd={addDigiFiles}
+              onRemove={removeDigis}
             />
           </div>
         )}
@@ -1518,66 +1493,15 @@ export default function SubmissionForm() {
               </div>
             </div>
 
-            <p className="text-xs text-gray-400">
-              {config.portfolio?.required ? "Required" : "Optional"} • Up to {config.portfolio?.max || 10} photos
-            </p>
-            {errFor("portfolio") && (
-              <p id="portfolio-error" className="error-text -mt-3">
-                {errFor("portfolio")}
-              </p>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              {portfolioPreviews.map((preview, i) => (
-                <div key={i} className="relative aspect-[3/4] rounded-lg overflow-hidden bg-nice-gray">
-                  <img
-                    src={preview}
-                    alt={`Portfolio ${i + 1}`}
-                    className="w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removePortfolio(i)}
-                    className="absolute top-2 right-2 w-7 h-7 bg-black/60 text-white rounded-full flex items-center justify-center text-sm hover:bg-black/80"
-                  >
-                    x
-                  </button>
-                </div>
-              ))}
-
-              {portfolioFiles.length < (config.portfolio?.max || 10) && (
-                <button
-                  type="button"
-                  onClick={() => portfolioInputRef.current?.click()}
-                  data-invalid={errFor("portfolio") ? "true" : undefined}
-                  aria-describedby={errFor("portfolio") ? "portfolio-error" : undefined}
-                  className="aspect-[3/4] rounded-lg border-2 border-dashed border-nice-border flex flex-col items-center justify-center gap-2 text-gray-400 hover:border-gray-400 hover:text-gray-500 transition-colors"
-                >
-                  <svg
-                    className="w-8 h-8"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={1.5}
-                      d="M12 4v16m8-8H4"
-                    />
-                  </svg>
-                  <span className="text-xs">Add photo</span>
-                </button>
-              )}
-            </div>
-
-            <input
-              ref={portfolioInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={handlePortfolio}
-              className="hidden"
+            <PhotoPicker
+              id="portfolio"
+              items={portfolioItems}
+              max={config.portfolio?.max || 10}
+              min={1}
+              required={!!config.portfolio?.required}
+              error={errFor("portfolio")}
+              onAdd={addPortfolioFiles}
+              onRemove={removePortfolio}
             />
           </div>
         )}
