@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import VideoEmbed from "@/components/VideoEmbed";
+import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 
 interface Submission {
   id: string;
@@ -84,14 +85,35 @@ function roleTheme(role: string | null): { bg: string; text: string; dot: string
   }
 }
 
+// ---- Photo curation -------------------------------------------------
+// Everything the applicant ever gave us, plus anything an admin added.
+function allPhotos(s: Submission): string[] {
+  return [...(s.digis || []), ...(s.portfolio || [])];
+}
+
+// What the client actually sees, in order.
+function shownPhotos(s: Submission): string[] {
+  return s.display_photos ?? allPhotos(s);
+}
+
+// Submitted but currently hidden from the client. Always restorable.
+function hiddenPhotos(s: Submission): string[] {
+  const shown = new Set(shownPhotos(s));
+  return allPhotos(s).filter((p) => !shown.has(p));
+}
+
 export default function JobReview() {
   const { jobId } = useParams();
   const router = useRouter();
   const [job, setJob] = useState<Job | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [filtered, setFiltered] = useState<Submission[]>([]);
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [currentPhoto, setCurrentPhoto] = useState(0);
+  // Who is on screen in the slideshow. Tracked by id so the same person stays up
+  // when the list around them changes; the index is the fallback for when they
+  // drop out of the list (un-shortlisted under the Shortlisted filter, deleted):
+  // the slideshow then shows whoever took their place, or the new last person.
+  const [cursor, setCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
+  // Which photo of which person is in the main viewer.
+  const [photoCursor, setPhotoCursor] = useState<{ id: string | null; index: number }>({ id: null, index: 0 });
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [showHidden, setShowHidden] = useState(false);
@@ -143,22 +165,51 @@ export default function JobReview() {
     fetchSubmissions();
   }, [fetchJob, fetchSubmissions]);
 
-  const prevFilterRef = useRef(`${filterStatus}|${filterRole}`);
-  useEffect(() => {
-    const next = submissions.filter((s) => {
-      if (filterStatus !== "all" && s.status !== filterStatus) return false;
-      if (filterRole !== "all" && parseRoleFromNotes(s.admin_notes) !== filterRole) return false;
-      return true;
-    });
-    setFiltered(next);
-    // Only reset position when the filter changes, not when submissions update
-    const key = `${filterStatus}|${filterRole}`;
-    if (prevFilterRef.current !== key) {
-      setCurrentIndex(0);
-      setCurrentPhoto(0);
-      prevFilterRef.current = key;
-    }
-  }, [submissions, filterStatus, filterRole]);
+  const filtered = useMemo(
+    () =>
+      submissions.filter((s) => {
+        if (filterStatus !== "all" && s.status !== filterStatus) return false;
+        if (filterRole !== "all" && parseRoleFromNotes(s.admin_notes) !== filterRole) return false;
+        return true;
+      }),
+    [submissions, filterStatus, filterRole]
+  );
+
+  const currentIndex = useMemo(() => {
+    if (filtered.length === 0) return 0;
+    const byId = cursor.id ? filtered.findIndex((s) => s.id === cursor.id) : -1;
+    return byId !== -1 ? byId : Math.min(cursor.index, filtered.length - 1);
+  }, [filtered, cursor]);
+  const current: Submission | undefined = filtered[currentIndex];
+  // Same curated order the strip shows and the client receives.
+  const currentPhotos = current ? shownPhotos(current) : [];
+  const currentPhoto =
+    current && photoCursor.id === current.id
+      ? Math.max(0, Math.min(photoCursor.index, currentPhotos.length - 1))
+      : 0;
+
+  const goToIndex = useCallback(
+    (index: number) => {
+      if (filtered.length === 0) return;
+      const i = Math.max(0, Math.min(index, filtered.length - 1));
+      setCursor({ id: filtered[i].id, index: i });
+    },
+    [filtered]
+  );
+  const setCurrentPhoto = (update: number | ((i: number) => number)) => {
+    if (!current) return;
+    const next = typeof update === "function" ? update(currentPhoto) : update;
+    setPhotoCursor({ id: current.id, index: next });
+  };
+  // A filter change starts again from the first person.
+  const changeFilterStatus = (value: string) => {
+    setFilterStatus(value);
+    setCursor({ id: null, index: 0 });
+  };
+  const changeFilterRole = (value: string) => {
+    setFilterRole(value);
+    setCursor({ id: null, index: 0 });
+  };
 
   const updateStatus = async (id: string, status: string) => {
     await fetch("/api/admin/submissions", {
@@ -245,23 +296,6 @@ export default function JobReview() {
     setTimeout(() => setCopiedLinkId(null), 2000);
   };
 
-  // ---- Photo curation -------------------------------------------------
-  // Everything the applicant ever gave us, plus anything an admin added.
-  const allPhotos = (s: Submission): string[] => [
-    ...(s.digis || []),
-    ...(s.portfolio || []),
-  ];
-
-  // What the client actually sees, in order.
-  const shownPhotos = (s: Submission): string[] =>
-    s.display_photos ?? allPhotos(s);
-
-  // Submitted but currently hidden from the client. Always restorable.
-  const hiddenPhotos = (s: Submission): string[] => {
-    const shown = new Set(shownPhotos(s));
-    return allPhotos(s).filter((p) => !shown.has(p));
-  };
-
   const savePhotoOrder = async (id: string, next: string[]) => {
     // Optimistic — the strip should respond instantly to an arrow press.
     setSubmissions((prev) =>
@@ -342,32 +376,30 @@ export default function JobReview() {
     });
   }, [currentIndex, filtered, viewMode]);
 
-  // Keyboard navigation for slideshow
+  // Keyboard navigation for slideshow. Never while typing, with a modifier held
+  // (Cmd+S is "save", not "shortlist") or with a dialog open.
   useEffect(() => {
     if (viewMode !== "slideshow") return;
 
     const handleKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      if (shouldIgnoreHotkey(e)) return;
 
       if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         e.preventDefault();
-        setCurrentIndex((i) => Math.min(i + 1, filtered.length - 1));
-        setCurrentPhoto(0);
+        goToIndex(currentIndex + 1);
       } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         e.preventDefault();
-        setCurrentIndex((i) => Math.max(i - 1, 0));
-        setCurrentPhoto(0);
-      } else if (e.key === "s") {
-        if (filtered[currentIndex]) {
-          const cur = filtered[currentIndex];
-          updateStatus(cur.id, cur.status === "shortlisted" ? "new" : "shortlisted");
+        goToIndex(currentIndex - 1);
+      } else if (e.key === "s" || e.key === "S") {
+        if (current) {
+          updateStatus(current.id, current.status === "shortlisted" ? "new" : "shortlisted");
         }
       }
     };
 
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [viewMode, currentIndex, filtered]);
+  });
 
   // Swipe support for mobile photo navigation
   const touchStart = useRef<{ x: number; y: number } | null>(null);
@@ -443,10 +475,6 @@ export default function JobReview() {
     );
   }
 
-  const current = filtered[currentIndex];
-  // Same curated order the strip shows and the client receives.
-  const currentPhotos = current ? shownPhotos(current) : [];
-
   return (
     <div className="min-h-screen bg-white">
       {/* Header */}
@@ -495,7 +523,7 @@ export default function JobReview() {
               {availableRoles.length > 0 && (
                 <select
                   value={filterRole}
-                  onChange={(e) => setFilterRole(e.target.value)}
+                  onChange={(e) => changeFilterRole(e.target.value)}
                   className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
                 >
                   <option value="all">All roles</option>
@@ -508,7 +536,7 @@ export default function JobReview() {
               )}
               <select
                 value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
+                onChange={(e) => changeFilterStatus(e.target.value)}
                 className="max-w-[5.5rem] sm:max-w-none px-2 sm:px-3 py-1.5 rounded-lg border border-nice-border text-xs sm:text-sm focus:outline-none"
               >
                 <option value="all">All</option>
@@ -569,7 +597,7 @@ export default function JobReview() {
             {/* Media Section — video primary, photos as thumbnails below */}
             <div className="flex-1 flex flex-col min-h-0 gap-3">
               {/* Video — main focal point */}
-              {current.self_tape_url ? (
+              {!current ? null : current.self_tape_url ? (
                 <div className="flex-1 min-h-0 flex items-center justify-center">
                   <VideoEmbed
                     url={current.self_tape_url}
@@ -589,7 +617,7 @@ export default function JobReview() {
                   onTouchEnd={handleTouchEnd}
                 >
                   <img
-                    key={`${currentIndex}-${currentPhoto}`}
+                    key={`${current.id}-${currentPhoto}`}
                     src={currentPhotos[currentPhoto]}
                     alt={`${current.first_name} ${current.last_name}`}
                     className="w-full h-full object-contain animate-fade-image"
@@ -753,10 +781,7 @@ export default function JobReview() {
                 </span>
                 <div className="flex gap-1">
                   <button
-                    onClick={() => {
-                      setCurrentIndex((i) => Math.max(0, i - 1));
-                      setCurrentPhoto(0);
-                    }}
+                    onClick={() => goToIndex(currentIndex - 1)}
                     disabled={currentIndex === 0}
                     className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30"
                   >
@@ -765,10 +790,7 @@ export default function JobReview() {
                     </svg>
                   </button>
                   <button
-                    onClick={() => {
-                      setCurrentIndex((i) => Math.min(filtered.length - 1, i + 1));
-                      setCurrentPhoto(0);
-                    }}
+                    onClick={() => goToIndex(currentIndex + 1)}
                     disabled={currentIndex === filtered.length - 1}
                     className="w-8 h-8 rounded-full border border-nice-border flex items-center justify-center text-gray-400 hover:border-gray-400 disabled:opacity-30"
                   >
@@ -993,8 +1015,7 @@ export default function JobReview() {
               <button
                 key={s.id}
                 onClick={() => {
-                  setCurrentIndex(idx);
-                  setCurrentPhoto(0);
+                  goToIndex(idx);
                   setViewMode("slideshow");
                 }}
                 className="group text-left"
@@ -1062,8 +1083,7 @@ export default function JobReview() {
                 <tr
                   key={s.id}
                   onClick={() => {
-                    setCurrentIndex(idx);
-                    setCurrentPhoto(0);
+                    goToIndex(idx);
                     setViewMode("slideshow");
                   }}
                   className="border-b border-nice-border hover:bg-gray-50 cursor-pointer transition-colors"
