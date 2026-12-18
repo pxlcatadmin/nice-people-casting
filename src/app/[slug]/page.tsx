@@ -276,7 +276,17 @@ export default function SubmissionForm() {
   // visitor came from. Worked out once the casting is loaded (see backLink.ts).
   const [backLink, setBackLink] = useState<BackLink | null>(null);
 
-  usePageTitle(job?.title);
+  // The same tab title as the server gives ([slug]/layout.tsx): a registration
+  // link never shows the person's name, and a closed casting says so.
+  usePageTitle(
+    !job
+      ? null
+      : job.type === "registration"
+        ? "Registration"
+        : job.status === "closed" || jobError === "closed"
+          ? `${job.title} (closed)`
+          : job.title
+  );
 
   // Saved answers (and Google details) are put back once the casting has loaded,
   // so we can check them against its steps: someone who left on step 6 without
