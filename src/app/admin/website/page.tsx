@@ -159,6 +159,15 @@ function writeJSON(key: string, value: unknown) {
 const nowMs = () => Date.now();
 const clock = (t: number) => new Date(t).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
 
+/**
+ * Orders sent as the page closed. Those saves can land after the next page's
+ * first load, which then showed (and could re-save) the old order. The next
+ * page shows them until the server has caught up.
+ */
+const FLUSHED_KEY = "np-website-flushed";
+const FLUSHED_FOR = 8000;
+type Flushed = { at: number; board?: string[]; photos?: Record<string, string[]>; removed?: string[] };
+
 /** Where people were on the board when moved to Pending, so going live puts them back there. */
 const POSITIONS_KEY = "np-website-last-positions";
 function readPositions(): Record<string, number> {
@@ -188,6 +197,8 @@ function isDraftChanged(d?: Draft, m?: Model) {
     return f.cm ? stripCm(was) !== stripCm(now) : was.trim() !== now;
   });
 }
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** How long a removed photo can be brought back before it is deleted. A little longer than the toast. */
 const REMOVE_DELAY = 8000;
@@ -272,6 +283,8 @@ export default function WebsitePage() {
   const loadSeq = useRef(0);
   /** Photos uploaded from this screen ("slug/file"), so they aren't mistaken for someone else's change. */
   const uploadedHere = useRef(new Set<string>());
+  /** Orders the last page sent as it closed (see FLUSHED_KEY), until the server has them. */
+  const flushed = useRef<Flushed | null>(null);
 
   /** A manifest with any photos waiting out their Undo taken out. */
   const withoutRemovals = useCallback((m: Manifest): Manifest => {
@@ -291,11 +304,28 @@ export default function WebsitePage() {
   const withLocal = useCallback(
     (m: Manifest): Manifest => {
       const out = withoutRemovals(m);
-      const board = boardDraft.current ?? boardSending.current;
-      if (board && board.length === out.board.length && board.every((s) => out.board.includes(s))) {
-        out.board = board;
+      const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((s) => b.includes(s));
+      // Sent as the last page closed and maybe not saved yet: show it until the server agrees.
+      const f = flushed.current && Date.now() - flushed.current.at < FLUSHED_FOR ? flushed.current : null;
+      if (f?.board) {
+        if (sameList(f.board, out.board)) f.board = undefined; // saved: nothing left to show
+        else if (sameSet(f.board, out.board)) out.board = f.board;
       }
-      const photoOrders = new Map([...photosSending.current, ...photoDrafts.current]);
+      if (f?.removed?.length) {
+        out.models = { ...out.models };
+        for (const key of f.removed) {
+          const [slug, file] = key.split("/");
+          const model = out.models[slug];
+          if (model?.photos.includes(file)) out.models[slug] = { ...model, photos: model.photos.filter((p) => p !== file) };
+        }
+      }
+      const board = boardDraft.current ?? boardSending.current;
+      if (board && sameSet(board, out.board)) out.board = board;
+      const photoOrders = new Map([
+        ...Object.entries(f?.photos || {}),
+        ...photosSending.current,
+        ...photoDrafts.current,
+      ]);
       if (photoOrders.size) {
         out.models = { ...out.models };
         for (const [slug, order] of photoOrders) {
@@ -378,7 +408,29 @@ export default function WebsitePage() {
   }, [load]);
 
   useEffect(() => {
+    // Saves sent as the last page closed may not have landed yet. Show them,
+    // and look again shortly, then once more after they would have landed.
+    if (!flushed.current) {
+      try {
+        const raw = sessionStorage.getItem(FLUSHED_KEY);
+        sessionStorage.removeItem(FLUSHED_KEY);
+        const f = raw ? (JSON.parse(raw) as Flushed) : null;
+        if (f && typeof f.at === "number" && Date.now() - f.at < FLUSHED_FOR) flushed.current = f;
+      } catch {}
+    }
+    const timers: number[] = [];
+    const f = flushed.current;
+    if (f) {
+      timers.push(window.setTimeout(() => void load({ force: true }), 1500));
+      timers.push(
+        window.setTimeout(() => {
+          flushed.current = null;
+          void load({ force: true });
+        }, Math.max(2000, FLUSHED_FOR - (Date.now() - f.at) + 500))
+      );
+    }
     load();
+    return () => timers.forEach((t) => window.clearTimeout(t));
   }, [load]);
 
   // the photo links are signed and expire after an hour, so a tab left open
@@ -431,6 +483,11 @@ export default function WebsitePage() {
   /** Change the board on screen straight away. Its save follows. */
   const applyLocal = (fn: (m: Manifest) => Manifest) => {
     changeStamp.current++;
+    // A change made here is newer than anything the last page sent as it closed.
+    flushed.current = null;
+    try {
+      sessionStorage.removeItem(FLUSHED_KEY);
+    } catch {}
     setManifest((m) => (m ? fn(m) : m));
   };
 
@@ -527,7 +584,6 @@ export default function WebsitePage() {
       return r;
     });
 
-  const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
   // ---- board order ----
 
@@ -1224,14 +1280,10 @@ export default function WebsitePage() {
     };
   }, []);
 
-  // Saves still queued or on their way: ask before leaving, and send any
-  // collapsed reorder that hasn't gone yet so a quick close doesn't lose it.
+  // Leaving the page: send any reorder still waiting (and any on its way, in
+  // case the closing page cuts it off) with keepalive, so a quick close or
+  // reload doesn't lose it. Ask first only for other saves still on their way.
   useEffect(() => {
-    const unsaved = () =>
-      writesInFlight.current > 0 || boardDraft.current !== null || photoDrafts.current.size > 0;
-    const warn = (e: BeforeUnloadEvent) => {
-      if (unsaved()) e.preventDefault();
-    };
     const sendNow = (body: Record<string, unknown>) =>
       fetch("/api/admin/website", {
         method: "PATCH",
@@ -1242,10 +1294,32 @@ export default function WebsitePage() {
     const drafts = boardDraft;
     const photos = photoDrafts;
     const removed = removals;
+    const sendingBoard = boardSending;
+    const sendingPhotos = photosSending;
+    const inFlight = writesInFlight;
+    // beforeunload and then pagehide both flush: don't send the same thing twice
+    const recent = new Map<string, number>();
+    const sendOnce = (body: Record<string, unknown>) => {
+      const key = JSON.stringify(body);
+      if (Date.now() - (recent.get(key) ?? 0) < 5000) return;
+      recent.set(key, Date.now());
+      sendNow(body);
+    };
     const flushNow = () => {
-      if (drafts.current) sendNow({ board: drafts.current });
+      const sent: Flushed = { at: Date.now() };
+      // The same order saved twice changes nothing, so one already on its way is sent again too.
+      const board = drafts.current ?? sendingBoard.current;
+      if (board) {
+        sendOnce({ board });
+        sent.board = board;
+      }
       drafts.current = null;
-      for (const [slug, list] of photos.current) sendNow({ slug, photos: list });
+      window.clearTimeout(boardTimer.current);
+      for (const [slug, list] of new Map([...sendingPhotos.current, ...photos.current])) {
+        sendOnce({ slug, photos: list });
+        (sent.photos ??= {})[slug] = list;
+        window.clearTimeout(photoTimers.current.get(slug));
+      }
       photos.current.clear();
       // Removed photos whose Undo hasn't run out are gone as far as the person
       // is concerned, so delete them now rather than leave them on the site.
@@ -1255,13 +1329,26 @@ export default function WebsitePage() {
           method: "DELETE",
           keepalive: true,
         }).catch(() => {});
+        (sent.removed ??= []).push(`${slug}/${file}`);
       }
       removed.current.clear();
+      // so the next page (a reload, or coming back) shows these until they land
+      if (sent.board || sent.photos || sent.removed) {
+        try {
+          sessionStorage.setItem(FLUSHED_KEY, JSON.stringify(sent));
+        } catch {}
+      }
     };
-    window.addEventListener("beforeunload", warn);
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      flushNow();
+      // orders are taken care of above; anything else on its way is worth a warning
+      const others = inFlight.current - (sendingBoard.current ? 1 : 0) - sendingPhotos.current.size;
+      if (others > 0) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", beforeUnload);
     window.addEventListener("pagehide", flushNow);
     return () => {
-      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("beforeunload", beforeUnload);
       window.removeEventListener("pagehide", flushNow);
       flushNow();   // leaving the page inside the app (the logo link) unmounts without a pagehide
     };
