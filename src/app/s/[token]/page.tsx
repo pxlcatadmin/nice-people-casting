@@ -679,14 +679,16 @@ function ClientLookbook() {
         ))}
       </main>
 
-      {/* Floating picks button: opens the review sheet */}
+      {/* Floating picks button: opens the review sheet. One line on any
+          phone: centred with left-1/2, it would otherwise shrink to half the
+          screen and wrap on a small one. */}
       {data.allow_selections && selectedCount > 0 && (
         <button
           ref={setPicksButton}
           type="button"
           onClick={openPicks}
           aria-haspopup="dialog"
-          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-30 inline-flex h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-nice-black px-5 text-sm font-medium text-white shadow-lg animate-fade-in hover:bg-neutral-800"
+          className="fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-1/2 z-30 inline-flex h-11 -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-nice-black px-5 text-sm font-medium text-white shadow-lg animate-fade-in hover:bg-neutral-800"
         >
           <HeartIcon filled className="size-4 text-red-400" />
           Review picks · <span className="tabular-nums">{selectedCount}</span>
