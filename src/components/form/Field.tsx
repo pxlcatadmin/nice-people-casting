@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 
 /*
  * Fields for the public application and registration form.
@@ -71,6 +71,7 @@ export function Input({
   autoCorrect,
   spellCheck,
   enterKeyHint,
+  mask,
 }: {
   label: string;
   /** Sent as the field's name; also how autofill recognises it. Defaults to the label. */
@@ -94,17 +95,25 @@ export function Input({
   autoCorrect?: string;
   spellCheck?: boolean;
   enterKeyHint?: HTMLAttributes<HTMLInputElement>["enterKeyHint"];
+  /**
+   * For bank and tax numbers: once the field is left, only the last 3 characters
+   * show (•••••• 678). Focusing the field, or Show, brings the full number back.
+   */
+  mask?: boolean;
 }) {
   const id = useId();
   const messageId = `${id}-msg`;
   const hasMessage = !!error || !!hint;
+  const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const masked = !!mask && !focused && !revealed && value.length > 0;
   return (
     <div>
       <label htmlFor={id} className={LABEL}>
         {label}
         {required && <RequiredMark />}
       </label>
-      <div className={prefix ? "relative" : undefined}>
+      <div className={prefix || mask ? "relative" : undefined}>
         {prefix && (
           <span
             aria-hidden="true"
@@ -119,7 +128,11 @@ export function Input({
           type={type}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={onBlur}
+          onFocus={mask ? () => setFocused(true) : undefined}
+          onBlur={() => {
+            if (mask) setFocused(false);
+            onBlur?.();
+          }}
           placeholder={placeholder}
           aria-required={required || undefined}
           aria-invalid={error ? true : undefined}
@@ -133,8 +146,27 @@ export function Input({
           autoCorrect={autoCorrect}
           spellCheck={spellCheck}
           enterKeyHint={enterKeyHint}
-          className={`field ${prefix ? "pl-8" : ""}`}
+          className={`field ${prefix ? "pl-8" : ""} ${mask ? "pr-16" : ""} ${masked ? "text-transparent" : ""}`}
         />
+        {masked && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-4 right-16 flex items-center overflow-hidden whitespace-nowrap text-base sm:text-sm text-nice-black"
+          >
+            {"•".repeat(Math.max(3, value.replace(/\s/g, "").length - 3))} {value.replace(/\s/g, "").slice(-3)}
+          </span>
+        )}
+        {mask && value.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setRevealed((r) => !r)}
+            aria-pressed={revealed}
+            aria-label={`${revealed ? "Hide" : "Show"} ${label}`}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md px-2.5 py-2 text-xs font-medium text-neutral-600 hover:text-nice-black"
+          >
+            {revealed ? "Hide" : "Show"}
+          </button>
+        )}
       </div>
       <Message id={messageId} error={error} hint={hint} />
     </div>
@@ -290,6 +322,46 @@ export function ChoiceGroup({
       </div>
       {error && (
         <p id={messageId} className="error-text mt-1.5">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A tick box with its sentence as the label, and room for an error under it. */
+export function Checkbox({
+  label,
+  name,
+  checked,
+  onChange,
+  error,
+}: {
+  label: ReactNode;
+  name?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  error?: string;
+}) {
+  const id = useId();
+  const messageId = `${id}-msg`;
+  return (
+    <div>
+      <label htmlFor={id} className="flex items-start gap-3 cursor-pointer">
+        <input
+          id={id}
+          name={name}
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? messageId : undefined}
+          className="mt-0.5 h-5 w-5 shrink-0 rounded border-nice-border accent-nice-black"
+        />
+        <span className="text-sm text-neutral-700">{label}</span>
+      </label>
+      {error && (
+        <p id={messageId} className="error-text mt-1.5 pl-8">
           {error}
         </p>
       )}

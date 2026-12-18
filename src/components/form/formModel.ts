@@ -350,6 +350,13 @@ export function validateStepWith(name: string, ctx: StepContext): Issues {
       out.self_tape_url = format("That doesn't look like a link. Copy the full address from your browser or the app's Share button.");
     }
   }
+  if (name === "code_of_conduct" && !reg.code_of_conduct_agreed) {
+    out.code_of_conduct_agreed = required("Tick the box to agree to the Code of Conduct.");
+  }
+  if (name === "agreement") {
+    if (!reg.agreement_signed) out.agreement_signed = required("Tick the box to agree to the Talent Agreement.");
+    if (!reg.agreement_signature.trim()) out.agreement_signature = required("Type your full name to sign.");
+  }
   if (name === "previous_work" && config.previous_work?.required && countLinkLines(form.previous_work) === 0) {
     out.previous_work = required(
       form.previous_work.trim()

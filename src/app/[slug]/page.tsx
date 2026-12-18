@@ -17,7 +17,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm } from "@/components/ui/UIProvider";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
-import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
+import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import {
   type Issues,
@@ -474,13 +474,12 @@ export default function SubmissionForm() {
 
   const getButtonLabel = () => {
     if (currentStepName === "welcome" && appliedOn) return "Apply again";
-    if (step === TOTAL_STEPS) return submitting ? "Submitting..." : isRegistration ? "Submit registration" : "Submit application";
+    if (currentStepName === "agreement") return "Sign and submit";
+    if (step === TOTAL_STEPS) return isRegistration ? "Submit registration" : "Submit application";
     if (currentStepName === "portfolio" && portfolioFiles.length === 0) return "Skip";
     if (currentStepName === "portfolio_reg" && portfolioFiles.length === 0) return "Skip";
     if (currentStepName === "self_tape" && !config.self_tape?.required && !form.self_tape_url.trim()) return "Skip";
     if (currentStepName === "previous_work" && !config.previous_work?.required && !form.previous_work.trim()) return "Skip";
-    if (currentStepName === "code_of_conduct") return "I agree";
-    if (currentStepName === "agreement") return "Sign and submit";
     return "Continue";
   };
 
@@ -2114,17 +2113,15 @@ export default function SubmissionForm() {
               </div>
             </div>
 
-            <label className="flex items-start gap-3 cursor-pointer pt-2">
-              <input
-                type="checkbox"
+            <div className="pt-2">
+              <Checkbox
+                name="code_of_conduct_agreed"
+                label="I have read and agree to the Nice People Code of Conduct"
                 checked={reg.code_of_conduct_agreed}
-                onChange={(e) => updateReg("code_of_conduct_agreed", e.target.checked)}
-                className="mt-0.5 w-5 h-5 rounded border-nice-border text-nice-black focus:ring-0 accent-nice-black"
+                onChange={(v) => updateReg("code_of_conduct_agreed", v)}
+                error={errFor("code_of_conduct_agreed")}
               />
-              <span className="text-sm text-gray-700">
-                I have read and agree to the Nice People Code of Conduct
-              </span>
-            </label>
+            </div>
           </div>
         )}
 
@@ -2204,43 +2201,55 @@ export default function SubmissionForm() {
                 Sign here
               </div>
 
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={reg.agreement_signed}
-                  onChange={(e) => updateReg("agreement_signed", e.target.checked)}
-                  className="mt-0.5 w-5 h-5 rounded border-nice-border text-nice-black focus:ring-0 accent-nice-black"
-                />
-                <span className="text-sm text-gray-700">
-                  I have read and agree to the Nice People Talent Agreement
-                </span>
-              </label>
+              <Checkbox
+                name="agreement_signed"
+                label="I have read and agree to the Nice People Talent Agreement"
+                checked={reg.agreement_signed}
+                onChange={(v) => updateReg("agreement_signed", v)}
+                error={errFor("agreement_signed")}
+              />
 
               <div>
-                <label className="block text-xs text-gray-400 uppercase tracking-wider font-medium mb-2">
+                <label
+                  htmlFor="agreement-signature"
+                  className="block text-xs text-neutral-500 uppercase tracking-wider font-medium mb-2"
+                >
                   Full legal name
                 </label>
                 <input
+                  id="agreement-signature"
+                  name="agreement_signature"
                   type="text"
+                  autoComplete="name"
+                  autoCapitalize="words"
                   value={reg.agreement_signature}
                   onChange={(e) => updateReg("agreement_signature", e.target.value)}
                   placeholder="Type your full name to sign"
-                  className="w-full px-4 py-4 rounded-lg border-2 border-nice-border bg-white text-lg focus:outline-none focus:border-nice-black transition-colors"
+                  aria-invalid={errFor("agreement_signature") ? true : undefined}
+                  aria-describedby={errFor("agreement_signature") ? "agreement-signature-msg" : undefined}
+                  className={`w-full px-4 py-4 rounded-lg border-2 bg-white text-lg focus:outline-none focus:border-nice-black transition-colors ${
+                    errFor("agreement_signature") ? "border-red-300" : "border-nice-border"
+                  }`}
                   style={{ fontFamily: "'Georgia', 'Times New Roman', serif" }}
                 />
+                {errFor("agreement_signature") && (
+                  <p id="agreement-signature-msg" className="error-text mt-1.5">
+                    {errFor("agreement_signature")}
+                  </p>
+                )}
               </div>
 
-              <div className="flex items-center justify-between text-xs text-gray-400 pt-1">
+              <div className="flex items-center justify-between text-xs text-neutral-500 pt-1">
                 <span>Date: {new Date().toLocaleDateString("en-AU", { day: "numeric", month: "long", year: "numeric" })}</span>
                 <span>Electronic signature</span>
               </div>
 
               {reg.agreement_signed && reg.agreement_signature.trim() && (
-                <div className="flex items-center gap-2 text-xs text-green-600 bg-green-50 px-3 py-2 rounded-lg">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <div className="flex items-center gap-2 text-xs text-green-700 bg-green-50 px-3 py-2 rounded-lg">
+                  <svg aria-hidden="true" className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
-                  Agreement signed by {reg.agreement_signature}
+                  Ready to sign as {reg.agreement_signature.trim()}. Press Sign and submit to finish.
                 </div>
               )}
             </div>

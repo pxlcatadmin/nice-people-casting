@@ -187,7 +187,24 @@ function findSubmissionProblem(body: any, isRegistration: boolean, assetConfig: 
   if (!EMAIL_PATTERN.test(email)) {
     return { error: "Check your email address. It should look like name@example.com.", step: "about", field: "email" };
   }
-  if (isRegistration) return null;
+  if (isRegistration) {
+    // The signed agreement is a legal record: never store one that wasn't signed.
+    const reg = body.registration_data && typeof body.registration_data === "object" ? body.registration_data : null;
+    if (!reg || reg.code_of_conduct_agreed !== true) {
+      return {
+        error: "Tick the box to agree to the Code of Conduct.",
+        step: "code_of_conduct",
+        field: "code_of_conduct_agreed",
+      };
+    }
+    if (reg.agreement_signed !== true) {
+      return { error: "Tick the box to agree to the Talent Agreement.", step: "agreement", field: "agreement_signed" };
+    }
+    if (!text(reg.agreement_signature)) {
+      return { error: "Type your full name to sign.", step: "agreement", field: "agreement_signature" };
+    }
+    return null;
+  }
 
   // Same defaults the form uses when a casting has no settings saved.
   const cfg = (assetConfig && typeof assetConfig === "object" ? assetConfig : {}) as Record<string, Record<string, unknown> | undefined>;
