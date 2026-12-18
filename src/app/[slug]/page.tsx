@@ -16,6 +16,22 @@ import { usePageTitle } from "@/components/ui/usePageTitle";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
+import {
+  type Issues,
+  required,
+  format,
+  isEmail,
+  isPhone,
+  isBirthDate,
+  measurementProblem,
+  isShoeSize,
+  normaliseInstagram,
+  normaliseLink,
+  normaliseLinkLines,
+  isLink,
+  countLinkLines,
+  nonLinkLines,
+} from "@/components/form/validation";
 
 const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
@@ -233,8 +249,26 @@ export default function SubmissionForm() {
     agreement_signature: "",
   });
 
+  // Field-level problems, shown under each field after Continue is pressed (or
+  // when a field is left with something that can't be right). Editing a field
+  // clears its message.
+  const [fieldErrors, setFieldErrors] = useState<Issues>({});
+  const [focusInvalid, setFocusInvalid] = useState(0);
+  const [previousWorkHint, setPreviousWorkHint] = useState("");
+  const errFor = (key: string) => fieldErrors[key]?.message;
+  const clearFieldError = (key: string) =>
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  const setFieldError = (key: string, issue: Issues[string]) =>
+    setFieldErrors((prev) => ({ ...prev, [key]: issue }));
+
   const updateReg = (field: string, value: string | boolean) => {
     setReg((prev) => ({ ...prev, [field]: value }));
+    clearFieldError(field);
   };
 
   const isRegistration = job?.type === "registration";
@@ -363,6 +397,7 @@ export default function SubmissionForm() {
 
   const updateForm = (field: string, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    clearFieldError(field);
   };
 
   const handleDigis = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -370,6 +405,7 @@ export default function SubmissionForm() {
     const max = config.digis?.max || 8;
     const available = max - savedDigiUrls.length;
     const newFiles = [...digiFiles, ...files].slice(0, available);
+    if (newFiles.length > digiFiles.length) clearFieldError("digis");
     setDigiFiles(newFiles);
     setDigiPreviews([...savedDigiUrls, ...newFiles.map((f) => URL.createObjectURL(f))]);
   };
@@ -391,6 +427,7 @@ export default function SubmissionForm() {
     const files = Array.from(e.target.files || []);
     const max = isRegistration ? REG_PORTFOLIO_MAX : (config.portfolio?.max || 10);
     const newFiles = [...portfolioFiles, ...files].slice(0, max);
+    if (newFiles.length > portfolioFiles.length) clearFieldError("portfolio");
     setPortfolioFiles(newFiles);
     setPortfolioPreviews(newFiles.map((f) => URL.createObjectURL(f)));
   };
@@ -400,9 +437,9 @@ export default function SubmissionForm() {
     setPortfolioPreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const canProceed = () => {
-    if (currentStepName === "welcome") return true;
-    if (currentStepName === "about") {
+  const canProceed = (name: string) => {
+    if (name === "welcome") return true;
+    if (name === "about") {
       if (!form.first_name || !form.last_name || !form.email) return false;
       if (isRegistration) {
         if (!form.phone.trim() || !reg.address.trim() || !form.date_of_birth || !form.gender) return false;
@@ -415,7 +452,7 @@ export default function SubmissionForm() {
       if (af.gender.enabled && af.gender.required && !form.gender) return false;
       return true;
     }
-    if (currentStepName === "measurements") {
+    if (name === "measurements") {
       const mf = config.measurements.fields;
       if (mf.height_cm.enabled && mf.height_cm.required && !form.height_cm) return false;
       if (mf.bust_cm.enabled && mf.bust_cm.required && !form.bust_cm) return false;
@@ -426,43 +463,167 @@ export default function SubmissionForm() {
       if (mf.eye_color.enabled && mf.eye_color.required && !form.eye_color.trim()) return false;
       return true;
     }
-    if (currentStepName === "digis") {
+    if (name === "digis") {
       if (config.digis?.required) {
         return (digiFiles.length + savedDigiUrls.length) >= (config.digis?.min || 1);
       }
       return true;
     }
-    if (currentStepName === "portfolio") {
+    if (name === "portfolio") {
       if (config.portfolio?.required) return portfolioFiles.length > 0;
       return true;
     }
-    if (currentStepName === "self_tape") {
+    if (name === "self_tape") {
       if (config.self_tape?.required) return form.self_tape_url.trim().length > 0;
       return true;
     }
-    if (currentStepName === "previous_work") {
+    if (name === "previous_work") {
       if (config.previous_work?.required) return form.previous_work.trim().length > 0;
       return true;
     }
-    if (currentStepName === "measurements_reg") {
+    if (name === "measurements_reg") {
       return !!form.height_cm && !!form.hair_color.trim() && !!form.eye_color.trim() && !!form.shoe_size.trim();
     }
-    if (currentStepName === "experience_reg") {
+    if (name === "experience_reg") {
       return true; // all optional
     }
-    if (currentStepName === "emergency") {
+    if (name === "emergency") {
       return !!reg.emergency_contact_name.trim() && !!reg.emergency_contact_phone.trim() && !!reg.emergency_contact_relationship.trim();
     }
-    if (currentStepName === "payment") {
+    if (name === "payment") {
       return !!reg.bank_name.trim() && !!reg.bank_bsb.trim() && !!reg.bank_account.trim();
     }
-    if (currentStepName === "code_of_conduct") {
+    if (name === "code_of_conduct") {
       return reg.code_of_conduct_agreed;
     }
-    if (currentStepName === "agreement") {
+    if (name === "agreement") {
       return reg.agreement_signed && reg.agreement_signature.trim().length > 0;
     }
     return true;
+  };
+
+
+  /** Leaving a size field: drop a typed "cm" and say if the number can't be right. */
+  const measurementBlur = (key: string) => {
+    const raw = (form as Record<string, string>)[key] ?? "";
+    const v = raw.trim().replace(/\s*cm$/i, "");
+    if (v !== raw) setForm((prev) => ({ ...prev, [key]: v }));
+    const problem = measurementProblem(key, v);
+    if (problem) setFieldError(key, format(problem));
+  };
+
+  // What's wrong with a step, field by field. Only things that can't be right:
+  // empty required fields and values that aren't an email, phone, date, size or link.
+  const validateStep = (name: string): Issues => {
+    const out: Issues = {};
+    const f = form as Record<string, string>;
+    if (name === "about") {
+      const af = config.about.fields;
+      if (!form.first_name.trim()) out.first_name = required("Enter your first name.");
+      if (!form.last_name.trim()) out.last_name = required("Enter your last name.");
+      if (!form.email.trim()) out.email = required("Enter your email address.");
+      else if (!isEmail(form.email)) out.email = format("Check your email address. It should look like name@example.com.");
+      if (isRegistration || af.phone.enabled) {
+        if (!form.phone.trim()) {
+          if (isRegistration || af.phone.required) out.phone = required("Enter your phone number.");
+        } else if (!isPhone(form.phone)) {
+          out.phone = format("Check your phone number, e.g. 0412 345 678.");
+        }
+      }
+      if (isRegistration && !reg.address.trim()) out.address = required("Enter your address.");
+      // Registration shows Instagram with a * but has never required it; that's left as it was.
+      if (!isRegistration && af.instagram.enabled && af.instagram.required && !normaliseInstagram(form.instagram)) {
+        out.instagram = required("Enter your Instagram handle.");
+      }
+      if (isRegistration || af.date_of_birth.enabled) {
+        if (!form.date_of_birth) {
+          if (isRegistration || af.date_of_birth.required) out.date_of_birth = required("Enter your date of birth.");
+        } else if (!isBirthDate(form.date_of_birth, todayIso())) {
+          out.date_of_birth = format("Check your date of birth.");
+        }
+      }
+      if ((isRegistration || (af.gender.enabled && af.gender.required)) && !form.gender) {
+        out.gender = required("Choose an option.");
+      }
+    }
+    if (name === "measurements") {
+      const mf = config.measurements.fields;
+      const sizes: [keyof typeof mf, string][] = [
+        ["height_cm", "Enter your height."],
+        ["bust_cm", "Enter your bust measurement."],
+        ["waist_cm", "Enter your waist measurement."],
+        ["hips_cm", "Enter your hip measurement."],
+      ];
+      for (const [key, missing] of sizes) {
+        if (!mf[key].enabled) continue;
+        const v = f[key].trim();
+        if (!v) {
+          if (mf[key].required) out[key] = required(missing);
+        } else {
+          const problem = measurementProblem(key, v);
+          if (problem) out[key] = format(problem);
+        }
+      }
+      if (mf.shoe_size.enabled) {
+        const v = form.shoe_size.trim();
+        if (!v) {
+          if (mf.shoe_size.required) out.shoe_size = required("Enter your shoe size.");
+        } else if (!isShoeSize(v)) {
+          out.shoe_size = format("Enter your shoe size as a number, e.g. 9 or 9.5.");
+        }
+      }
+      if (mf.hair_color.enabled && mf.hair_color.required && !form.hair_color.trim()) {
+        out.hair_color = required("Enter your hair colour.");
+      }
+      if (mf.eye_color.enabled && mf.eye_color.required && !form.eye_color.trim()) {
+        out.eye_color = required("Enter your eye colour.");
+      }
+    }
+    if (name === "digis" && config.digis?.required) {
+      const min = config.digis?.min || 1;
+      const need = min - (digiFiles.length + savedDigiUrls.length);
+      if (need > 0) {
+        out.digis = required(
+          need === min
+            ? `Add at least ${min} photo${min !== 1 ? "s" : ""}.`
+            : `Add ${need} more photo${need !== 1 ? "s" : ""}. We need at least ${min}.`
+        );
+      }
+    }
+    if (name === "portfolio" && config.portfolio?.required && portfolioFiles.length === 0) {
+      out.portfolio = required("Add at least one photo.");
+    }
+    if (name === "self_tape") {
+      const v = form.self_tape_url.trim();
+      if (!v) {
+        if (config.self_tape?.required) out.self_tape_url = required("Add a link to your self tape.");
+      } else if (!isLink(normaliseLink(v))) {
+        out.self_tape_url = format("That doesn't look like a link. Copy the full address from your browser or the app's Share button.");
+      }
+    }
+    if (name === "previous_work" && config.previous_work?.required && countLinkLines(form.previous_work) === 0) {
+      out.previous_work = required(
+        form.previous_work.trim()
+          ? "We couldn't find a link. Paste one link per line, e.g. https://youtu.be/..."
+          : "Add at least one link."
+      );
+    }
+    return out;
+  };
+
+  // Registration-only steps still use a step-level message (their fields are
+  // looked after separately).
+  const STEP_FALLBACK: Record<string, string> = {
+    code_of_conduct: "Tick the box to agree to the code of conduct.",
+    agreement: "Tick the box and type your full name to sign.",
+  };
+
+  /** null when the step is fine, otherwise what to show. */
+  const stepProblems = (name: string): { issues: Issues; message: string } | null => {
+    const issues = validateStep(name);
+    if (Object.keys(issues).length > 0) return { issues, message: "" };
+    if (!canProceed(name)) return { issues, message: STEP_FALLBACK[name] ?? "Fill in the fields marked * to continue." };
+    return null;
   };
 
   const getButtonLabel = () => {
@@ -521,14 +682,6 @@ export default function SubmissionForm() {
     setSubmitting(true);
     setError("");
     setSubmitProgress("");
-
-    // Validate email format
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(form.email)) {
-      setError("Please enter a valid email address.");
-      setSubmitting(false);
-      return;
-    }
 
     try {
       const totalFiles = digiFiles.length + portfolioFiles.length;
@@ -612,6 +765,17 @@ export default function SubmissionForm() {
         return;
       }
 
+      if (res.status === 400 && data.step && steps.includes(data.step)) {
+        // The server found something the form missed: take them to it.
+        changeStep(steps.indexOf(data.step) + 1);
+        if (data.field) setFieldErrors({ [data.field]: format(data.error) });
+        else setError(data.error);
+        setFocusInvalid((n) => n + 1);
+        setSubmitting(false);
+        setSubmitProgress("");
+        return;
+      }
+
       if (!res.ok) {
         setError(data.error || "Something went wrong. Please try again.");
         setSubmitting(false);
@@ -685,6 +849,8 @@ export default function SubmissionForm() {
   const shownStepRef = useRef(step);
   const changeStep = useCallback((next: number) => {
     setError("");
+    setFieldErrors({});
+    setPreviousWorkHint("");
     setStep(next);
   }, []);
 
@@ -698,6 +864,22 @@ export default function SubmissionForm() {
       heading.focus({ preventScroll: true });
     }
   }, [step]);
+
+  // After a failed Continue, take the person to the first thing to fix.
+  useEffect(() => {
+    if (!focusInvalid) return;
+    const root = stepRef.current;
+    if (!root) return;
+    const target = Array.from(
+      root.querySelectorAll<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]')
+    ).find((el) => el.matches("input, textarea, select, button"));
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    } else {
+      document.querySelector('[role="alert"]')?.scrollIntoView({ block: "center" });
+    }
+  }, [focusInvalid]);
 
   // Browser Back and the phone's swipe-back go to the previous step instead of
   // leaving the form. While past step 1 we keep one extra history entry (same URL);
@@ -759,15 +941,32 @@ export default function SubmissionForm() {
     }
   };
 
-  // Enter in any field means Continue (or Submit on the last step).
+  const showProblems = (p: { issues: Issues; message: string }) => {
+    setFieldErrors(p.issues);
+    setError(p.message);
+    setFocusInvalid((n) => n + 1);
+  };
+
+  // Continue (button or Enter) checks the step and either moves on or shows
+  // what to fix. Submit checks every step first and opens the first one with
+  // something missing.
   const onFormSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting) return;
     if (step < TOTAL_STEPS) {
-      if (canProceed()) changeStep(step + 1);
-    } else {
-      handleSubmit();
+      const p = stepProblems(currentStepName);
+      if (p) return showProblems(p);
+      changeStep(step + 1);
+      return;
     }
+    for (let i = 0; i < steps.length; i++) {
+      const p = stepProblems(steps[i]);
+      if (p) {
+        if (i + 1 !== step) changeStep(i + 1);
+        return showProblems(p);
+      }
+    }
+    handleSubmit();
   };
 
   if (jobLoading) {
@@ -975,6 +1174,7 @@ export default function SubmissionForm() {
                 autoComplete="given-name"
                 value={form.first_name}
                 onChange={(v) => updateForm("first_name", v)}
+                error={errFor("first_name")}
                 required
               />
               <Input
@@ -983,6 +1183,7 @@ export default function SubmissionForm() {
                 autoComplete="family-name"
                 value={form.last_name}
                 onChange={(v) => updateForm("last_name", v)}
+                error={errFor("last_name")}
                 required
               />
             </div>
@@ -998,6 +1199,12 @@ export default function SubmissionForm() {
               spellCheck={false}
               value={form.email}
               onChange={(v) => updateForm("email", v)}
+              error={errFor("email")}
+              onBlur={() => {
+                const v = form.email.trim();
+                if (v !== form.email) setForm((prev) => ({ ...prev, email: v }));
+                if (v && !isEmail(v)) setFieldError("email", format("Check your email address. It should look like name@example.com."));
+              }}
               required
             />
 
@@ -1010,6 +1217,10 @@ export default function SubmissionForm() {
                 inputMode="tel"
                 value={form.phone}
                 onChange={(v) => updateForm("phone", v)}
+                error={errFor("phone")}
+                onBlur={() => {
+                  if (form.phone.trim() && !isPhone(form.phone)) setFieldError("phone", format("Check your phone number, e.g. 0412 345 678."));
+                }}
                 required={isRegistration || config.about.fields.phone.required}
               />
             )}
@@ -1021,6 +1232,7 @@ export default function SubmissionForm() {
                 autoComplete="street-address"
                 value={reg.address}
                 onChange={(v) => updateReg("address", v)}
+                error={errFor("address")}
                 placeholder="Full address"
                 required
               />
@@ -1037,6 +1249,11 @@ export default function SubmissionForm() {
                 spellCheck={false}
                 value={form.instagram}
                 onChange={(v) => updateForm("instagram", v)}
+                error={errFor("instagram")}
+                onBlur={() => {
+                  const v = normaliseInstagram(form.instagram);
+                  if (v !== form.instagram) setForm((prev) => ({ ...prev, instagram: v }));
+                }}
                 required={isRegistration || config.about.fields.instagram.required}
               />
             )}
@@ -1051,6 +1268,7 @@ export default function SubmissionForm() {
                 max={todayIso()}
                 value={form.date_of_birth}
                 onChange={(v) => updateForm("date_of_birth", v)}
+                error={errFor("date_of_birth")}
                 required={isRegistration || config.about.fields.date_of_birth.required}
               />
             )}
@@ -1062,6 +1280,7 @@ export default function SubmissionForm() {
                 value={form.gender}
                 onChange={(v) => updateForm("gender", v)}
                 required={isRegistration || config.about.fields.gender.required}
+                error={errFor("gender")}
               />
             )}
           </div>
@@ -1081,13 +1300,14 @@ export default function SubmissionForm() {
               <Input
                 label="Height (cm)"
                 name="height_cm"
-                type="number"
                 inputMode="decimal"
                 autoComplete="off"
                 value={form.height_cm}
                 onChange={(v) => updateForm("height_cm", v)}
                 placeholder="e.g. 175"
                 required={config.measurements.fields.height_cm.required}
+                error={errFor("height_cm")}
+                onBlur={() => measurementBlur("height_cm")}
               />
             )}
 
@@ -1097,36 +1317,39 @@ export default function SubmissionForm() {
                   <Input
                     label="Bust (cm)"
                     name="bust_cm"
-                    type="number"
                     inputMode="decimal"
                     autoComplete="off"
                     value={form.bust_cm}
                     onChange={(v) => updateForm("bust_cm", v)}
                     required={config.measurements.fields.bust_cm.required}
+                    error={errFor("bust_cm")}
+                    onBlur={() => measurementBlur("bust_cm")}
                   />
                 )}
                 {config.measurements.fields.waist_cm.enabled && (
                   <Input
                     label="Waist (cm)"
                     name="waist_cm"
-                    type="number"
                     inputMode="decimal"
                     autoComplete="off"
                     value={form.waist_cm}
                     onChange={(v) => updateForm("waist_cm", v)}
                     required={config.measurements.fields.waist_cm.required}
+                    error={errFor("waist_cm")}
+                    onBlur={() => measurementBlur("waist_cm")}
                   />
                 )}
                 {config.measurements.fields.hips_cm.enabled && (
                   <Input
                     label="Hips (cm)"
                     name="hips_cm"
-                    type="number"
                     inputMode="decimal"
                     autoComplete="off"
                     value={form.hips_cm}
                     onChange={(v) => updateForm("hips_cm", v)}
                     required={config.measurements.fields.hips_cm.required}
+                    error={errFor("hips_cm")}
+                    onBlur={() => measurementBlur("hips_cm")}
                   />
                 )}
               </div>
@@ -1142,6 +1365,7 @@ export default function SubmissionForm() {
                 onChange={(v) => updateForm("shoe_size", v)}
                 placeholder="e.g. 9"
                 required={config.measurements.fields.shoe_size.required}
+                error={errFor("shoe_size")}
               />
             )}
 
@@ -1156,6 +1380,7 @@ export default function SubmissionForm() {
                     onChange={(v) => updateForm("hair_color", v)}
                     placeholder="e.g. Brown"
                     required={config.measurements.fields.hair_color.required}
+                    error={errFor("hair_color")}
                   />
                 )}
                 {config.measurements.fields.eye_color.enabled && (
@@ -1167,6 +1392,7 @@ export default function SubmissionForm() {
                     onChange={(v) => updateForm("eye_color", v)}
                     placeholder="e.g. Blue"
                     required={config.measurements.fields.eye_color.required}
+                    error={errFor("eye_color")}
                   />
                 )}
               </div>
@@ -1199,12 +1425,17 @@ export default function SubmissionForm() {
               </div>
             </div>
 
-            <p className="text-xs text-gray-400">
+            <p className="text-xs text-neutral-500">
               {config.digis?.required
                 ? `Minimum ${config.digis.min} photo${config.digis.min !== 1 ? "s" : ""} required`
                 : "Optional"}{" "}
               • Up to {config.digis?.max || 8}
             </p>
+            {errFor("digis") && (
+              <p id="digis-error" className="error-text -mt-3">
+                {errFor("digis")}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               {digiPreviews.map((preview, i) => (
@@ -1228,6 +1459,8 @@ export default function SubmissionForm() {
                 <button
                   type="button"
                   onClick={() => digiInputRef.current?.click()}
+                  data-invalid={errFor("digis") ? "true" : undefined}
+                  aria-describedby={errFor("digis") ? "digis-error" : undefined}
                   className="aspect-[3/4] rounded-lg border-2 border-dashed border-nice-border flex flex-col items-center justify-center gap-2 text-gray-400 hover:border-gray-400 hover:text-gray-500 transition-colors"
                 >
                   <svg
@@ -1288,6 +1521,11 @@ export default function SubmissionForm() {
             <p className="text-xs text-gray-400">
               {config.portfolio?.required ? "Required" : "Optional"} • Up to {config.portfolio?.max || 10} photos
             </p>
+            {errFor("portfolio") && (
+              <p id="portfolio-error" className="error-text -mt-3">
+                {errFor("portfolio")}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               {portfolioPreviews.map((preview, i) => (
@@ -1311,6 +1549,8 @@ export default function SubmissionForm() {
                 <button
                   type="button"
                   onClick={() => portfolioInputRef.current?.click()}
+                  data-invalid={errFor("portfolio") ? "true" : undefined}
+                  aria-describedby={errFor("portfolio") ? "portfolio-error" : undefined}
                   className="aspect-[3/4] rounded-lg border-2 border-dashed border-nice-border flex flex-col items-center justify-center gap-2 text-gray-400 hover:border-gray-400 hover:text-gray-500 transition-colors"
                 >
                   <svg
@@ -1461,6 +1701,12 @@ export default function SubmissionForm() {
               spellCheck={false}
               value={form.self_tape_url}
               onChange={(v) => updateForm("self_tape_url", v)}
+              error={errFor("self_tape_url")}
+              onBlur={() => {
+                const v = normaliseLink(form.self_tape_url);
+                if (v !== form.self_tape_url) setForm((prev) => ({ ...prev, self_tape_url: v }));
+                if (v && !isLink(v)) setFieldError("self_tape_url", format("That doesn't look like a link. Copy the full address from your browser or the app's Share button."));
+              }}
               placeholder="https://..."
               required={config.self_tape?.required}
             />
@@ -1490,7 +1736,24 @@ export default function SubmissionForm() {
               autoCorrect="off"
               spellCheck={false}
               value={form.previous_work}
-              onChange={(v) => updateForm("previous_work", v)}
+              onChange={(v) => {
+                updateForm("previous_work", v);
+                setPreviousWorkHint("");
+              }}
+              error={errFor("previous_work")}
+              hint={previousWorkHint || undefined}
+              onBlur={() => {
+                const v = normaliseLinkLines(form.previous_work);
+                if (v !== form.previous_work) setForm((prev) => ({ ...prev, previous_work: v }));
+                const bad = nonLinkLines(v);
+                setPreviousWorkHint(
+                  bad.length === 0
+                    ? ""
+                    : bad.length === 1
+                      ? `Line ${bad[0]} doesn't look like a link. Check it before you send.`
+                      : `Lines ${bad.join(", ")} don't look like links. Check them before you send.`
+                );
+              }}
               placeholder="https://..."
               rows={6}
               required={config.previous_work?.required}
@@ -2017,7 +2280,7 @@ export default function SubmissionForm() {
           )}
 
           {step < TOTAL_STEPS ? (
-            <button type="submit" disabled={!canProceed()} className="btn btn-primary btn-lg flex-1 disabled:opacity-30">
+            <button type="submit" className="btn btn-primary btn-lg flex-1">
               {getButtonLabel()}
             </button>
           ) : (

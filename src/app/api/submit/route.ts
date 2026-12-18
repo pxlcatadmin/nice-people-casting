@@ -168,6 +168,44 @@ function buildRegistrationAdminEmail({ body, name, submissionId }: { body: any; 
   `;
 }
 
+// ---------- Checks ----------
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function text(v: unknown): string {
+  return typeof v === "string" ? v.trim() : "";
+}
+
+type SubmissionProblem = { error: string; step: string; field: string };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function findSubmissionProblem(body: any, isRegistration: boolean, assetConfig: unknown): SubmissionProblem | null {
+  if (!text(body.first_name)) return { error: "Enter your first name.", step: "about", field: "first_name" };
+  if (!text(body.last_name)) return { error: "Enter your last name.", step: "about", field: "last_name" };
+  const email = text(body.email);
+  if (!email) return { error: "Enter your email address.", step: "about", field: "email" };
+  if (!EMAIL_PATTERN.test(email)) {
+    return { error: "Check your email address. It should look like name@example.com.", step: "about", field: "email" };
+  }
+  if (isRegistration) return null;
+
+  // Same defaults the form uses when a casting has no settings saved.
+  const cfg = (assetConfig && typeof assetConfig === "object" ? assetConfig : {}) as Record<string, Record<string, unknown> | undefined>;
+  const digis = { enabled: true, required: true, min: 4, ...(cfg.digis || {}) };
+  if (digis.enabled && digis.required) {
+    const min = Number(digis.min) || 1;
+    const count = Array.isArray(body.digis) ? body.digis.length : 0;
+    if (count < min) {
+      return { error: `Add at least ${min} digital${min !== 1 ? "s" : ""}.`, step: "digis", field: "digis" };
+    }
+  }
+  const selfTape = { enabled: false, required: false, ...(cfg.self_tape || {}) };
+  if (selfTape.enabled && selfTape.required && !text(body.self_tape_url)) {
+    return { error: "Add a link to your self tape.", step: "self_tape", field: "self_tape_url" };
+  }
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
@@ -177,19 +215,35 @@ export async function POST(request: NextRequest) {
     // Find the job
     const { data: job, error: jobError } = await supabase
       .from("jobs")
-      .select("id, type, title")
+      .select("id, type, title, asset_config")
       .eq("slug", jobSlug)
       .eq("status", "open")
-      .single();
+      .maybeSingle();
 
-    if (jobError || !job) {
+    if (jobError) {
+      console.error("Job lookup error:", jobError);
       return NextResponse.json(
-        { error: "This casting call is no longer accepting submissions." },
+        { error: "Something went wrong on our side. Please try again in a moment." },
+        { status: 500 }
+      );
+    }
+
+    if (!job) {
+      return NextResponse.json(
+        { error: "This casting call is no longer accepting submissions.", closed: true },
         { status: 404 }
       );
     }
 
     const isRegistration = job.type === "registration";
+
+    // Check what the form checks, so a broken or old page can't send an
+    // application we can't use. `step` and `field` tell the form where to send
+    // the person to fix it.
+    const problem = findSubmissionProblem(body, isRegistration, job.asset_config);
+    if (problem) {
+      return NextResponse.json(problem, { status: 400 });
+    }
 
     // Insert submission - photos already uploaded client-side
     const { data: submission, error: insertError } = await supabase.from("submissions").insert({
