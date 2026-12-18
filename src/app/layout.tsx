@@ -14,8 +14,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  // Pages read "<page> · Nice People"; the home page (and a casting whose
+  // details couldn't be loaded) is just the name.
   title: {
-    default: "Nice People Casting",
+    default: "Nice People",
     template: "%s · Nice People",
   },
   description: "Talent & casting agency",
