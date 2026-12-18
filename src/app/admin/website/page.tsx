@@ -1,74 +1,29 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { AdminNav } from "@/components/AdminNav";
+import { AdminHeader } from "@/components/ui/AdminHeader";
+import { Skeleton } from "@/components/ui/Skeleton";
+import {
+  type Manifest,
+  type Measurements,
+  type Model,
+  MEASUREMENT_FIELDS,
+  daysAgo,
+  daysSince,
+  goneQuiet,
+  needsTestShoot,
+  today,
+  withAgo,
+} from "@/components/web/format";
 
 /**
- * Website — the board exactly as it appears on nicepeople.au.
+ * Website: the board exactly as it appears on nicepeople.au.
  *
  * Drag a model to move them up or down the board. Drag a photo to reorder
  * their profile. The first photo is the one that shows on the board page.
  * Nothing here touches the live site until Publish is pressed.
  */
 
-interface Measurements {
-  height?: string; chest?: string; waist?: string; hips?: string;
-  shoe?: string; hair?: string; eyes?: string;
-}
-interface Model {
-  name: string;
-  full_name: string;
-  photos: string[];
-  measurements?: Measurements;
-  last_check_in?: string;
-  last_test_shoot?: string;
-}
-
-/** Exactly the fields the public profile shows, in the order it shows them. */
-const MEASUREMENT_FIELDS: { key: keyof Measurements; label: string; hint: string }[] = [
-  { key: "height", label: "Height", hint: "177cm" },
-  { key: "chest", label: "Chest", hint: "83cm" },
-  { key: "waist", label: "Waist", hint: "62cm" },
-  { key: "hips", label: "Hips", hint: "85cm" },
-  { key: "shoe", label: "Shoe", hint: "9" },
-  { key: "hair", label: "Hair", hint: "blonde" },
-  { key: "eyes", label: "Eyes", hint: "blue" },
-];
-
-/**
- * When something counts as overdue. These two numbers are the whole rule:
- * never shot with us, or shot longer ago than this. No grace period, and no
- * score, because a score needs a legend and hides the reason.
- */
-const CHECK_IN_DAYS = 30;      // spoken to them this recently, or they have gone quiet
-const TEST_SHOOT_DAYS = 180;   // shot this recently, or they are due another
-
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d.toISOString().slice(0, 10);
-};
-const daysSince = (d?: string) =>
-  d ? Math.floor((Date.now() - new Date(d + "T00:00:00").getTime()) / 86400000) : null;
-
-/** "12d" / "3mo" / "never" — short enough to sit in a list without shouting. */
-function ago(d?: string) {
-  const n = daysSince(d);
-  if (n === null) return "never";
-  if (n === 0) return "today";
-  if (n === 1) return "yesterday";
-  if (n < 31) return `${n}d`;
-  if (n < 365) return `${Math.round(n / 30)}mo`;
-  return `${Math.floor(n / 365)}y`;
-}
-interface Manifest {
-  version: number;
-  published_version?: number;
-  board: string[];
-  waiting?: string[];
-  models: Record<string, Model>;
-}
 /** A photo chosen but not yet on the board. The file is kept so it can be retried. */
 interface PendingPhoto {
   id: string;
@@ -84,36 +39,6 @@ interface NewSigning {
   signed_on: string;
   days: number;
   photos: number;
-}
-
-/**
- * The two status chips.
- *
- * These flag differently on purpose. Never having shot someone IS the problem
- * worth seeing: it is the signing who gets excited and then hears nothing.
- * Never having LOGGED a check-in is just missing data, not neglect, so it stays
- * quiet until there is a real date to go stale. Otherwise every row is amber on
- * day one and the whole thing becomes wallpaper.
- */
-/**
- * Two states, straight out of how Joel actually describes people: they have
- * either never shot with us, or they shot a while back and are due another.
- * No score, no grace period, no signing date needed.
- */
-function needsTestShoot(m: Model) {
-  const since = daysSince(m.last_test_shoot);
-  return since === null || since > TEST_SHOOT_DAYS;
-}
-
-function goneQuiet(m: Model) {
-  const n = daysSince(m.last_check_in);
-  return n !== null && n > CHECK_IN_DAYS;   // never logged is not "quiet"
-}
-
-/** "today" and "yesterday" already read as time, the rest need "ago". */
-function withAgo(d?: string) {
-  const t = ago(d);
-  return t === "today" || t === "yesterday" || t === "never" ? t : `${t} ago`;
 }
 
 /**
@@ -220,26 +145,34 @@ export default function WebsitePage() {
   const dragModel = useRef<string | null>(null);
   const dragPhoto = useRef<{ slug: string; file: string } | null>(null);
 
+  /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
+  const [loadError, setLoadError] = useState<{ message: string; detail?: string } | null>(null);
+
   const load = useCallback(async () => {
     let res: Response;
     try {
-      res = await fetch("/api/admin/website");
+      res = await fetch("/api/admin/website", { cache: "no-store" });
     } catch {
-      setError("Could not reach the server. Check your connection.");
+      setLoadError({ message: "Couldn't reach the server. Check your connection and try again." });
       return;
     }
     // Only a 401 means "log in". Anything else is a real fault and must say so,
     // rather than showing a login box that makes a working password look wrong.
     if (res.status === 401) {
-      window.location.href = "/admin";
+      window.location.replace("/admin?next=/admin/website");
       return;
     }
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      setError(err.error || `Could not load the board (${res.status}).`);
+      const raw: string = err.detail || err.error || "";
+      setLoadError({
+        message: "Couldn't load the board. Nothing has changed.",
+        detail: raw ? `${raw} (${res.status})` : `The server answered ${res.status}.`,
+      });
       return;
     }
     const data = await res.json();
+    setLoadError(null);
     setManifest(data.manifest);
     setUrls(data.urls || {});
     setNewSignings(data.newSignings || []);
@@ -708,30 +641,59 @@ export default function WebsitePage() {
 
   if (!manifest) {
     return (
-      <div className="min-h-screen bg-white text-neutral-800">
-        <div className="border-b border-neutral-100">
-          <div className="max-w-4xl mx-auto px-5 sm:px-8 py-3">
-            <AdminNav current="/admin/website" />
-          </div>
-        </div>
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 py-16 text-center">
-          {error ? (
-            <>
-              <p className="text-[13px] text-red-600 mb-3">{error}</p>
+      <div className="min-h-screen bg-white text-nice-black">
+        <AdminHeader
+          current="/admin/website"
+          actions={
+            <button type="button" className="btn btn-secondary btn-sm" disabled>
+              Publish
+            </button>
+          }
+        />
+        <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">
+          <h1 className="text-2xl font-semibold">Website</h1>
+          {loadError ? (
+            <div role="alert" className="mt-10 flex flex-col items-center gap-3 px-6 py-12 text-center">
+              <p className="text-sm text-neutral-600">{loadError.message}</p>
+              {loadError.detail && (
+                <details className="max-w-md text-[12px] text-neutral-500">
+                  <summary className="inline rounded-md px-1 underline underline-offset-2 hover:text-nice-black">
+                    Details
+                  </summary>
+                  <p className="mt-1.5 break-words">{loadError.detail}</p>
+                </details>
+              )}
               <button
+                type="button"
                 onClick={() => {
-                  setError("");
+                  setLoadError(null);
                   load();
                 }}
-                className="text-[13px] px-3 py-1.5 rounded-md bg-neutral-900 text-white hover:bg-neutral-700"
+                className="btn btn-secondary btn-sm"
               >
                 Try again
               </button>
-            </>
+            </div>
           ) : (
-            <p className="text-[13px] text-neutral-400">Loading…</p>
+            <div aria-busy="true" aria-label="Loading the board">
+              <Skeleton className="mt-2.5 h-4 w-56" />
+              <div className="mt-7 mb-5 flex h-10 items-end gap-5 border-b border-neutral-100 pb-2.5">
+                <Skeleton className="h-4 w-14" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="flex h-[45px] items-center gap-3 border-b border-neutral-100">
+                  <span className="w-12 shrink-0" />
+                  <Skeleton className="h-8 w-6 shrink-0 rounded-[3px]" />
+                  <Skeleton className="h-3.5" style={{ width: `${110 + ((i * 37) % 70)}px` }} />
+                  <span className="flex-1" />
+                  <Skeleton className="hidden h-3 w-20 sm:block" />
+                  <Skeleton className="hidden h-3 w-16 sm:block" />
+                </div>
+              ))}
+            </div>
           )}
-        </div>
+        </main>
       </div>
     );
   }
@@ -856,47 +818,46 @@ export default function WebsitePage() {
     : source;
 
   return (
-    <div className="min-h-screen bg-white text-neutral-800">
-      {/* quiet header: title, breadcrumb, one primary action */}
-      <div className="sticky top-0 z-20 bg-white/85 backdrop-blur border-b border-neutral-100">
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 py-3 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <AdminNav current="/admin/website" />
-            <p className="text-[12px] text-neutral-400 mt-0.5 truncate">
-              {manifest.board.length} live · {waiting.length} pending · {totalPhotos} photos
-              {dirty && <span className="text-amber-600"> · not published yet</span>}
-            </p>
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            {publishMsg && (
-              <span
-                className={`hidden sm:block text-[12px] ${
-                  publishState === "error"
-                    ? "text-red-500"
-                    : publishState === "done"
-                    ? "text-emerald-600"
-                    : "text-neutral-400"
-                }`}
-              >
-                {publishMsg}
-              </span>
-            )}
-            <button
-              onClick={publish}
-              disabled={publishState === "running"}
-              className={`px-3.5 py-1.5 rounded-md text-[13px] font-medium transition-colors disabled:opacity-50 ${
-                dirty
-                  ? "bg-neutral-900 text-white hover:bg-neutral-700"
-                  : "text-neutral-400 hover:bg-neutral-100"
+    <div className="min-h-screen bg-white text-nice-black">
+      <AdminHeader
+        current="/admin/website"
+        actions={
+          <button
+            type="button"
+            onClick={publish}
+            disabled={publishState === "running"}
+            className={`btn btn-sm ${dirty ? "btn-primary" : "btn-secondary"}`}
+          >
+            {publishState === "running" ? "Publishing…" : "Publish"}
+          </button>
+        }
+        subheader={
+          publishMsg ? (
+            <p
+              role="status"
+              className={`text-[12px] ${
+                publishState === "error"
+                  ? "text-red-600"
+                  : publishState === "done"
+                  ? "text-green-700"
+                  : "text-neutral-500"
               }`}
             >
-              {publishState === "running" ? "Publishing…" : "Publish"}
-            </button>
-          </div>
-        </div>
-      </div>
+              {publishMsg}
+            </p>
+          ) : undefined
+        }
+      />
 
-      <div className="max-w-4xl mx-auto px-5 sm:px-8 py-6">
+      <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">
+        <div className="mb-6">
+          <h1 className="text-2xl font-semibold">Website</h1>
+          <p className="mt-1 text-[13px] text-neutral-500">
+            {manifest.board.length} live · {waiting.length} pending · {totalPhotos} photos live
+            {dirty && <span className="text-amber-700"> · not published yet</span>}
+          </p>
+        </div>
+
         {/* tabs read as quiet text, underlined when active */}
         <div className="flex items-center gap-5 border-b border-neutral-100 mb-5">
           {([
@@ -1336,7 +1297,7 @@ export default function WebsitePage() {
             );
           })}
         </div>
-      </div>
+      </main>
     </div>
   );
 }
