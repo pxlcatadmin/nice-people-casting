@@ -3,7 +3,7 @@ import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { Resend } from "resend";
 import { EMAIL_SIGNATURE } from "@/lib/email-signature";
 import { generateAgreementPdf } from "@/lib/generate-agreement-pdf";
-import { buildWelcomeEmail, buildTeamCopyEmail, WELCOME_SUBJECT } from "@/lib/welcome-email";
+import { buildWelcomeEmail, buildTeamTodoEmail, WELCOME_SUBJECT } from "@/lib/welcome-email";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -258,6 +258,7 @@ export async function POST(request: NextRequest) {
       // storing the PDF fails, the welcome (and the team's WhatsApp notice)
       // still goes out, just without the attachment.
       let pdfBuffer: Buffer | null = null;
+      let agreementUrl: string | null = null;
       try {
         pdfBuffer = generateAgreementPdf({
           performerName: name,
@@ -272,6 +273,7 @@ export async function POST(request: NextRequest) {
           .upload(pdfFileName, pdfBuffer, { contentType: "application/pdf" });
 
         const { data: { publicUrl: pdfUrl } } = supabase.storage.from("submissions").getPublicUrl(pdfFileName);
+        agreementUrl = pdfUrl;
 
         // Store PDF URL on the submission
         await supabase
@@ -309,29 +311,31 @@ export async function POST(request: NextRequest) {
         console.error("[email] Welcome email threw:", emailError);
       }
 
-      // Team copy, so someone sets up the talent's WhatsApp group. Sent as
-      // its own email (not a bcc) so a problem with the team inbox can never
-      // stop the talent getting theirs, and sent even if theirs failed.
+      // Team email: what happened and what to do next (WhatsApp group,
+      // website profile...). Sent on its own, and even if the welcome failed.
       try {
         const { error: copyError } = await resend.emails.send({
           from: EMAIL_FROM,
           to: ADMIN_EMAIL,
           replyTo: body.email,
-          subject: `WhatsApp group needed: ${name} (copy of welcome email)`,
-          html: buildTeamCopyEmail({
+          subject: `To do: ${name} signed - WhatsApp group + website profile`,
+          html: buildTeamTodoEmail({
             name,
             email: body.email,
             phone: body.phone,
             instagram: body.instagram,
-            welcomeHtml,
+            experienceLevel: body.experience_level,
+            digiCount: (body.digis || []).length,
+            portfolioCount: (body.portfolio || []).length,
+            agreementUrl,
             welcomeSent,
           }),
         });
         if (copyError) {
-          console.error("[email] Team copy of welcome email REJECTED by Resend:", JSON.stringify(copyError));
+          console.error("[email] Team to-do email REJECTED by Resend:", JSON.stringify(copyError));
         }
       } catch (copyErr) {
-        console.error("[email] Team copy of welcome email threw:", copyErr);
+        console.error("[email] Team to-do email threw:", copyErr);
       }
     }
     // Casting applicant thank-you email — sent to every applicant who gave

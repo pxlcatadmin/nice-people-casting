@@ -50,36 +50,93 @@ export function buildWelcomeEmail(firstName: string | undefined): string {
   `;
 }
 
-// The team's copy: a short to-do on top, then the exact email the talent got.
-export function buildTeamCopyEmail(opts: {
+// The team's email: what happened, then what we have to do. Short on purpose:
+// the full registration details go in the separate "New talent registration"
+// email.
+export function buildTeamTodoEmail(opts: {
   name: string;
   email: string;
   phone?: string;
   instagram?: string;
-  welcomeHtml: string;
+  experienceLevel?: string;
+  digiCount: number;
+  portfolioCount: number;
+  agreementUrl?: string | null;
   welcomeSent: boolean;
+  completedAt?: Date;
 }): string {
-  const row = (label: string, value?: string) =>
-    value && value.trim()
-      ? `<tr><td style="padding: 3px 12px 3px 0; color: #6b7280; font-size: 13px;">${label}</td><td style="padding: 3px 0; color: #111; font-size: 13px;">${escapeHtml(value.trim())}</td></tr>`
+  const safe = (v?: string | null) => (v && v.trim() ? escapeHtml(v.trim()) : "");
+  const name = safe(opts.name) || "Someone";
+  const when = (opts.completedAt || new Date()).toLocaleString("en-AU", {
+    timeZone: "Australia/Melbourne",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+  const experience =
+    opts.experienceLevel === "experienced"
+      ? "Experienced"
+      : opts.experienceLevel === "some"
+        ? "Some experience"
+        : "New to modelling";
+  const isNew = opts.experienceLevel !== "experienced";
+
+  const row = (label: string, value: string) =>
+    value
+      ? `<tr><td style="padding: 3px 14px 3px 0; color: #6b7280; font-size: 13px; vertical-align: top;">${label}</td><td style="padding: 3px 0; color: #111; font-size: 13px;">${value}</td></tr>`
       : "";
-  const status = opts.welcomeSent
-    ? `This is a copy of the welcome email sent to ${escapeHtml(opts.name)}.`
-    : `The welcome email to ${escapeHtml(opts.name)} did NOT send. Please email them yourself. The email we tried to send is below.`;
+
+  const photos = `${opts.digiCount} digi${opts.digiCount === 1 ? "" : "s"}, ${opts.portfolioCount} portfolio`;
+
+  const happened = [
+    `${name} signed the talent agreement and finished onboarding (${escapeHtml(when)}).`,
+    opts.welcomeSent
+      ? `Their welcome email went out to ${safe(opts.email)}.`
+      : `<strong>Their welcome email did NOT send.</strong>`,
+  ];
+
+  const todos: string[] = [];
+  if (!opts.welcomeSent) {
+    todos.push(`Email ${name} yourself to welcome them, because the automatic email failed.`);
+  }
+  todos.push(
+    `Make their WhatsApp group (them plus the agents)${opts.phone ? `. Their number: <strong>${safe(opts.phone)}</strong>` : ""}.`,
+    `Build their website profile from the photos they uploaded (${photos}). <a href="https://casting.nicepeople.au/admin/website" style="color: #111;">Website board</a>`,
+    !isNew
+      ? `They're experienced, so start putting them forward for jobs.`
+      : opts.experienceLevel === "some"
+        ? `They have some experience, so line up test shoots to build their portfolio before putting them forward.`
+        : `They're new to modelling, so start lining up test shoots to build their portfolio.`
+  );
+
+  const P = "font-size: 14px; color: #333; line-height: 1.55; margin: 0 0 6px;";
+  const H = "font-size: 13px; color: #111; font-weight: 700; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: 0.04em;";
+
   return `
-    <div style="font-family: ${FONT}; max-width: 520px; margin: 0 auto; padding: 20px;">
-      <div style="background: #f4f4f5; border-radius: 10px; padding: 14px 16px; margin-bottom: 8px;">
-        <p style="font-size: 14px; color: #111; font-weight: 700; margin: 0 0 6px;">To do: set up their WhatsApp group</p>
-        <p style="font-size: 13px; color: #444; line-height: 1.5; margin: 0 0 8px;">${status}</p>
-        <table style="border-collapse: collapse;">
-          ${row("Name", opts.name)}
-          ${row("Phone", opts.phone)}
-          ${row("Email", opts.email)}
-          ${row("Instagram", opts.instagram)}
-        </table>
-      </div>
+    <div style="font-family: ${FONT}; max-width: 520px; margin: 0 auto; padding: 24px 20px; color: #111;">
+      <p style="${H} margin-top: 0;">What happened</p>
+      ${happened.map((l) => `<p style="${P}">${l}</p>`).join("")}
+
+      <p style="${H}">What we need to do</p>
+      <ol style="font-size: 14px; color: #333; line-height: 1.55; margin: 0; padding-left: 20px;">
+        ${todos.map((t) => `<li style="margin: 0 0 8px;">${t}</li>`).join("")}
+      </ol>
+
+      <p style="${H}">Their details</p>
+      <table style="border-collapse: collapse;">
+        ${row("Name", name)}
+        ${row("Phone", safe(opts.phone))}
+        ${row("Email", safe(opts.email))}
+        ${row("Instagram", safe(opts.instagram))}
+        ${row("Experience", experience)}
+        ${row("Photos", photos)}
+        ${opts.agreementUrl ? row("Agreement", `<a href="${escapeHtml(opts.agreementUrl)}" style="color: #111;">Signed PDF</a>`) : ""}
+      </table>
+
+      <p style="font-size: 12px; color: #9ca3af; margin: 20px 0 0;">Full registration details are in the "New talent registration" email. <a href="https://casting.nicepeople.au/admin" style="color: #9ca3af;">Open admin</a></p>
     </div>
-    <div style="border-top: 1px solid #e5e7eb;"></div>
-    ${opts.welcomeHtml}
   `;
 }
