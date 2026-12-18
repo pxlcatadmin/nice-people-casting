@@ -899,7 +899,7 @@ export default function WebsitePage() {
         const res = await fetch("/api/admin/website", { method: "POST", body: fd });
         if (res.ok) return null;
         if (res.status === 401) {
-          window.location.assign("/admin");
+          window.location.replace("/admin?next=/admin/website");
           return "Signed out.";
         }
         const data = await res.json().catch(() => ({}));
@@ -1982,7 +1982,7 @@ export default function WebsitePage() {
                           onClick={() => void setLive(slug, false)}
                           disabled={busy === slug}
                           title="Takes them off the site. Their photos and details stay here."
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-secondary btn-sm"
                         >
                           {busy === slug && <Spinner />}
                           Move to Pending
