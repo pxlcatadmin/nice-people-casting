@@ -1009,7 +1009,8 @@ export default function SubmissionForm() {
       options: { redirectTo: `${window.location.origin}/auth/callback` },
     });
   };
-  const googleLabel = `${isRegistration ? "Been here before?" : "Applied before?"} Fill in my details with Google`;
+  // "Sign in with Google" are the words the welcome email tells people to look for.
+  const googleLabel = `${isRegistration ? "Been here before?" : "Applied before?"} Sign in with Google`;
 
   // Same for the logo and back links inside the page.
   const guardLeave = async (e: React.MouseEvent<HTMLAnchorElement>) => {

@@ -192,7 +192,7 @@ export default function AuthCallback() {
         setView({
           title: "Your profile is saved",
           message:
-            "Next time you apply, choose \u201cFill in my details with Google\u201d and we'll fill in the form for you.",
+            "Next time you apply, choose \u201cSign in with Google\u201d and we'll fill in the form for you.",
           primary: back,
           secondary: backHref ? castings : undefined,
         });
