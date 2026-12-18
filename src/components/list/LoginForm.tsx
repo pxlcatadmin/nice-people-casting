@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useRef, useState, type FormEvent } from "react";
 import { Spinner } from "@/components/ui/Spinner";
+import { usePageTitle } from "@/components/ui/usePageTitle";
 
 /**
  * The admin sign-in. A real form, so Enter submits and password managers
@@ -14,6 +15,8 @@ export function LoginForm({ onSignedIn }: { onSignedIn: () => void }) {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  // The tab says what this is while the form shows, then goes back to "Castings".
+  usePageTitle("Sign in");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
