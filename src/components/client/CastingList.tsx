@@ -108,7 +108,8 @@ export function CastingCards({ castings }: { castings: ListedCasting[] }) {
               {c.shoot_date && (
                 <p className="mb-1 text-xs text-neutral-500">Shoot {formatShootDate(c.shoot_date)}</p>
               )}
-              <h2 className="mb-0.5 text-sm font-semibold leading-tight text-nice-black">{c.title}</h2>
+              {/* A very long word wraps inside the card instead of widening the page. */}
+              <h2 className="mb-0.5 break-words text-sm font-semibold leading-tight text-nice-black">{c.title}</h2>
               {c.description && (
                 <p className="line-clamp-2 text-[13px] leading-snug text-neutral-500">{c.description}</p>
               )}
