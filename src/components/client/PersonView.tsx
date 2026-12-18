@@ -5,6 +5,7 @@ import VideoEmbed from "@/components/VideoEmbed";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { PhotoGallery } from "./PhotoGallery";
 import { NoteField, type NoteStatus } from "./NoteField";
+import { InlineNotice, type Notice } from "./InlineNotice";
 import { ChevronLeftIcon, ChevronRightIcon, HeartIcon } from "./icons";
 import { fullName, instagramHandle, type ShortlistPerson } from "./types";
 
@@ -26,6 +27,9 @@ function experienceLabel(level: string) {
  * the window), one on phones with previous / Select / next along the bottom.
  *
  * Keys: ← → people, Shift + ← → photos, S select, Esc back to everyone.
+ *
+ * Messages about picks and notes show in place (under Select, or above the
+ * phone bar) rather than as toasts, which would sit on top of the bar.
  */
 export function PersonView({
   person,
@@ -41,6 +45,8 @@ export function PersonView({
   note,
   picksCount,
   onOpenPicks,
+  pickNotice,
+  barNotice,
 }: {
   person: ShortlistPerson;
   index: number;
@@ -61,6 +67,10 @@ export function PersonView({
   };
   picksCount: number;
   onOpenPicks: () => void;
+  /** This person's pick didn't save: shown next to the Select button. */
+  pickNotice: Notice | null;
+  /** Phones only: a message that would otherwise be a toast over the bar. */
+  barNotice: Notice | null;
 }) {
   const name = fullName(person);
   const handle = instagramHandle(person.instagram || "");
@@ -218,6 +228,9 @@ export function PersonView({
                   {heart}
                   {selectLabel}
                 </button>
+                <div aria-live="polite" className="hidden md:block">
+                  {pickNotice && <InlineNotice notice={pickNotice} className="mt-2" />}
+                </div>
                 {person.selected && (
                   <NoteField
                     key={person.id}
@@ -274,6 +287,10 @@ export function PersonView({
 
       {/* Phones: previous / Select / next within thumb reach. */}
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-nice-border bg-white/95 px-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur-sm md:hidden">
+        <div aria-live="polite" className="mx-auto max-w-md text-center">
+          {barNotice && <InlineNotice notice={barNotice} className="mb-2.5" />}
+          {canPick && pickNotice && <InlineNotice notice={pickNotice} className="mb-2.5" />}
+        </div>
         <div className="mx-auto flex max-w-md items-center gap-2">
           <button
             type="button"

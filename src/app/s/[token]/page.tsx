@@ -5,7 +5,7 @@ import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { StatePage } from "@/components/ui/StatePage";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { usePageTitle } from "@/components/ui/usePageTitle";
-import { useToast } from "@/components/ui/UIProvider";
+import { useToast, type ToastOptions } from "@/components/ui/UIProvider";
 import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
@@ -13,6 +13,7 @@ import { PersonCard } from "@/components/client/PersonCard";
 import { ChevronRightIcon, HeartIcon } from "@/components/client/icons";
 import { PicksSheet } from "@/components/client/PicksSheet";
 import { PersonView } from "@/components/client/PersonView";
+import type { Notice } from "@/components/client/InlineNotice";
 import {
   ShortlistHeader,
   ShortlistSkeleton,
@@ -21,6 +22,12 @@ import {
 } from "@/components/client/ShortlistStates";
 
 type PublicSubmission = ShortlistPerson;
+
+/** Where a heart was tapped: decides whether Undo and errors need a toast. */
+type PickSource = "grid" | "person" | "sheet";
+
+/** Takes back a message, wherever it ended up (toast or phone bar). */
+type Dismiss = { current: () => void };
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
@@ -113,6 +120,56 @@ function ClientLookbook() {
   const selectionsOffShown = useRef(false);
   const { write, flushNow } = useShortlistWrites(token);
 
+  // What's on screen right now, for save results that arrive later: a
+  // message only needs a toast if the place it belongs isn't showing.
+  const onScreen = useRef<{ data: ShareData | null; activeId: string | null; sheetIds: string[] | null }>({
+    data: null,
+    activeId: null,
+    sheetIds: null,
+  });
+
+  // On phones the person view has a bar along the bottom (Select, arrows)
+  // and toasts would sit right on it, so its messages go above the bar.
+  const [barNotice, setBarNotice] = useState<(Notice & { key: number; duration: number }) | null>(null);
+  const noticeKey = useRef(0);
+  // How to take back each bar message, even after it has moved into a toast.
+  const noticeHandles = useRef(new Map<number, Dismiss>());
+  const notify = useCallback((message: string, options: ToastOptions = {}): Dismiss => {
+    const duration = options.duration ?? (options.action ? 6000 : 3500);
+    const phoneBar =
+      onScreen.current.activeId !== null &&
+      !onScreen.current.sheetIds &&
+      !window.matchMedia("(min-width: 48rem)").matches;
+    if (!phoneBar) {
+      const id = toast(message, options);
+      return { current: () => toast.dismiss(id) };
+    }
+    const key = ++noticeKey.current;
+    const dismiss: Dismiss = { current: () => setBarNotice((n) => (n?.key === key ? null : n)) };
+    noticeHandles.current.set(key, dismiss);
+    const action = options.action && {
+      label: options.action.label,
+      onClick: () => {
+        dismiss.current();
+        options.action?.onClick();
+      },
+    };
+    setBarNotice({ key, message, tone: options.tone, action, duration });
+    return dismiss;
+  }, [toast]);
+
+  // A bar message goes after the same time a toast would.
+  const barNoticeKey = barNotice?.key;
+  const barNoticeDuration = barNotice?.duration;
+  useEffect(() => {
+    if (barNoticeKey === undefined) return;
+    const timer = window.setTimeout(() => {
+      noticeHandles.current.delete(barNoticeKey);
+      setBarNotice((n) => (n?.key === barNoticeKey ? null : n));
+    }, barNoticeDuration);
+    return () => window.clearTimeout(timer);
+  }, [barNoticeKey, barNoticeDuration]);
+
   /** A save came back saying the link is gone or picks are off: show that. */
   const handleWriteResult = useCallback((result: WriteResult) => {
     if (result.ok) return;
@@ -122,19 +179,12 @@ function ClientLookbook() {
     } else if (result.selectionsOff) {
       if (!selectionsOffShown.current) {
         selectionsOffShown.current = true;
-        toast("Picks have been switched off for this link.");
+        notify("Picks have been switched off for this link.");
       }
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
     }
-  }, [toast]);
+  }, [notify]);
 
-  // What's on screen right now, for save results that arrive later: a
-  // message only needs a toast if the place it belongs isn't showing.
-  const onScreen = useRef<{ data: ShareData | null; activeId: string | null; sheetIds: string[] | null }>({
-    data: null,
-    activeId: null,
-    sheetIds: null,
-  });
   const firstNameOf = (id: string) =>
     onScreen.current.data?.submissions.find((s) => s.id === id)?.first_name ?? "this person";
   /** Is this person's note field showing (person view, or the picks sheet when it's open)? */
@@ -144,18 +194,22 @@ function ClientLookbook() {
     if (!d?.allow_selections || !person?.selected) return false;
     return sheet ? sheet.includes(id) : a === id;
   };
+  /** Is this person's heart or Select button showing (person view, or the open picks sheet)? */
+  const pickOnScreen = (id: string) => {
+    const { data: d, activeId: a, sheetIds: sheet } = onScreen.current;
+    if (!d?.allow_selections) return false;
+    return sheet ? sheet.includes(id) : a === id;
+  };
 
-  // Toasts about notes that couldn't be saved, one per person.
-  const noteToasts = useRef(new Map<string, number>());
+  // Messages about notes that couldn't be saved, one per person.
+  const noteToasts = useRef(new Map<string, Dismiss>());
   // People whose last pick failed: that message's Try again sends their note too.
   const pickFailed = useRef(new Set<string>());
   const retryNote = useRef<(id: string) => void>(() => {});
   const dismissNoteToast = useCallback((id: string) => {
-    const shown = noteToasts.current.get(id);
-    if (shown === undefined) return;
-    toast.dismiss(shown);
+    noteToasts.current.get(id)?.current();
     noteToasts.current.delete(id);
-  }, [toast]);
+  }, []);
 
   /**
    * A note's save came back. If it failed and the client has moved on (next
@@ -178,13 +232,13 @@ function ClientLookbook() {
     noteToasts.current.set(
       id,
       result.gone
-        ? toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" })
-        : toast(`Couldn't save your note about ${name}.`, {
+        ? notify(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" })
+        : notify(`Couldn't save your note about ${name}.`, {
             tone: "error",
             action: { label: "Try again", onClick: () => retryNote.current(id) },
           }),
     );
-  }, [handleWriteResult, dismissNoteToast, toast]);
+  }, [handleWriteResult, dismissNoteToast, notify]);
 
   const notes = useNoteDrafts({ write, flushNow, onResult: handleNoteResult });
   useEffect(() => {
@@ -200,6 +254,17 @@ function ClientLookbook() {
   const pickTaps = useRef(new Map<string, number>());
   // The heart that should do its little bounce.
   const [bounceId, setBounceId] = useState<string | null>(null);
+  // Picks that didn't save, shown next to the heart or Select button that
+  // was tapped: what the client asked for, and where they asked.
+  const [pickErrors, setPickErrors] = useState<Record<string, { selected: boolean; from: PickSource }>>({});
+  const clearPickError = useCallback((id: string) => {
+    setPickErrors((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, []);
 
   const resetNotes = notes.reset;
   useEffect(() => {
@@ -249,6 +314,31 @@ function ClientLookbook() {
     onScreen.current = { data, activeId, sheetIds: picksOpen ? sheetIds : null };
   });
 
+  // When the phone bar goes away (back to the grid, or the picks sheet opens
+  // over it) with a message still on it, carry on showing it as a toast.
+  const barNoticeNow = useRef(barNotice);
+  useEffect(() => {
+    barNoticeNow.current = barNotice;
+  });
+  const moveBarNoticeToToast = useCallback(() => {
+    const notice = barNoticeNow.current;
+    if (!notice) return;
+    barNoticeNow.current = null;
+    setBarNotice(null);
+    const id = toast(notice.message, { tone: notice.tone, action: notice.action });
+    const handle = noticeHandles.current.get(notice.key);
+    if (handle) handle.current = () => toast.dismiss(id);
+    noticeHandles.current.delete(notice.key);
+  }, [toast]);
+  useEffect(() => {
+    // Browser Back (or the phone's swipe back) out of the person view.
+    const onPopState = () => {
+      if (!new URLSearchParams(window.location.search).get("p")) moveBarNoticeToToast();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [moveBarNoticeToToast]);
+
   // Tab title: the casting, the open person, or what's wrong with the link.
   usePageTitle(
     dead
@@ -275,9 +365,10 @@ function ClientLookbook() {
   }, [pathname]);
 
   const closePerson = useCallback(() => {
+    moveBarNoticeToToast();
     if (pushedPerson.current) window.history.back();
     else window.history.replaceState(null, "", pathname);
-  }, [pathname]);
+  }, [pathname, moveBarNoticeToToast]);
 
   // A person opens at the top; closing goes back to where the grid was.
   const wasOpen = useRef(false);
@@ -301,9 +392,10 @@ function ClientLookbook() {
 
   const commitAllNotes = notes.commitAll;
   const openPicks = useCallback(() => {
+    moveBarNoticeToToast();
     setSheetIds(everyone.filter((s) => s.selected).map((s) => s.id));
     setPicksOpen(true);
-  }, [everyone]);
+  }, [everyone, moveBarNoticeToToast]);
   const closePicks = useCallback(() => {
     // Closing removes the note fields without a blur: save what was typed.
     commitAllNotes();
@@ -329,7 +421,7 @@ function ClientLookbook() {
   }, [activeIndex, ordered]);
 
   // Undo and Try again run later, from a toast: always use the latest setPick.
-  const setPickRef = useRef<(id: string, selected: boolean) => void>(() => {});
+  const setPickRef = useRef<(id: string, selected: boolean, from: PickSource) => void>(() => {});
 
   const applyPick = useCallback((id: string, selected: boolean) => {
     setData((prev) => prev ? {
@@ -340,10 +432,12 @@ function ClientLookbook() {
 
   /**
    * Heart or un-heart someone. The heart changes straight away; if the save
-   * fails it goes back to what the server has and a message offers Try again.
-   * Un-hearting offers Undo (the note is kept either way).
+   * fails it goes back to what the server has and a message offers Try again:
+   * next to the button that was tapped if it's still showing, else a toast.
+   * Un-hearting from the grid offers Undo (the note is kept either way). In
+   * the person view and the picks sheet the button stays put and is the undo.
    */
-  const setPick = useCallback((id: string, selected: boolean) => {
+  const setPick = useCallback((id: string, selected: boolean, from: PickSource) => {
     if (!data?.allow_selections) return;
     const sub = data.submissions.find((s) => s.id === id);
     if (!sub || sub.selected === selected) return;
@@ -354,21 +448,25 @@ function ClientLookbook() {
     const tap = (pickTaps.current.get(id) ?? 0) + 1;
     pickTaps.current.set(id, tap);
     pickFailed.current.delete(id);
+    clearPickError(id);
     applyPick(id, selected);
     if (selected) setBounceId(id);
 
     const name = sub.first_name;
     let undoToast: number | null = null;
-    if (!selected) {
+    if (!selected && from === "grid") {
       undoToast = toast(`${name} removed from your picks`, {
-        action: { label: "Undo", onClick: () => setPickRef.current(id, true) },
+        action: { label: "Undo", onClick: () => setPickRef.current(id, true, "grid") },
       });
     }
 
     write(id, { selected }).then((result) => {
       if (result.ok) {
         savedPicks.current.set(id, selected);
-        if (pickTaps.current.get(id) === tap) pickFailed.current.delete(id);
+        if (pickTaps.current.get(id) === tap) {
+          pickFailed.current.delete(id);
+          clearPickError(id);
+        }
         return;
       }
       if (undoToast !== null) toast.dismiss(undoToast);
@@ -383,24 +481,39 @@ function ClientLookbook() {
       pickFailed.current.add(id);
       dismissNoteToast(id);
       if (result.gone) {
-        toast(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
-      } else {
-        toast(`Couldn't save your pick of ${name}. Check your connection.`, {
+        notify(`Couldn't save. ${name} is no longer on this shortlist.`, { tone: "error" });
+        return;
+      }
+      setPickErrors((prev) => ({ ...prev, [id]: { selected, from } }));
+      if (!pickOnScreen(id)) {
+        notify(`Couldn't save your pick of ${name}. Check your connection.`, {
           tone: "error",
-          action: { label: "Try again", onClick: () => setPickRef.current(id, selected) },
+          action: { label: "Try again", onClick: () => setPickRef.current(id, selected, from) },
         });
       }
     });
-  }, [data, notes, write, handleWriteResult, applyPick, toast, dismissNoteToast]);
+    // pickOnScreen reads the latest screen from a ref.
+  }, [data, notes, write, handleWriteResult, applyPick, toast, notify, dismissNoteToast, clearPickError]);
 
   useEffect(() => {
     setPickRef.current = setPick;
   });
 
-  const toggleSelection = useCallback((id: string) => {
+  const toggleSelection = useCallback((id: string, from: PickSource) => {
     const sub = data?.submissions.find((s) => s.id === id);
-    if (sub) setPick(id, !sub.selected);
+    if (sub) setPick(id, !sub.selected, from);
   }, [data, setPick]);
+
+  /** The "Couldn't save your pick. Try again" line for a person, if their pick failed. */
+  const pickNoticeFor = useCallback((id: string): Notice | null => {
+    const failed = pickErrors[id];
+    if (!failed || !data?.allow_selections) return null;
+    return {
+      message: "Couldn't save your pick.",
+      tone: "error",
+      action: { label: "Try again", onClick: () => setPick(id, failed.selected, failed.from) },
+    };
+  }, [pickErrors, data, setPick]);
 
   if (dead) {
     return <DeadLinkPage reason={dead} note={deadNote} />;
@@ -447,7 +560,8 @@ function ClientLookbook() {
         .filter((s): s is ShortlistPerson => Boolean(s))}
       pickedCount={selectedCount}
       notes={notes}
-      onTogglePick={toggleSelection}
+      onTogglePick={(id) => toggleSelection(id, "sheet")}
+      pickNoticeFor={pickNoticeFor}
       onOpenPerson={(id) => {
         closePicks();
         if (active) showPerson(id);
@@ -476,7 +590,7 @@ function ClientLookbook() {
           onPrev={prev ? () => showPerson(prev.id) : null}
           onNext={next ? () => showPerson(next.id) : null}
           canPick={data.allow_selections}
-          onTogglePick={() => toggleSelection(active.id)}
+          onTogglePick={() => toggleSelection(active.id, "person")}
           bounce={bounceId === active.id}
           onBounceEnd={() => setBounceId(null)}
           note={{
@@ -488,6 +602,8 @@ function ClientLookbook() {
           }}
           picksCount={selectedCount}
           onOpenPicks={openPicks}
+          pickNotice={pickNoticeFor(active.id)}
+          barNotice={barNotice}
         />
       </>
     );
@@ -582,7 +698,7 @@ function ClientLookbook() {
                   canPick={data.allow_selections}
                   bounce={bounceId === s.id}
                   onOpen={() => openPerson(s.id)}
-                  onTogglePick={() => toggleSelection(s.id)}
+                  onTogglePick={() => toggleSelection(s.id, "grid")}
                   onBounceEnd={() => setBounceId(null)}
                 />
               ))}

@@ -4,6 +4,7 @@ import { Modal } from "@/components/ui/Modal";
 import { IconButton } from "@/components/ui/IconButton";
 import { HeartIcon } from "./icons";
 import { NoteField, type NoteStatus } from "./NoteField";
+import { InlineNotice, type Notice } from "./InlineNotice";
 import { fullName, instagramHandle, type ShortlistPerson } from "./types";
 
 type Notes = {
@@ -20,6 +21,7 @@ type Notes = {
  *
  * People un-hearted while it's open stay in the list (with an empty heart)
  * until it closes, so nothing jumps around and a mis-tap is easy to undo.
+ * A pick that doesn't save says so on its own row.
  */
 export function PicksSheet({
   open,
@@ -31,6 +33,7 @@ export function PicksSheet({
   onOpenPerson,
   onlyPicks,
   onShowOnlyPicks,
+  pickNoticeFor,
 }: {
   open: boolean;
   onClose: () => void;
@@ -41,6 +44,8 @@ export function PicksSheet({
   onOpenPerson: (id: string) => void;
   onlyPicks: boolean;
   onShowOnlyPicks: () => void;
+  /** A person's pick didn't save: the message for their row. */
+  pickNoticeFor: (id: string) => Notice | null;
 }) {
   return (
     <Modal
@@ -77,6 +82,7 @@ export function PicksSheet({
             const meta = [p.height_cm ? `${p.height_cm}cm` : "", instagramHandle(p.instagram || "")]
               .filter(Boolean)
               .join(" · ");
+            const pickNotice = pickNoticeFor(p.id);
             return (
               <li key={p.id} className="px-5 py-4 sm:px-6">
                 <div className="flex items-center gap-3">
@@ -119,6 +125,9 @@ export function PicksSheet({
                   >
                     <HeartIcon filled={p.selected} className={`size-5 ${p.selected ? "text-red-400" : "text-neutral-500"}`} />
                   </IconButton>
+                </div>
+                <div aria-live="polite">
+                  {pickNotice && <InlineNotice notice={pickNotice} className="mt-2 pl-[3.75rem]" />}
                 </div>
                 {p.selected && (
                   <NoteField
