@@ -8,6 +8,7 @@ import { DateMenu } from "@/components/web/DateMenu";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
 import { useRowDrag } from "@/components/web/useRowDrag";
+import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useToast } from "@/components/ui/UIProvider";
 import {
   type DateField,
@@ -24,6 +25,7 @@ import {
   needsTestShoot,
   plural,
   stripCm,
+  today,
   withAgo,
   withCm,
 } from "@/components/web/format";
@@ -158,6 +160,9 @@ export default function WebsitePage() {
   const [publishState, setPublishState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [publishMsg, setPublishMsg] = useState("");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
+  /** "Find a person": narrows the current tab by name. */
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<"live" | "waiting">("live");
   const [newSignings, setNewSignings] = useState<NewSigning[]>([]);
   const toast = useToast();
@@ -291,6 +296,18 @@ export default function WebsitePage() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
+
+  // "/" jumps to "Find a person", as in most tools with a search box
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || shouldIgnoreHotkey(e)) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   const toggleOpen = (slug: string) =>
     setOpen((cur) => {
@@ -452,7 +469,7 @@ export default function WebsitePage() {
   const move = (slug: string, dir: -1 | 1) => {
     // Ordering is only meaningful against the full board. With a filter on,
     // positions in the visible list do not map to positions on the site.
-    if (onlyOverdue || tab !== "live" || !manifest) return;
+    if (onlyOverdue || query.trim() || tab !== "live" || !manifest) return;
     const next = [...manifest.board];
     const i = next.indexOf(slug);
     const j = i + dir;
@@ -534,7 +551,7 @@ export default function WebsitePage() {
 
   /** Put someone at a given place on the board (0 is first). */
   const moveTo = (slug: string, index: number) => {
-    if (onlyOverdue || tab !== "live" || !manifest) return;
+    if (onlyOverdue || query.trim() || tab !== "live" || !manifest) return;
     const next = manifest.board.filter((s) => s !== slug);
     next.splice(Math.max(0, Math.min(index, next.length)), 0, slug);
     if (sameList(next, manifest.board)) return;
@@ -551,7 +568,7 @@ export default function WebsitePage() {
     justDragged,
   } = useRowDrag({
     ids: manifest?.board || [],
-    enabled: tab === "live" && !onlyOverdue,
+    enabled: tab === "live" && !onlyOverdue && !query.trim(),
     onDrop: moveTo,
   });
 
@@ -625,6 +642,21 @@ export default function WebsitePage() {
     void save(
       { slug, [field]: value },
       { failed: `Couldn't save the date for ${nameOf(slug)}.`, slug }
+    );
+  };
+
+  /** S or T on a row: log a chat or a test shoot as today, with an Undo. */
+  const stampToday = (slug: string, field: DateField) => {
+    if (!manifest) return;
+    const before = manifest.models[slug]?.[field];
+    const now = today();
+    if (before === now) return;
+    setDate(slug, field, now);
+    toast(
+      field === "last_check_in"
+        ? `Logged a chat with ${nameOf(slug)} today`
+        : `Logged a test shoot for ${nameOf(slug)} today`,
+      { action: { label: "Undo", onClick: () => setDate(slug, field, before ?? null) } }
     );
   };
 
@@ -1079,9 +1111,6 @@ export default function WebsitePage() {
   const totalPhotos = manifest.board.reduce((n, s) => n + (manifest.models[s]?.photos.length || 0), 0);
 
   const isOverdue = (m?: Model) => !!m && (needsTestShoot(m) || goneQuiet(m));
-  const overdue = [...manifest.board, ...(manifest.waiting || [])].filter((s) =>
-    isOverdue(manifest.models[s])
-  );
   /**
    * The two dates, shown on the row and editable from it. Opening someone just
    * to say "spoke to them" was too much friction, and friction is what stops
@@ -1171,18 +1200,23 @@ export default function WebsitePage() {
 
   const waiting = manifest.waiting || [];
   const source = tab === "live" ? manifest.board : waiting;
+  const q = query.trim().toLowerCase();
   // Ordering only means something against the whole live board.
-  const reorderable = tab === "live" && !onlyOverdue;
+  const reorderable = tab === "live" && !onlyOverdue && !q;
+  const overdueHere = source.filter((s) => isOverdue(manifest.models[s]));
+  const matches = (slug: string) =>
+    !q || slug.includes(q) || (manifest.models[slug]?.full_name || "").toLowerCase().includes(q);
   // longest without a shoot first, so you start at the top and work down
-  const shown = onlyOverdue
-    ? [...overdue]
-        .filter((s) => source.includes(s))
-        .sort(
+  const shown = (
+    onlyOverdue
+      ? [...overdueHere].sort(
           (a, b) =>
             (daysSince(manifest.models[b].last_test_shoot) ?? 99999) -
             (daysSince(manifest.models[a].last_test_shoot) ?? 99999)
         )
-    : source;
+      : source
+  ).filter(matches);
+  const tabName = tab === "live" ? "Live" : "Pending";
 
   return (
     <div className="min-h-screen bg-white text-nice-black">
@@ -1226,37 +1260,84 @@ export default function WebsitePage() {
         </div>
 
         {/* tabs read as quiet text, underlined when active */}
-        <div className="flex items-center gap-5 border-b border-neutral-100 mb-5">
+        <div role="tablist" aria-label="Board" className="mb-4 flex items-center gap-5 border-b border-nice-border">
           {([
-            ["live", `Live`, manifest.board.length],
-            ["waiting", `Pending`, waiting.length],
+            ["live", "Live", manifest.board.length],
+            ["waiting", "Pending", waiting.length],
           ] as const).map(([key, label, count]) => (
             <button
               key={key}
+              type="button"
+              role="tab"
+              id={`tab-${key}`}
+              aria-selected={tab === key}
+              aria-controls="board-panel"
+              tabIndex={tab === key ? 0 : -1}
               onClick={() => {
                 setTab(key);
                 setOpen(new Set());
               }}
-              className={`pb-2.5 -mb-px text-[13px] border-b-2 transition-colors ${
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                e.preventDefault();
+                const next = key === "live" ? "waiting" : "live";
+                setTab(next);
+                setOpen(new Set());
+                document.getElementById(`tab-${next}`)?.focus();
+              }}
+              className={`-mb-px border-b-2 pb-2.5 text-sm transition-colors ${
                 tab === key
-                  ? "border-neutral-800 text-neutral-800 font-medium"
-                  : "border-transparent text-neutral-400 hover:text-neutral-700"
+                  ? "border-nice-black font-medium text-nice-black"
+                  : "border-transparent text-neutral-500 hover:text-nice-black"
               }`}
             >
-              {label} <span className="text-neutral-300">{count}</span>
+              {label} <span className="tabular-nums text-neutral-500">{count}</span>
             </button>
           ))}
-          <span className="flex-1" />
-          {overdue.length > 0 && (
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="relative min-w-0 flex-1 sm:max-w-64">
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && query) {
+                  e.preventDefault();
+                  setQuery("");
+                }
+              }}
+              placeholder="Find a person"
+              aria-label={`Find a person in ${tabName}`}
+              autoComplete="off"
+              enterKeyHint="search"
+              className="field field-sm pr-8"
+            />
+            {!query && (
+              <kbd
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-2.5 my-auto grid h-5 place-items-center rounded border border-nice-border px-1.5 text-[11px] text-neutral-500 pointer-coarse:hidden"
+              >
+                /
+              </kbd>
+            )}
+          </div>
+          {(overdueHere.length > 0 || onlyOverdue) && (
             <button
+              type="button"
+              aria-pressed={onlyOverdue}
               onClick={() => setOnlyOverdue(!onlyOverdue)}
-              className={`pb-2.5 -mb-px text-[13px] border-b-2 transition-colors ${
+              title={`Not spoken to in ${CHECK_IN_DAYS} days, or no test shoot in 6 months`}
+              className={`btn btn-sm ${
                 onlyOverdue
-                  ? "border-amber-500 text-amber-600 font-medium"
-                  : "border-transparent text-neutral-400 hover:text-neutral-700"
+                  ? "border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  : "btn-secondary"
               }`}
             >
-              Book a test <span className="text-neutral-300">{overdue.length}</span>
+              <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />
+              Needs attention <span className="tabular-nums">{overdueHere.length}</span>
             </button>
           )}
         </div>
@@ -1301,26 +1382,55 @@ export default function WebsitePage() {
           </div>
         )}
 
-        {tab === "live" && !onlyOverdue && manifest.board.length > 1 && (
-          <p className="text-[12px] text-neutral-500 mb-2">
-            The order people appear on nicepeople.au. Drag a row, or use the arrows, to move someone.
+        {onlyOverdue ? (
+          <p className="mb-2 text-[12px] text-neutral-500">
+            Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months. Longest since a shoot first.
+            {tab === "live" && " Reordering is off until you "}
+            {tab === "live" ? (
+              <button type="button" onClick={() => setOnlyOverdue(false)} className="rounded underline underline-offset-2 hover:text-nice-black">
+                show everyone
+              </button>
+            ) : null}
+            {tab === "live" && "."}
           </p>
+        ) : q ? (
+          tab === "live" && <p className="mb-2 text-[12px] text-neutral-500">Reordering is off while you search.</p>
+        ) : (
+          tab === "live" &&
+          manifest.board.length > 1 && (
+            <p className="mb-2 text-[12px] text-neutral-500">
+              The order people appear on nicepeople.au. Drag a row, or use the arrows, to move someone.
+            </p>
+          )
         )}
 
-        {tab === "waiting" && (
-          <p className="text-[12px] text-neutral-400 mb-2">
+        {tab === "waiting" && !onlyOverdue && (
+          <p className="text-[12px] text-neutral-500 mb-2">
             Not showing on the site. Newly signed models land here, as does anyone you move off
             the site. Nothing is deleted.
           </p>
         )}
 
         {shown.length === 0 && (
-          <p className="text-[13px] text-neutral-400 py-8 text-center">
-            {tab === "waiting" ? "Nothing pending. Everyone signed is live." : "Nobody live yet."}
-          </p>
+          <div className="py-10 text-center text-[13px] text-neutral-500">
+            {q ? (
+              <>
+                <p>No one in {tabName} matches “{query.trim()}”.</p>
+                <button type="button" onClick={() => setQuery("")} className="btn btn-ghost btn-sm mt-2">
+                  Clear search
+                </button>
+              </>
+            ) : onlyOverdue ? (
+              <p>Everyone in {tabName} is up to date.</p>
+            ) : tab === "waiting" ? (
+              <p>Nothing pending. Everyone signed is live.</p>
+            ) : (
+              <p>Nobody live yet.</p>
+            )}
+          </div>
         )}
 
-        <div ref={rowListRef} className="relative">
+        <div ref={rowListRef} id="board-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="relative">
           {dropLine && (
             <div
               aria-hidden
@@ -1352,6 +1462,16 @@ export default function WebsitePage() {
               >
                 <div
                   {...(reorderable ? rowProps(slug) : {})}
+                  onKeyDown={(e) => {
+                    // S: spoke today. T: test shoot today.
+                    if (shouldIgnoreHotkey(e.nativeEvent) || e.shiftKey) return;
+                    // keys typed in the date picker (it sits in a portal but still bubbles here)
+                    if ((e.target as Element).closest('[role="dialog"]')) return;
+                    const k = e.key.toLowerCase();
+                    if (k !== "s" && k !== "t") return;
+                    e.preventDefault();
+                    stampToday(slug, k === "s" ? "last_check_in" : "last_test_shoot");
+                  }}
                   onClick={(e) => {
                     // the dates, arrows and name are buttons of their own
                     if (justDragged()) return;
@@ -1752,6 +1872,15 @@ export default function WebsitePage() {
             );
           })}
         </div>
+
+        {shown.length > 0 && (
+          <p className="mt-6 text-[12px] text-neutral-500 pointer-coarse:hidden">
+            Keys: <kbd className="font-sans">/</kbd> find a person
+            {reorderable && <> · <kbd className="font-sans">Alt ↑ ↓</kbd> move the selected person</>} ·{" "}
+            <kbd className="font-sans">S</kbd> spoke today · <kbd className="font-sans">T</kbd> test shoot today ·{" "}
+            <kbd className="font-sans">Esc</kbd> close everyone
+          </p>
+        )}
 
         <datalist id="hair-colours">
           {["Black", "Brown", "Brunette", "Blonde", "Red", "Auburn", "Grey", "White"].map((v) => (
