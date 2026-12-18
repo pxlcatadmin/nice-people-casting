@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   AGREEMENT_CLAUSES,
   AGREEMENT_CLAUSE_COUNT,
@@ -13,6 +13,8 @@ import { StatePage } from "@/components/ui/StatePage";
 import { NotFoundState } from "@/components/ui/NotFoundState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { usePageTitle } from "@/components/ui/usePageTitle";
+import { Spinner } from "@/components/ui/Spinner";
+import { useConfirm } from "@/components/ui/UIProvider";
 import { FormHeader } from "@/components/form/FormHeader";
 import { resolveBackLink, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup } from "@/components/form/Field";
@@ -162,7 +164,11 @@ export default function SubmissionForm() {
   const [jobError, setJobError] = useState<JobError>("");
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
-  const [submitProgress, setSubmitProgress] = useState("");
+  // What the Submit button says while sending: uploading (with a count), then saving.
+  const [submitPhase, setSubmitPhase] = useState<"" | "starting" | "uploading" | "saving">("");
+  const [uploadCount, setUploadCount] = useState({ done: 0, total: 0 });
+  const router = useRouter();
+  const confirm = useConfirm();
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
@@ -667,8 +673,10 @@ export default function SubmissionForm() {
   };
 
   const resizeImage = (file: File, maxDim: number): Promise<Blob> => {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const img = document.createElement("img");
+      // A photo that never finishes loading shouldn't hang the whole submit.
+      const timer = window.setTimeout(() => reject(new Error("Photo took too long to open")), 30000);
       img.onload = () => {
         const canvas = document.createElement("canvas");
         let { width, height } = img;
@@ -684,14 +692,32 @@ export default function SubmissionForm() {
         canvas.width = width;
         canvas.height = height;
         canvas.getContext("2d")!.drawImage(img, 0, 0, width, height);
-        canvas.toBlob((blob) => resolve(blob!), "image/jpeg", 0.85);
+        canvas.toBlob(
+          (blob) => {
+            window.clearTimeout(timer);
+            if (blob) resolve(blob);
+            else reject(new Error("Couldn't prepare photo"));
+          },
+          "image/jpeg",
+          0.85
+        );
       };
-      img.src = URL.createObjectURL(file);
+      img.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("Couldn't open photo"));
+      };
+      img.src = previewFor(file);
     });
   };
 
   const uploadFileToStorage = async (file: File, folder: string): Promise<string | null> => {
-    const resized = await resizeImage(file, 2000);
+    let resized: Blob;
+    try {
+      resized = await resizeImage(file, 2000);
+    } catch (err) {
+      console.error("Resize error:", err);
+      return null;
+    }
     const fileName = `${slug}/${folder}/${crypto.randomUUID()}.jpg`;
 
     const { error: uploadError } = await supabase.storage
@@ -707,31 +733,86 @@ export default function SubmissionForm() {
     return publicUrl;
   };
 
+  // Photos that already uploaded are remembered, so pressing Submit again after
+  // a dropped connection only sends the ones that didn't make it.
+  const uploadedUrlsRef = useRef(new WeakMap<File, string>());
+  const uploadWithRetry = async (file: File, folder: string): Promise<string | null> => {
+    const known = uploadedUrlsRef.current.get(file);
+    if (known) return known;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const url = await uploadFileToStorage(file, folder);
+      if (url) {
+        uploadedUrlsRef.current.set(file, url);
+        return url;
+      }
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+    }
+    return null;
+  };
+
+  const stopSubmitting = () => {
+    setSubmitting(false);
+    setSubmitPhase("");
+    setUploadCount({ done: 0, total: 0 });
+  };
+
+  const failSubmit = (message: string) => {
+    setError(message);
+    stopSubmitting();
+    setFocusInvalid((n) => n + 1);
+  };
+
   const handleSubmit = async () => {
+    const noun = isRegistration ? "registration" : "application";
     setSubmitting(true);
+    setSubmitPhase("starting");
     setError("");
-    setSubmitProgress("");
 
     try {
-      const totalFiles = digiFiles.length + portfolioFiles.length;
-      if (totalFiles > 0) {
-        setSubmitProgress(`Uploading ${totalFiles} new photo${totalFiles !== 1 ? "s" : ""}...`);
+      // If the casting closed while they were filling it in, say so now rather
+      // than after uploading every photo.
+      const latest = await fetchJob(String(slug));
+      if (latest.error === "closed" || latest.error === "not_found") {
+        stopSubmitting();
+        setJobError("closed");
+        return;
+      }
+
+      const toUpload = [
+        ...digiFiles.map((f) => ({ file: f, folder: "digis" })),
+        ...portfolioFiles.map((f) => ({ file: f, folder: "portfolio" })),
+      ];
+      if (toUpload.length > 0) {
+        setSubmitPhase("uploading");
+        setUploadCount({ done: 0, total: toUpload.length });
       }
 
       // Upload all photos in parallel for speed
-      const [digiResults, portfolioResults] = await Promise.all([
-        Promise.all(digiFiles.map((f) => uploadFileToStorage(f, "digis"))),
-        Promise.all(portfolioFiles.map((f) => uploadFileToStorage(f, "portfolio"))),
-      ]);
+      const results = await Promise.all(
+        toUpload.map(async ({ file, folder }) => {
+          const url = await uploadWithRetry(file, folder);
+          setUploadCount((c) => ({ ...c, done: c.done + 1 }));
+          return url;
+        })
+      );
 
-      const newDigiUrls = digiResults.filter(Boolean) as string[];
-      const portfolioUrls = portfolioResults.filter(Boolean) as string[];
+      const failed = results.filter((u) => !u).length;
+      if (failed > 0) {
+        failSubmit(
+          `${failed} of ${toUpload.length} photo${toUpload.length !== 1 ? "s" : ""} didn't upload. ` +
+            `Check your connection and press Submit again. Photos that did upload won't be sent twice.`
+        );
+        return;
+      }
+
+      const newDigiUrls = results.slice(0, digiFiles.length) as string[];
+      const portfolioUrls = results.slice(digiFiles.length) as string[];
 
       // Combine saved digi URLs (from profile) with newly uploaded ones
       const allDigiUrls = [...savedDigiUrls, ...newDigiUrls];
       setUploadedDigiUrls(allDigiUrls);
 
-      setSubmitProgress("Saving your application...");
+      setSubmitPhase("saving");
 
       // Send just the data + URLs to the API (no files)
       const submitBody: Record<string, unknown> = {
@@ -773,7 +854,7 @@ export default function SubmissionForm() {
 
       // Submit with timeout to prevent infinite hang
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30000);
+      const timeout = setTimeout(() => controller.abort(), 60000);
 
       const res = await fetch("/api/submit", {
         method: "POST",
@@ -788,34 +869,37 @@ export default function SubmissionForm() {
       try {
         data = await res.json();
       } catch {
-        setError("We received an unexpected response from the server. Please try again.");
-        setSubmitting(false);
-        setSubmitProgress("");
+        failSubmit(`Something went wrong on our side and your ${noun} may not have sent. Please try again in a moment.`);
         return;
       }
 
       if (res.status === 400 && data.step && steps.includes(data.step)) {
         // The server found something the form missed: take them to it.
+        stopSubmitting();
         changeStep(steps.indexOf(data.step) + 1);
         if (data.field) setFieldErrors({ [data.field]: format(data.error) });
         else setError(data.error);
         setFocusInvalid((n) => n + 1);
-        setSubmitting(false);
-        setSubmitProgress("");
+        return;
+      }
+
+      if (res.status === 404 && data.closed) {
+        stopSubmitting();
+        setJobError("closed");
         return;
       }
 
       if (!res.ok) {
-        setError(data.error || "Something went wrong. Please try again.");
-        setSubmitting(false);
-        setSubmitProgress("");
+        failSubmit(data.error || `Something went wrong and your ${noun} didn't send. Please try again.`);
         return;
       }
 
       if (data.submission_id) setSubmissionId(data.submission_id);
 
-      // If user is signed in, auto-save their profile so they don't need to sign in again
-      if (profileId) {
+      // If user is signed in, auto-save their profile so they don't need to sign in again.
+      // The application has already been received at this point, so a problem
+      // here must not show an error (it would make people send it twice).
+      if (profileId) try {
         // Check if this is a new profile (first-timer who signed in on welcome step)
         const { data: existingProfile } = await supabase
           .from("profiles")
@@ -854,18 +938,58 @@ export default function SubmissionForm() {
             body: JSON.stringify({ email: form.email, first_name: form.first_name }),
           }).catch(() => {});
         }
+      } catch (profileErr) {
+        console.error("Profile save error:", profileErr);
       }
 
       setSubmitted(true);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        setError("The submission timed out. Please check your connection and try again.");
+        failSubmit(
+          `This is taking longer than usual. Before you try again, check your inbox for an email from us. ` +
+            `If it's there, we have your ${noun}.`
+        );
       } else {
-        setError("Something went wrong. Please check your connection and try again.");
+        failSubmit(`We couldn't send your ${noun}. Check your connection and try again. Your answers are still here.`);
       }
-      setSubmitting(false);
-      setSubmitProgress("");
     }
+  };
+
+  // While sending, or with photos added that a reload would lose, ask before
+  // the tab is closed or reloaded.
+  const photosAdded = digiFiles.length + portfolioFiles.length > 0;
+  useEffect(() => {
+    if (submitted || (!submitting && !photosAdded)) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [submitting, photosAdded, submitted]);
+
+  // Same for the logo and back links inside the page.
+  const guardLeave = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (submitted || (!submitting && !photosAdded)) return;
+    e.preventDefault();
+    const href = e.currentTarget.getAttribute("href") || "/castings";
+    const ok = await confirm(
+      submitting
+        ? {
+            title: "Leave before it's sent?",
+            body: `Your ${isRegistration ? "registration" : "application"} is still sending. If you leave now it may not reach us.`,
+            confirmLabel: "Leave",
+            danger: true,
+          }
+        : {
+            title: "Leave this page?",
+            body: "Your answers are saved on this device, but you'll need to add your photos again.",
+            confirmLabel: "Leave",
+          }
+    );
+    if (!ok) return;
+    if (href.startsWith("/")) router.push(href);
+    else window.location.assign(href);
   };
 
   // ---------- Moving between steps ----------
@@ -1112,11 +1236,13 @@ export default function SubmissionForm() {
         total={TOTAL_STEPS}
         stepName={STEP_TITLES[currentStepName]}
         logoHref={backLink?.href.startsWith("/") ? backLink.href : "/castings"}
+        onLogoClick={guardLeave}
       />
 
       {/* Form */}
       <main id="main" className="max-w-lg mx-auto px-6 py-8">
         <form noValidate onSubmit={onFormSubmit}>
+        <fieldset disabled={submitting} className="m-0 min-w-0 border-0 p-0">
         <div key={step} ref={stepRef} className="animate-fade-in">
         {step > 1 && (
           <p className="text-xs text-neutral-500 mb-2">
@@ -1130,6 +1256,7 @@ export default function SubmissionForm() {
               // py-3.5 gives a 44px tap area; the negative margins keep the spacing it had.
               <a
                 href={backLink?.href ?? "/castings"}
+                onClick={guardLeave}
                 className="-mt-[22px] -mb-3.5 inline-flex items-center gap-1.5 py-3.5 text-xs text-neutral-500 hover:text-nice-black transition-colors"
               >
                 <span aria-hidden="true">←</span>
@@ -2208,11 +2335,37 @@ export default function SubmissionForm() {
               {getButtonLabel()}
             </button>
           ) : (
-            <button type="submit" disabled={submitting} className="btn btn-primary btn-lg flex-1">
-              {submitting ? (submitProgress || "Submitting...") : "Submit application"}
+            <button type="submit" aria-busy={submitting || undefined} className="btn btn-primary btn-lg flex-1 disabled:opacity-100">
+              {submitting && <Spinner />}
+              {!submitting
+                ? getButtonLabel()
+                : submitPhase === "uploading"
+                  ? `Uploading photos (${uploadCount.done} of ${uploadCount.total})`
+                  : submitPhase === "saving"
+                    ? `Saving your ${isRegistration ? "registration" : "application"}`
+                    : "Sending"}
             </button>
           )}
         </div>
+        </fieldset>
+        {submitting && (
+          <div className="mt-4" aria-hidden="true">
+            <div className="h-1 rounded-full bg-nice-border overflow-hidden">
+              <div
+                className="h-full bg-nice-black transition-[width] duration-300"
+                style={{
+                  width:
+                    submitPhase === "uploading" && uploadCount.total > 0
+                      ? `${10 + (uploadCount.done / uploadCount.total) * 75}%`
+                      : submitPhase === "saving"
+                        ? "92%"
+                        : "6%",
+                }}
+              />
+            </div>
+            <p className="mt-3 text-center text-xs text-neutral-500">Please keep this page open until it&apos;s sent.</p>
+          </div>
+        )}
         </form>
       </main>
     </div>
