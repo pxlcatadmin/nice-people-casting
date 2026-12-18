@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ComponentProps } from "react";
 
 /**
@@ -18,7 +19,9 @@ export const ADMIN_SECTIONS = [
 /**
  * Would leaving this page lose something? Pages with unsaved work say so with a
  * beforeunload listener, which a move inside the app never triggers, so ask
- * those same listeners the way the browser would.
+ * those same listeners the way the browser would. It's only a question: the
+ * event is made up (isTrusted is false), so a listener should just call
+ * preventDefault() when there's unsaved work, and save or delete nothing.
  */
 function pageWantsToWarn() {
   return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
@@ -28,15 +31,21 @@ function pageWantsToWarn() {
  * A link between admin pages. It opens the page inside the app (quicker, and
  * prefetched), but if the page you're on has unsaved work it loads the new page
  * the ordinary way, so the browser still asks "Leave site?" first.
+ * A link to the page you're already on (its tab, or the logo on Castings) does nothing.
  */
 export function AdminLink({
   href,
   ...props
 }: Omit<ComponentProps<typeof Link>, "href" | "onNavigate"> & { href: string }) {
+  const pathname = usePathname();
   return (
     <Link
       href={href}
       onNavigate={(e) => {
+        if (href === pathname) {
+          e.preventDefault();
+          return;
+        }
         if (!pageWantsToWarn()) return;
         e.preventDefault();
         window.location.assign(href);
