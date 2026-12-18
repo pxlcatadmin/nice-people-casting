@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { useToast } from "@/components/ui/UIProvider";
 import {
   type Manifest,
   type Measurements,
@@ -11,6 +12,7 @@ import {
   daysAgo,
   daysSince,
   goneQuiet,
+  looksTechnical,
   needsTestShoot,
   today,
   withAgo,
@@ -123,7 +125,12 @@ export default function WebsitePage() {
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [tab, setTab] = useState<"live" | "waiting">("live");
   const [newSignings, setNewSignings] = useState<NewSigning[]>([]);
-  const [error, setError] = useState("");
+  const toast = useToast();
+  /** A row marked for a moment: red when its change didn't save. */
+  const [flash, setFlash] = useState<{ slug: string; tone: "error" | "note" } | null>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  /** The last upload problem for each person, shown under their photos. */
+  const [uploadNotes, setUploadNotes] = useState<Record<string, string>>({});
   /** Which row's date dropdown is open, if any. */
   const [menu, setMenu] = useState<{ slug: string; field: "last_check_in" | "last_test_shoot" } | null>(null);
   /** Which person's details are being edited, and the working copy. */
@@ -148,7 +155,25 @@ export default function WebsitePage() {
   /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
   const [loadError, setLoadError] = useState<{ message: string; detail?: string } | null>(null);
 
-  const load = useCallback(async () => {
+  // ---- saving ----
+  //
+  // Every change to the board goes through one queue, in the order it was made.
+  // Each used to fire its own request in parallel; they finished out of order,
+  // the last one to land won, and the screen showed an order that was never
+  // saved. Rapid moves (arrow taps) are also collapsed into one save.
+  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+  const writesInFlight = useRef(0);
+  /** Goes up on every change made on this screen, so a slow reload never paints over it. */
+  const changeStamp = useRef(0);
+  const boardDraft = useRef<string[] | null>(null);
+  /** Who was moved last, to mark their row if the new order doesn't save. */
+  const boardMoved = useRef<string | null>(null);
+  const boardTimer = useRef<number | undefined>(undefined);
+  const photoDrafts = useRef(new Map<string, string[]>());
+  const photoTimers = useRef(new Map<string, number>());
+
+  const load = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
+    const stamp = changeStamp.current;
     let res: Response;
     try {
       res = await fetch("/api/admin/website", { cache: "no-store" });
@@ -172,6 +197,11 @@ export default function WebsitePage() {
       return;
     }
     const data = await res.json();
+    // Something was changed on screen while this was loading: keep the screen.
+    // The change's own save brings the board back in line.
+    const busyNow =
+      writesInFlight.current > 0 || boardDraft.current !== null || photoDrafts.current.size > 0;
+    if (!force && (changeStamp.current !== stamp || busyNow)) return;
     setLoadError(null);
     setManifest(data.manifest);
     setUrls(data.urls || {});
@@ -208,7 +238,7 @@ export default function WebsitePage() {
     if (!authed) return;
     const onFocus = () => load();
     window.addEventListener("focus", onFocus);
-    const t = setInterval(load, 40 * 60 * 1000);
+    const t = setInterval(() => load(), 40 * 60 * 1000);
     return () => {
       window.removeEventListener("focus", onFocus);
       clearInterval(t);
@@ -238,68 +268,197 @@ export default function WebsitePage() {
     });
 
 
-  const patch = async (body: Record<string, unknown>) => {
-    setError("");
-    const res = await fetch("/api/admin/website", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "That did not save. Please try again.");
-      load();
-      return false;
-    }
-    setDirtyLocal(true);
-    return true;
+  /** Change the board on screen straight away. Its save follows. */
+  const applyLocal = (fn: (m: Manifest) => Manifest) => {
+    changeStamp.current++;
+    setManifest((m) => (m ? fn(m) : m));
   };
 
-  /** Move a name up or down. Drag does not work on phones, so this is the real control. */
-  const move = async (slug: string, dir: -1 | 1) => {
+  const nameOf = (slug: string) => manifest?.models[slug]?.full_name || slug;
+
+  const flashRow = (slug: string, tone: "error" | "note" = "error") => {
+    setFlash({ slug, tone });
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlash(null), 2400);
+  };
+
+  /** Run writes one after another, in the order they were made. */
+  const enqueueWrite = <T,>(fn: () => Promise<T>): Promise<T> => {
+    writesInFlight.current++;
+    const run = writeChain.current.then(fn);
+    writeChain.current = run
+      .catch(() => {})
+      .finally(() => {
+        writesInFlight.current--;
+      });
+    return run;
+  };
+
+  /** Reload once everything queued has finished, so the screen shows what is really saved. */
+  const reloadWhenIdle = (force = false) => {
+    void writeChain.current.then(() => load({ force }));
+  };
+
+  /** A save went through: the board on the server has moved on from the live site. */
+  const noteWrite = (server?: Manifest) => {
+    setDirtyLocal(true);
+    if (server) {
+      setManifest((m) =>
+        m ? { ...m, version: server.version, published_version: server.published_version } : m
+      );
+    }
+  };
+
+  type SaveResult =
+    | { ok: true; manifest?: Manifest }
+    | { ok: false; status: number; message: string };
+
+  /** One PATCH. Turns any failure into a short sentence a person can act on. */
+  const sendPatch = async (body: Record<string, unknown>): Promise<SaveResult> => {
+    let res: Response;
+    try {
+      res = await fetch("/api/admin/website", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      return { ok: false, status: 0, message: "Check your connection and try again." };
+    }
+    if (res.status === 401) {
+      window.location.replace("/admin?next=/admin/website");
+      return { ok: false, status: 401, message: "You've been signed out." };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const server = typeof data.error === "string" ? data.error : "";
+      const message =
+        res.status === 409
+          ? "Someone else was saving at the same time."
+          : res.status < 500 && server && !looksTechnical(server)
+          ? server
+          : "Try again in a moment.";
+      return { ok: false, status: res.status, message };
+    }
+    return { ok: true, manifest: data.manifest };
+  };
+
+  /**
+   * Save one change through the queue. If it fails, say so where it can be
+   * seen (a toast at the bottom, not a banner off the top of the page), mark
+   * the row it belongs to, and put the screen back to what is really saved.
+   */
+  const save = (
+    body: Record<string, unknown>,
+    opts: { failed: string; slug?: string; retry?: () => void }
+  ) =>
+    enqueueWrite(async () => {
+      const r = await sendPatch(body);
+      if (r.ok) {
+        noteWrite(r.manifest);
+        return r;
+      }
+      toast(`${opts.failed} ${r.message}`, {
+        tone: "error",
+        ...(opts.retry ? { action: { label: "Retry", onClick: opts.retry } } : {}),
+      });
+      if (opts.slug) flashRow(opts.slug);
+      reloadWhenIdle(true);
+      return r;
+    });
+
+  const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  // ---- board order ----
+
+  /** Save the live order. Taps in quick succession become one save. */
+  const queueBoard = (next: string[], delay = 400, moved?: string) => {
+    boardDraft.current = next;
+    if (moved) boardMoved.current = moved;
+    window.clearTimeout(boardTimer.current);
+    boardTimer.current = window.setTimeout(flushBoard, delay);
+  };
+
+  const flushBoard = () => {
+    window.clearTimeout(boardTimer.current);
+    boardTimer.current = undefined;
+    const sent = boardDraft.current;
+    if (!sent) return Promise.resolve();
+    boardDraft.current = null;
+    const moved = boardMoved.current;
+    boardMoved.current = null;
+    return enqueueWrite(async () => {
+      const r = await sendPatch({ board: sent });
+      if (!r.ok) {
+        if (moved) flashRow(moved);
+        toast(`Couldn't save the new order. ${r.message}`, {
+          tone: "error",
+          action: {
+            label: "Retry",
+            onClick: () => {
+              applyLocal((m) => ({ ...m, board: sent }));
+              queueBoard(sent, 0);
+            },
+          },
+        });
+        reloadWhenIdle(true);
+        return;
+      }
+      noteWrite(r.manifest);
+      // A newer order is already on its way, and it will check again.
+      if (boardDraft.current || !r.manifest) return;
+      const server = r.manifest;
+      if (!sameList(server.board, sent)) {
+        setManifest((m) => (m ? { ...m, board: server.board, waiting: server.waiting } : m));
+        toast("The order changed elsewhere, so the board has been refreshed.");
+      }
+    });
+  };
+
+  /** Move a name up or down. */
+  const move = (slug: string, dir: -1 | 1) => {
     // Ordering is only meaningful against the full board. With a filter on,
     // positions in the visible list do not map to positions on the site.
-    if (onlyOverdue || tab !== "live") return;
-    if (!manifest) return;
+    if (onlyOverdue || tab !== "live" || !manifest) return;
     const next = [...manifest.board];
     const i = next.indexOf(slug);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= next.length) return;
     [next[i], next[j]] = [next[j], next[i]];
-    setManifest({ ...manifest, board: next });
-    await patch({ board: next });
+    applyLocal((m) => ({ ...m, board: next }));
+    queueBoard(next, 400, slug);
   };
 
   const setLive = async (slug: string, live: boolean) => {
     if (!manifest) return;
-    // Move them across on screen straight away. This used to wait for the
-    // save AND the full board reload that follows it, which is a few seconds
-    // of a button doing visibly nothing, and that reads as broken. The server
-    // does exactly this: out of both lists, then onto the end of one.
-    const before = manifest;
+    // Any order still waiting to save goes first, so it isn't checked against
+    // a board that has already lost (or gained) this person.
+    void flushBoard();
+    // Move them across on screen straight away. The server does exactly this:
+    // out of both lists, then onto the end of one.
     setBusy(slug);
-    setManifest({
-      ...manifest,
-      board: live
-        ? [...manifest.board.filter((x) => x !== slug), slug]
-        : manifest.board.filter((x) => x !== slug),
+    applyLocal((m) => ({
+      ...m,
+      board: live ? [...m.board.filter((x) => x !== slug), slug] : m.board.filter((x) => x !== slug),
       waiting: live
-        ? (manifest.waiting || []).filter((x) => x !== slug)
-        : [...(manifest.waiting || []).filter((x) => x !== slug), slug],
-    });
-    const ok = await patch({ slug, live });
+        ? (m.waiting || []).filter((x) => x !== slug)
+        : [...(m.waiting || []).filter((x) => x !== slug), slug],
+    }));
+    const r = await save(
+      { slug, live },
+      { failed: live ? `Couldn't make ${nameOf(slug)} live.` : `Couldn't move ${nameOf(slug)} to Pending.`, slug }
+    );
     setBusy("");
-    if (ok) load();
-    else setManifest(before);   // patch() has already said why
+    if (r.ok) reloadWhenIdle();
   };
 
   const addPerson = async (n: NewSigning) => {
     setBusy(n.id);
-    const ok = await patch({ createFromSubmission: n.id });
+    const r = await save({ createFromSubmission: n.id }, { failed: `Couldn't add ${n.name}.` });
     setBusy("");
-    if (ok) {
+    if (r.ok) {
       setTab("waiting");
-      load();
+      reloadWhenIdle(true);
     }
   };
 
@@ -307,68 +466,108 @@ export default function WebsitePage() {
     if (!confirm(`Stop showing ${n.name} here?\n\nUse this if they are already on the site under another name, or are not going ahead.`))
       return;
     setNewSignings((cur) => cur.filter((x) => x.id !== n.id));   // gone immediately
-    const ok = await patch({ dismiss: n.name });
-    if (ok) load();
-    else setNewSignings((cur) => [n, ...cur]);
+    const r = await save({ dismiss: n.name }, { failed: `Couldn't hide ${n.name}.` });
+    if (r.ok) reloadWhenIdle();
   };
 
-  // ---- board order ----
-  const dropModel = async (target: string) => {
+  const dropModel = (target: string) => {
     const from = dragModel.current;
     dragModel.current = null;
     if (!manifest || !from || from === target) return;
     if (onlyOverdue || tab !== "live") return;
     const next = manifest.board.filter((s) => s !== from);
     next.splice(next.indexOf(target), 0, from);
-    setManifest({ ...manifest, board: next });
-    await patch({ board: next });
+    applyLocal((m) => ({ ...m, board: next }));
+    queueBoard(next, 0, from);
   };
 
   // ---- photo order ----
-  const dropPhoto = async (slug: string, target: string) => {
+
+  const setPhotos = (slug: string, photos: string[]) =>
+    applyLocal((m) => ({ ...m, models: { ...m.models, [slug]: { ...m.models[slug], photos } } }));
+
+  /** Save one person's photo order. Quick nudges become one save. */
+  const queuePhotos = (slug: string, photos: string[], delay = 400) => {
+    photoDrafts.current.set(slug, photos);
+    window.clearTimeout(photoTimers.current.get(slug));
+    photoTimers.current.set(slug, window.setTimeout(() => flushPhotos(slug), delay));
+  };
+
+  const flushPhotos = (slug: string) => {
+    window.clearTimeout(photoTimers.current.get(slug));
+    photoTimers.current.delete(slug);
+    const sent = photoDrafts.current.get(slug);
+    if (!sent) return Promise.resolve();
+    photoDrafts.current.delete(slug);
+    return enqueueWrite(async () => {
+      const r = await sendPatch({ slug, photos: sent });
+      if (!r.ok) {
+        toast(`Couldn't save the photo order for ${nameOf(slug)}. ${r.message}`, {
+          tone: "error",
+          action: {
+            label: "Retry",
+            onClick: () => {
+              setPhotos(slug, sent);
+              queuePhotos(slug, sent, 0);
+            },
+          },
+        });
+        flashRow(slug);
+        reloadWhenIdle(true);
+        return;
+      }
+      noteWrite(r.manifest);
+      if (photoDrafts.current.has(slug) || !r.manifest?.models[slug]) return;
+      const server = r.manifest.models[slug].photos;
+      if (!sameList(server, sent)) {
+        setPhotos(slug, server);
+        toast(`${nameOf(slug)}'s photos changed elsewhere, so they have been refreshed.`);
+      }
+    });
+  };
+
+  const dropPhoto = (slug: string, target: string) => {
     const held = dragPhoto.current;
     dragPhoto.current = null;
     if (!manifest || !held || held.slug !== slug || held.file === target) return;
     const photos = manifest.models[slug].photos.filter((p) => p !== held.file);
     photos.splice(photos.indexOf(target), 0, held.file);
-    const models = { ...manifest.models, [slug]: { ...manifest.models[slug], photos } };
-    setManifest({ ...manifest, models });
-    await patch({ slug, photos });
+    setPhotos(slug, photos);
+    queuePhotos(slug, photos, 0);
   };
 
-  const setDate = async (
-    slug: string,
-    field: "last_check_in" | "last_test_shoot",
-    value: string | null
-  ) => {
+  const setDate = (slug: string, field: "last_check_in" | "last_test_shoot", value: string | null) => {
     if (!manifest) return;
     setMenu(null);
-    const next = { ...manifest.models[slug] };
-    if (value) next[field] = value;
-    else delete next[field];
-    setManifest({ ...manifest, models: { ...manifest.models, [slug]: next } });
-    await patch({ slug, [field]: value });
+    applyLocal((m) => {
+      const next = { ...m.models[slug] };
+      if (value) next[field] = value;
+      else delete next[field];
+      return { ...m, models: { ...m.models, [slug]: next } };
+    });
+    void save(
+      { slug, [field]: value },
+      { failed: `Couldn't save the date for ${nameOf(slug)}.`, slug }
+    );
   };
 
-  /** Nudge a photo one place earlier. Dragging does not work on a phone. */
-  const movePhoto = async (slug: string, file: string, dir: -1 | 1) => {
+  /** Nudge a photo one place earlier or later. */
+  const movePhoto = (slug: string, file: string, dir: -1 | 1) => {
     if (!manifest) return;
     const photos = [...manifest.models[slug].photos];
     const i = photos.indexOf(file);
     const j = i + dir;
     if (i < 0 || j < 0 || j >= photos.length) return;
     [photos[i], photos[j]] = [photos[j], photos[i]];
-    const models = { ...manifest.models, [slug]: { ...manifest.models[slug], photos } };
-    setManifest({ ...manifest, models });
-    await patch({ slug, photos });
+    setPhotos(slug, photos);
+    queuePhotos(slug, photos);
   };
 
-  const makeFirst = async (slug: string, file: string) => {
+  const makeFirst = (slug: string, file: string) => {
     if (!manifest) return;
     const photos = [file, ...manifest.models[slug].photos.filter((p) => p !== file)];
-    const models = { ...manifest.models, [slug]: { ...manifest.models[slug], photos } };
-    setManifest({ ...manifest, models });
-    await patch({ slug, photos });
+    setPhotos(slug, photos);
+    queuePhotos(slug, photos, 0);
   };
 
   /**
@@ -378,35 +577,33 @@ export default function WebsitePage() {
    * round trip to see whether a click worked makes tidying up a set of photos
    * feel broken. If the server refuses, it comes back and says why.
    */
-  const removePhoto = async (slug: string, file: string) => {
+  const removePhoto = (slug: string, file: string) => {
     if (!manifest) return;
-    setError("");
     const before = manifest.models[slug].photos;
-    const models = {
-      ...manifest.models,
-      [slug]: { ...manifest.models[slug], photos: before.filter((p) => p !== file) },
-    };
-    setManifest({ ...manifest, models });
-
-    try {
-      const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || "That photo could not be removed.");
-        setManifest((m) =>
-          m ? { ...m, models: { ...m.models, [slug]: { ...m.models[slug], photos: before } } } : m
-        );
+    void flushPhotos(slug);
+    setPhotos(slug, before.filter((p) => p !== file));
+    void enqueueWrite(async () => {
+      let failed = "";
+      try {
+        const res = await fetch(`/api/admin/website?slug=${slug}&file=${encodeURIComponent(file)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          failed =
+            res.status < 500 && data.error && !looksTechnical(data.error) ? data.error : "Try again in a moment.";
+        }
+      } catch {
+        failed = "Check your connection and try again.";
+      }
+      if (!failed) {
+        noteWrite();
         return;
       }
-      setDirtyLocal(true);
-    } catch {
-      setError("That photo could not be removed. Check your connection.");
-      setManifest((m) =>
-        m ? { ...m, models: { ...m.models, [slug]: { ...m.models[slug], photos: before } } } : m
-      );
-    }
+      toast(`Couldn't remove that photo of ${nameOf(slug)}. ${failed}`, { tone: "error" });
+      flashRow(slug);
+      reloadWhenIdle(true);
+    });
   };
 
   /**
@@ -479,11 +676,19 @@ export default function WebsitePage() {
     if (failures.length) {
       // one specific reason is more useful than a count; several means the
       // count matters more, and each faded tile can be tried again
-      setError(
+      const slug = entries[0].slug;
+      const note =
         failures.length === 1
           ? failures[0]
-          : `${failures.length} photos did not upload. Tap a faded photo to try it again.`
+          : `${failures.length} photos didn't upload. Select a faded photo to try it again.`;
+      setUploadNotes((n) => ({ ...n, [slug]: note }));
+      toast(
+        failures.length === 1
+          ? `A photo for ${nameOf(slug)} didn't upload.`
+          : `${failures.length} photos for ${nameOf(slug)} didn't upload.`,
+        { tone: "error" }
       );
+      flashRow(slug);
     }
     // reload once for the whole batch, not once per photo
     if (saved) {
@@ -511,7 +716,7 @@ export default function WebsitePage() {
     );
     const rejected = all.length - list.length;
     if (rejected > 0) {
-      setError(`${rejected} file${rejected === 1 ? "" : "s"} skipped: only images can be added.`);
+      toast(`${rejected} file${rejected === 1 ? "" : "s"} skipped: only images can be added.`, { tone: "error" });
     }
     if (!list.length) return;
 
@@ -529,7 +734,11 @@ export default function WebsitePage() {
   const retryPending = (id: string) => {
     const entry = pendingPhotos.find((x) => x.id === id);
     if (!entry) return;
-    setError("");
+    setUploadNotes((n) => {
+      const next = { ...n };
+      delete next[entry.slug];
+      return next;
+    });
     setPendingPhotos((p) => p.map((x) => (x.id === id ? { ...x, failed: false } : x)));
     enqueue([entry]);
   };
@@ -627,6 +836,38 @@ export default function WebsitePage() {
   useEffect(() => {
     return () => {
       if (poll.current) window.clearInterval(poll.current);
+    };
+  }, []);
+
+  // Saves still queued or on their way: ask before leaving, and send any
+  // collapsed reorder that hasn't gone yet so a quick close doesn't lose it.
+  useEffect(() => {
+    const unsaved = () =>
+      writesInFlight.current > 0 || boardDraft.current !== null || photoDrafts.current.size > 0;
+    const warn = (e: BeforeUnloadEvent) => {
+      if (unsaved()) e.preventDefault();
+    };
+    const sendNow = (body: Record<string, unknown>) =>
+      fetch("/api/admin/website", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive: true,
+      }).catch(() => {});
+    const drafts = boardDraft;
+    const photos = photoDrafts;
+    const flushNow = () => {
+      if (drafts.current) sendNow({ board: drafts.current });
+      drafts.current = null;
+      for (const [slug, list] of photos.current) sendNow({ slug, photos: list });
+      photos.current.clear();
+    };
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", flushNow);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("pagehide", flushNow);
+      flushNow();   // leaving the page inside the app (the logo link) unmounts without a pagehide
     };
   }, []);
 
@@ -792,15 +1033,14 @@ export default function WebsitePage() {
 
   const saveDetails = async (slug: string) => {
     setSaving(true);
-    const ok = await patch({
-      slug,
-      full_name: draft.full_name,
-      measurements: draft.measurements,
-    });
+    const r = await save(
+      { slug, full_name: draft.full_name, measurements: draft.measurements },
+      { failed: `Couldn't save ${nameOf(slug)}'s details.`, slug }
+    );
     setSaving(false);
-    if (ok) {
+    if (r.ok) {
       setEditing(null);
-      load();
+      reloadWhenIdle(true);
     }
   };
 
@@ -894,15 +1134,6 @@ export default function WebsitePage() {
           )}
         </div>
 
-        {error && (
-          <div className="mb-4 px-3 py-2.5 rounded-md bg-red-50 text-[13px] text-red-700 flex items-center justify-between gap-3">
-            <span>{error}</span>
-            <button onClick={() => setError("")} className="text-red-400 hover:text-red-700 shrink-0">
-              ×
-            </button>
-          </div>
-        )}
-
         {newSignings.length > 0 && (
           <div className="mb-5 rounded-md border border-neutral-150 bg-neutral-50 px-3.5 py-3">
             <p className="text-[13px] text-neutral-700">
@@ -964,7 +1195,17 @@ export default function WebsitePage() {
             const isOpen = open.has(slug);
             const boardIndex = manifest.board.indexOf(slug);
             return (
-              <div key={slug} data-model={slug} className="border-b border-neutral-100 last:border-0">
+              <div
+                key={slug}
+                data-model={slug}
+                className={`relative border-b border-neutral-100 last:border-0 transition-colors duration-500 ${
+                  flash?.slug === slug
+                    ? flash.tone === "error"
+                      ? "bg-red-50/70 before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full before:bg-red-500"
+                      : "bg-neutral-100/80"
+                    : ""
+                }`}
+              >
                 <div
                   draggable={tab === "live" && !onlyOverdue}
                   onDragStart={() => (dragModel.current = slug)}
@@ -1291,6 +1532,11 @@ export default function WebsitePage() {
                         />
                       </label>
                     </div>
+                    {uploadNotes[slug] && (
+                      <p role="alert" className="mt-2 max-w-xl text-xs text-red-600">
+                        {uploadNotes[slug]}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
