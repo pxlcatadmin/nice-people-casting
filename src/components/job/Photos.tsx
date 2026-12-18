@@ -202,7 +202,10 @@ export function PhotoStrip({
   const action = "btn btn-ghost btn-sm h-8 px-2.5 text-xs max-sm:h-10";
 
   return (
-    <div className="shrink-0">
+    // data-toast-above: on the desktop slideshow this sits along the bottom of
+    // the screen, and the job page lifts toasts above it so they never cover
+    // its buttons.
+    <div className="shrink-0" data-toast-above="">
       <div className="mb-1.5 flex items-center justify-between gap-3">
         <span className="text-xs text-neutral-500">
           {isRegistration

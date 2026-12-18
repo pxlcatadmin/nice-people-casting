@@ -54,6 +54,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { StatePage } from "@/components/ui/StatePage";
 import { usePageTitle } from "@/components/ui/usePageTitle";
+import { useToastOffset } from "@/components/ui/useToastOffset";
 import { onClientLink } from "@/lib/shortlist-visibility";
 
 type ViewMode = "slideshow" | "grid" | "table";
@@ -311,6 +312,46 @@ function JobReview() {
   useEffect(() => {
     if (panelRef.current) panelRef.current.scrollTop = 0;
   }, [currentId]);
+  // The desktop slideshow fills the screen, so the photo strip (and a self
+  // tape's controls) sit along its bottom edge, where toasts appear. Lift the
+  // toasts just above them, so an Undo never covers Make first or Hide from
+  // client. Phones and tablets have their own review bar for that.
+  const [mediaEl, setMediaEl] = useState<HTMLDivElement | null>(null);
+  const [toastLift, setToastLift] = useState<number | null>(null);
+  useEffect(() => {
+    if (!mediaEl || !isDesktop) return;
+    const anchors = () => mediaEl.querySelectorAll<HTMLElement>("[data-toast-above]");
+    const measure = () => {
+      let top = Infinity;
+      anchors().forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.height > 0) top = Math.min(top, r.top);
+      });
+      setToastLift(top === Infinity ? null : Math.max(0, Math.ceil(window.innerHeight - top + 16)));
+    };
+    // The strip grows (hidden photos, uploads) and is swapped per person, and
+    // the self tape comes and goes: watch both, and the window size.
+    const resize = new ResizeObserver(measure);
+    const watch = () => {
+      resize.disconnect();
+      resize.observe(mediaEl);
+      anchors().forEach((el) => resize.observe(el));
+      measure();
+    };
+    const mutations = new MutationObserver(watch);
+    mutations.observe(mediaEl, { childList: true, subtree: true });
+    const frame = requestAnimationFrame(watch);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", measure);
+      setToastLift(null);
+    };
+  }, [mediaEl, isDesktop]);
+  useToastOffset(isDesktop && viewMode === "slideshow" ? toastLift : null);
+
   // On phones the whole page scrolls: bring the next person's photo back into
   // view if you'd scrolled down to their details (not on first load).
   const slideshowRef = useRef<HTMLDivElement>(null);
@@ -1283,7 +1324,7 @@ function JobReview() {
             </div>
 
             {/* Media: the self tape or the big photo, with the photo strip under it */}
-            <div className="flex min-h-0 flex-col gap-3 lg:col-start-1 lg:row-span-2 lg:row-start-1">
+            <div ref={setMediaEl} className="flex min-h-0 flex-col gap-3 lg:col-start-1 lg:row-span-2 lg:row-start-1">
               {current && (() => {
                 const hidden = hiddenPhotos(current);
                 const showVideo = !!current.self_tape_url && !(mediaTab?.id === current.id && mediaTab.tab === "photos");

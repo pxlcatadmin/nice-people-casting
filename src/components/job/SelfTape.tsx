@@ -49,7 +49,8 @@ export function SelfTape({
           <VideoEmbed url={url} className="w-full lg:h-full" maxHeightClass="max-h-[70dvh] lg:max-h-full" />
         )}
       </div>
-      <div className="flex items-center justify-between gap-3">
+      {/* Toasts stay above this row on the desktop slideshow (see PhotoStrip). */}
+      <div className="flex items-center justify-between gap-3" data-toast-above="">
         {kind === "embed" ? (
           <div className="segmented h-7" role="group" aria-label="Video shape">
             {(["portrait", "landscape"] as const).map((s) => (
