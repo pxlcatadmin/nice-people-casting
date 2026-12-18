@@ -1299,7 +1299,12 @@ export default function SubmissionForm() {
         message={
           job.type === "registration"
             ? "This registration link is no longer active."
-            : `${job.title} is no longer taking applications. We post new castings on Instagram first.`
+            : (
+                <>
+                  <span className="wrap-anywhere">{job.title}</span> is no longer taking applications. We post new
+                  castings on Instagram first.
+                </>
+              )
         }
         primary={{ label: "See open castings", href: "/castings" }}
         secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
@@ -1384,7 +1389,8 @@ export default function SubmissionForm() {
         title="Thanks for applying"
         message={
           <>
-            We&apos;ve received your application for {job.title}. If you&apos;re selected, we&apos;ll be in touch by
+            We&apos;ve received your application for <span className="wrap-anywhere">{job.title}</span>. If
+            you&apos;re selected, we&apos;ll be in touch by
             email or Instagram.
           </>
         }
@@ -1535,7 +1541,7 @@ export default function SubmissionForm() {
               </div>
             )}
             <div>
-              <h1 className="text-2xl font-semibold">{job.title}</h1>
+              <h1 className="text-2xl font-semibold break-words">{job.title}</h1>
               {job.description && (
                 <p className="text-neutral-500 text-sm mt-3">{job.description}</p>
               )}
