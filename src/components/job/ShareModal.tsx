@@ -44,7 +44,7 @@ export function ShareModal({
   links,
   linksState,
   onReload,
-  shortlistedCount,
+  onLinkCount,
   nameOf,
 }: {
   open: boolean;
@@ -53,7 +53,8 @@ export function ShareModal({
   links: ShareLink[];
   linksState: "loading" | "ready" | "error";
   onReload: () => Promise<void>;
-  shortlistedCount: number;
+  /** How many people a client link would show (shortlisted or booked). */
+  onLinkCount: number;
   nameOf: (submissionId: string) => string | null;
 }) {
   const toast = useToast();
@@ -96,7 +97,7 @@ export function ShareModal({
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (creating || shortlistedCount === 0) return;
+    if (creating || onLinkCount === 0) return;
     setCreating(true);
     setCreateError("");
     try {
@@ -174,10 +175,10 @@ export function ShareModal({
       return next;
     });
 
-  const nobody = shortlistedCount === 0;
+  const nobody = onLinkCount === 0;
 
   return (
-    <Modal open={open} onClose={onClose} title="Share shortlist" description="A private page with everyone you've shortlisted. No login needed." size="md">
+    <Modal open={open} onClose={onClose} title="Share shortlist" description="A private page with everyone you've shortlisted or booked. No login needed." size="md">
       <form onSubmit={create} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
           <div>
@@ -228,7 +229,7 @@ export function ShareModal({
           {creating && <Spinner />}
           Create link
         </button>
-        {nobody && <p className="hint">Shortlist someone first. The client page only shows shortlisted people.</p>}
+        {nobody && <p className="hint">Shortlist someone first. The client page shows shortlisted and booked people.</p>}
       </form>
 
       <div className="mt-6 border-t border-nice-border pt-5">

@@ -1,7 +1,8 @@
 /**
  * One client's heart on a person, with the note they left (if any). `current`
- * is false once that person is off the shortlist: client links only show
- * shortlisted people, so the client can't see them any more.
+ * is false once that person is off the client links (moved back to New or
+ * rejected): links show shortlisted and booked people only, so the client
+ * can't see them any more.
  */
 export type Pick = { client: string; note: string; current: boolean };
 

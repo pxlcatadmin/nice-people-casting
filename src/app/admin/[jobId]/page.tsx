@@ -53,6 +53,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { StatePage } from "@/components/ui/StatePage";
 import { usePageTitle } from "@/components/ui/usePageTitle";
+import { onClientLink } from "@/lib/shortlist-visibility";
 
 type ViewMode = "slideshow" | "grid" | "table";
 const VIEWS: ViewMode[] = ["slideshow", "grid", "table"];
@@ -152,10 +153,9 @@ function JobReview() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
   const [linksState, setLinksState] = useState<"loading" | "ready" | "error">("loading");
-  // Client links only show shortlisted people, so booking someone takes them
-  // off every live link. Booking says so, before and after.
+  // Client links show shortlisted and booked people (booked with a "Booked"
+  // tag). The status buttons say so while there's a live link.
   const liveLinkCount = useMemo(() => shareLinks.filter((l) => linkState(l) === "active").length, [shareLinks]);
-  const offClientLink = () => `They're off the client link${liveLinkCount === 1 ? "" : "s"} now`;
 
   // ---- Loading ------------------------------------------------------------
   // "notfound" only when the castings list loaded and this id isn't in it, so a
@@ -232,11 +232,12 @@ function JobReview() {
   usePageTitle(loadState === "notfound" ? "Casting not found" : job?.title);
 
   // Client picks from every share link, by person ("Picked by Sarah"). A pick
-  // counts while that person is shortlisted (the only people a client link
-  // shows), going by their status here and now, so a change on this page shows
-  // at once and the numbers match the Share modal. Older picks stay, greyed out.
-  const shortlistedIds = useMemo(
-    () => new Set(submissions.filter((s) => s.status === "shortlisted").map((s) => s.id)),
+  // counts while that person is on the client links (shortlisted or booked, the
+  // same rule as the client page), going by their status here and now, so a
+  // change on this page shows at once and the numbers match the Share modal.
+  // Picks of people moved back to New or rejected stay, greyed out.
+  const onLinkIds = useMemo(
+    () => new Set(submissions.filter((s) => onClientLink(s.status)).map((s) => s.id)),
     [submissions]
   );
   const picksBySubmission = useMemo(() => {
@@ -244,17 +245,16 @@ function JobReview() {
     shareLinks.forEach((link) =>
       link.selections.forEach((p) => {
         const list = map.get(p.submission_id) ?? [];
-        list.push({ client: link.client_name.trim() || "client", note: p.note, current: shortlistedIds.has(p.submission_id) });
+        list.push({ client: link.client_name.trim() || "client", note: p.note, current: onLinkIds.has(p.submission_id) });
         map.set(p.submission_id, list);
       })
     );
     return map;
-  }, [shareLinks, shortlistedIds]);
+  }, [shareLinks, onLinkIds]);
   const hasCurrentPick = useCallback(
     (id: string) => !!picksBySubmission.get(id)?.some((p) => p.current),
     [picksBySubmission]
   );
-  const shortlistedTotal = shortlistedIds.size;
   const nameOf = useCallback(
     (id: string) => {
       const s = submissions.find((x) => x.id === id);
@@ -506,8 +506,7 @@ function JobReview() {
       return;
     }
     if (undoable) {
-      const leftLinks = status === "booked" && prev === "shortlisted" && liveLinkCount > 0;
-      toast(leftLinks ? `${statusMessage(name, status)}. ${offClientLink()}.` : statusMessage(name, status), {
+      toast(statusMessage(name, status), {
         action: { label: "Undo", onClick: () => changeStatus({ ...s, status }, prev, { undoable: false }) },
       });
     }
@@ -552,14 +551,7 @@ function JobReview() {
     }
     const done =
       status === "shortlisted" ? `Shortlisted ${who}` : status === "booked" ? `Booked ${who}` : status === "rejected" ? `Rejected ${who}` : `Moved ${who} back to new`;
-    const leftLinks = status === "booked" && liveLinkCount > 0 ? targets.filter((s) => s.status === "shortlisted").length : 0;
-    const linkNote =
-      leftLinks === 0
-        ? ""
-        : leftLinks === n
-          ? `. ${offClientLink()}.`
-          : `. ${leftLinks} of them ${leftLinks === 1 ? "is" : "are"} off the client link${liveLinkCount === 1 ? "" : "s"} now.`;
-    toast(done + linkNote, { action: { label: "Undo", onClick: () => undoBulk(before) } });
+    toast(done, { action: { label: "Undo", onClick: () => undoBulk(before) } });
   };
   const undoBulk = async (before: Map<string, Status>) => {
     setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
@@ -1352,7 +1344,7 @@ function JobReview() {
                     <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
                     {current.status === "shortlisted" && liveLinkCount > 0 && (
                       <p className="hint mt-1.5">
-                        Booking takes them off the client link{liveLinkCount === 1 ? "" : "s"}.
+                        Booked people stay on the client link{liveLinkCount === 1 ? "" : "s"} with a Booked tag.
                       </p>
                     )}
                   </div>
@@ -1463,7 +1455,7 @@ function JobReview() {
         links={shareLinks}
         linksState={linksState}
         onReload={loadShareLinks}
-        shortlistedCount={shortlistedTotal}
+        onLinkCount={onLinkIds.size}
         nameOf={nameOf}
       />
     </div>

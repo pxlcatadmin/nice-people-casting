@@ -215,7 +215,7 @@ export interface ClientPick {
   submission_id: string;
   note: string;
   created_at: string;
-  /** False once that person is no longer shortlisted: the client can't see them. */
+  /** False once that person is off the client link (back to New or rejected): the client can't see them. */
   on_shortlist: boolean;
 }
 
@@ -227,7 +227,7 @@ export interface ShareLink {
   allow_selections: boolean;
   created_at: string;
   expires_at: string | null;
-  /** Picks the client can see right now (person still shortlisted). */
+  /** Picks the client can see right now (person still shortlisted or booked). */
   selection_count: number;
   stale_selection_count: number;
   selections: ClientPick[];

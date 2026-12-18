@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { cookies } from "next/headers";
+import { CLIENT_LINK_STATUSES } from "@/lib/shortlist-visibility";
 
 function isAuthed(cookieStore: ReturnType<typeof cookies> extends Promise<infer T> ? T : never) {
   const expected = process.env.ADMIN_PASSWORD;
@@ -39,11 +40,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // The client page only shows people who are shortlisted right now, so a pick
-  // only counts while that person is still on the shortlist. Older picks are
-  // returned too (on_shortlist: false), so admin can say how many dropped off.
+  // The client page shows people who are shortlisted or booked right now, so a
+  // pick only counts while that person is still on the link. Older picks (they
+  // went back to New or were rejected) are returned too, with on_shortlist:
+  // false, so admin can say how many dropped off.
   const linkIds = (links || []).map((l) => l.id);
-  const [{ data: picks, error: picksError }, { data: shortlisted, error: shortlistError }] = await Promise.all([
+  const [{ data: picks, error: picksError }, { data: onLink, error: onLinkError }] = await Promise.all([
     linkIds.length
       ? supabase
           .from("client_selections")
@@ -51,14 +53,14 @@ export async function GET(request: NextRequest) {
           .in("share_link_id", linkIds)
           .eq("selected", true)
       : Promise.resolve({ data: [] as { share_link_id: string; submission_id: string; note: string | null; created_at: string }[], error: null }),
-    supabase.from("submissions").select("id").eq("job_id", jobId).eq("status", "shortlisted"),
+    supabase.from("submissions").select("id").eq("job_id", jobId).in("status", [...CLIENT_LINK_STATUSES]),
   ]);
 
-  if (picksError || shortlistError) {
-    return NextResponse.json({ error: (picksError || shortlistError)!.message }, { status: 500 });
+  if (picksError || onLinkError) {
+    return NextResponse.json({ error: (picksError || onLinkError)!.message }, { status: 500 });
   }
 
-  const onShortlist = new Set((shortlisted || []).map((s) => s.id));
+  const onShortlist = new Set((onLink || []).map((s) => s.id));
   const linksWithCounts = (links || []).map((link) => {
     const selections = (picks || [])
       .filter((p) => p.share_link_id === link.id)
