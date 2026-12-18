@@ -13,11 +13,28 @@ function parseRoleFromNotes(notes: string | null | undefined): string | null {
   return raw;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// "No rows" from .single(); anything else is a real failure, not a missing link.
+const NO_ROWS = "PGRST116";
+
+/**
+ * The client's view of a shared shortlist.
+ *
+ * 404 not_found / 403 revoked / 403 expired mean the link itself is gone.
+ * Any other failure is a 500 server_error, so the page can offer "Try again"
+ * instead of telling the client their link is dead.
+ */
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ token: string }> }
 ) {
   const { token } = await params;
+
+  // Tokens are UUIDs. Anything else can't be a link (and Postgres would
+  // reject it as a type error rather than "no rows").
+  if (!UUID.test(token)) {
+    return NextResponse.json({ error: "not_found" }, { status: 404 });
+  }
 
   // Find the share link
   const { data: link, error: linkError } = await supabase
@@ -26,7 +43,10 @@ export async function GET(
     .eq("token", token)
     .single();
 
-  if (linkError || !link) {
+  if (linkError && linkError.code !== NO_ROWS) {
+    return NextResponse.json({ error: "server_error" }, { status: 500 });
+  }
+  if (!link) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
@@ -39,29 +59,38 @@ export async function GET(
   }
 
   // Get job info
-  const { data: job } = await supabase
+  const { data: job, error: jobError } = await supabase
     .from("jobs")
     .select("id, title, description")
     .eq("id", link.job_id)
     .single();
 
+  if (jobError && jobError.code !== NO_ROWS) {
+    return NextResponse.json({ error: "server_error" }, { status: 500 });
+  }
   if (!job) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
 
-  // Get shortlisted submissions
-  const { data: submissions } = await supabase
+  // Shortlisted and booked people. Booked people stay on the link (with a
+  // "Booked" tag) so someone the client picked doesn't vanish once the
+  // agency books them.
+  const { data: submissions, error: subsError } = await supabase
     .from("submissions")
     .select("*")
     .eq("job_id", link.job_id)
-    .eq("status", "shortlisted")
+    .in("status", ["shortlisted", "booked"])
     .order("created_at", { ascending: true });
 
   // Get existing client selections for this link
-  const { data: selections } = await supabase
+  const { data: selections, error: selError } = await supabase
     .from("client_selections")
     .select("*")
     .eq("share_link_id", link.id);
+
+  if (subsError || selError) {
+    return NextResponse.json({ error: "server_error" }, { status: 500 });
+  }
 
   const selectionMap = new Map(
     (selections || []).map((s) => [s.submission_id, s])
@@ -85,6 +114,7 @@ export async function GET(
     photos: s.display_photos ?? [...(s.digis || []), ...(s.portfolio || [])],
     self_tape_url: s.self_tape_url || "",
     role: parseRoleFromNotes(s.admin_notes),
+    booked: s.status === "booked",
     selected: selectionMap.get(s.id)?.selected || false,
     selection_note: selectionMap.get(s.id)?.note || "",
   }));

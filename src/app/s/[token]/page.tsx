@@ -19,6 +19,8 @@ interface PublicSubmission {
   photos: string[];
   self_tape_url: string;
   role: string | null;
+  /** Booked by the agency for this casting. Still shown, with a tag. */
+  booked?: boolean;
   selected: boolean;
   selection_note: string;
 }
@@ -297,6 +299,7 @@ export default function ClientLookbook() {
                   );
                 })()}
                 <h1 className="text-2xl font-semibold">{active.first_name} {active.last_name}</h1>
+                {active.booked && <span className="badge badge-neutral mt-2">Booked</span>}
                 {active.instagram && (
                   <a
                     href={`https://instagram.com/${active.instagram.replace("@", "")}`}
@@ -457,7 +460,10 @@ export default function ClientLookbook() {
                           )}
                         </div>
                         <div className="mt-3 px-1">
-                          <p className="text-sm font-medium">{s.first_name} {s.last_name}</p>
+                          <p className="text-sm font-medium">
+                            {s.first_name} {s.last_name}
+                            {s.booked && <span className="badge badge-neutral ml-2 align-middle">Booked</span>}
+                          </p>
                           <p className="text-xs text-gray-400 mt-0.5">
                             {[s.height_cm && `${s.height_cm}cm`, s.instagram && (s.instagram.startsWith("@") ? s.instagram : `@${s.instagram}`)].filter(Boolean).join(" - ")}
                           </p>
