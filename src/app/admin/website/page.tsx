@@ -201,15 +201,18 @@ function lastPosition(slug: string): number | undefined {
   return typeof v === "number" && v >= 0 ? v : undefined;
 }
 
+/** True when one detail in the editor is different from what is saved ("81" and "81cm" are the same). */
+function fieldChanged(f: (typeof MEASUREMENT_FIELDS)[number], d: Draft, m: Model) {
+  const was = m.measurements?.[f.key] || "";
+  const now = (d.measurements[f.key] || "").trim();
+  return f.cm ? stripCm(was) !== stripCm(now) : was.trim() !== now;
+}
+
 /** True when the editor holds something different from what is saved. */
 function isDraftChanged(d?: Draft, m?: Model) {
   if (!d || !m) return false;
   if (d.full_name.trim() !== (m.full_name || "").trim()) return true;
-  return MEASUREMENT_FIELDS.some((f) => {
-    const was = m.measurements?.[f.key] || "";
-    const now = (d.measurements[f.key] || "").trim();
-    return f.cm ? stripCm(was) !== stripCm(now) : was.trim() !== now;
-  });
+  return MEASUREMENT_FIELDS.some((f) => fieldChanged(f, d, m));
 }
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -1624,11 +1627,17 @@ export default function WebsitePage() {
 
   const saveDetails = async (slug: string) => {
     const d = drafts[slug];
-    if (!d) return;
+    const m = manifest.models[slug];
+    if (!d || !m) return;
     const measurements: Measurements = {};
     for (const f of MEASUREMENT_FIELDS) {
+      // A detail that wasn't touched is saved exactly as it was stored.
+      if (!fieldChanged(f, d, m)) {
+        measurements[f.key] = m.measurements?.[f.key] || "";
+        continue;
+      }
       const v = (d.measurements[f.key] || "").trim();
-      // cm fields are saved as "177cm", the same as details brought across from a signing
+      // one that was changed in a cm field is saved as "177cm", the same as details brought across from a signing
       measurements[f.key] = f.cm ? withCm(v) : v;
     }
     setSavingDetails(slug);
