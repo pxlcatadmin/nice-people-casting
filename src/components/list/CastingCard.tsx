@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { IconButton } from "@/components/ui/IconButton";
 import { Menu, type MenuItem, type MenuTriggerProps } from "@/components/ui/Menu";
 import { mergeConfig } from "./assetConfig";
-import { formatDate, submissionCount, type ListJob } from "./types";
+import { formatDate, isPastDate, plural, submissionCount, type ListJob } from "./types";
 
 export function DotsIcon() {
   return (
@@ -107,12 +107,17 @@ export function CastingCard({
   const config = mergeConfig(job.asset_config);
   const visibility = job.visibility === "private" ? "private" : "public";
   const open = job.status === "open";
-  const tags = [
-    config.digis?.enabled && "Digis",
-    config.portfolio?.enabled && "Portfolio",
-    config.self_tape?.enabled && "Self tape",
-    job.brief_url && "Brief",
-  ].filter(Boolean) as string[];
+  const tags = isReg
+    ? []
+    : ([
+        config.digis.enabled && "Digitals",
+        config.portfolio.enabled && "Portfolio",
+        config.self_tape.enabled && "Self tape",
+        config.previous_work.enabled && "Previous work",
+        job.brief_url && "PDF brief",
+      ].filter(Boolean) as string[]);
+  const shootPast = job.shoot_date ? isPastDate(job.shoot_date) : false;
+  const stats = job.stats;
 
   const menuItems: MenuItem[] = [
     { label: "Edit", onSelect: onEdit },
@@ -130,10 +135,13 @@ export function CastingCard({
     { label: "Delete", onSelect: onDelete, danger: true },
   ];
 
+  // Closed castings step back a little; their controls stay full strength.
+  const quiet = open ? "" : "opacity-60";
+
   return (
     <article className={`card card-hover relative gap-x-2 p-4 sm:gap-x-3 sm:p-5 ${GRID}`}>
       <h2
-        className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black`}
+        className={`[grid-area:title] flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 self-center text-[15px] font-medium leading-6 text-nice-black ${quiet}`}
       >
         <Link
           href={`/admin/${job.id}`}
@@ -144,18 +152,21 @@ export function CastingCard({
         {isReg && <span className="badge badge-neutral">Registration</span>}
       </h2>
 
-      <div className="[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500">
+      <div className={`[grid-area:meta] mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-500 ${quiet}`}>
         <span className="min-w-0 max-w-full truncate" title={`/${job.slug}`}>
           /{job.slug}
         </span>
         {job.shoot_date && (
           <>
             <span aria-hidden="true">·</span>
-            <span className="whitespace-nowrap">Shoot: {formatDate(job.shoot_date)}</span>
+            <span className="whitespace-nowrap">
+              {shootPast ? `Shot ${formatDate(job.shoot_date)}` : `Shoot: ${formatDate(job.shoot_date)}`}
+            </span>
           </>
         )}
         {tags.length > 0 && (
           <span className="flex flex-wrap gap-1">
+            <span className="sr-only">Asks for:</span>
             {tags.map((tag) => (
               <span key={tag} className="badge badge-neutral">
                 {tag}
@@ -165,8 +176,28 @@ export function CastingCard({
         )}
       </div>
 
-      <p className="[grid-area:stats] mt-3 whitespace-nowrap text-[13px] text-neutral-600">
-        <span className="font-medium tabular-nums text-nice-black">{count}</span> submission{count !== 1 ? "s" : ""}
+      <p className={`[grid-area:stats] mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-600 ${quiet}`}>
+        {isReg ? (
+          count > 0 ? (
+            <span className="badge badge-green">Signed</span>
+          ) : (
+            <span>Not signed yet</span>
+          )
+        ) : (
+          <>
+            <span className="whitespace-nowrap">
+              <span className="font-medium tabular-nums text-nice-black">{count}</span> submission{count !== 1 ? "s" : ""}
+            </span>
+            {stats && count > 0 && (
+              <>
+                {stats.new > 0 && <Stat>{stats.new} new</Stat>}
+                {stats.shortlisted > 0 && <Stat>{stats.shortlisted} shortlisted</Stat>}
+                {stats.booked > 0 && <Stat>{stats.booked} booked</Stat>}
+              </>
+            )}
+            {!!job.active_links && <Stat>{plural(job.active_links, "client link")} live</Stat>}
+          </>
+        )}
       </p>
 
       <div className="[grid-area:actions] relative z-10 mt-3 flex flex-wrap items-center gap-1.5 sm:mt-0 sm:flex-nowrap sm:self-start">
@@ -237,5 +268,16 @@ export function CastingCard({
         />
       </div>
     </article>
+  );
+}
+
+function Stat({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <span aria-hidden="true" className="text-neutral-400">
+        ·
+      </span>
+      <span className="whitespace-nowrap">{children}</span>
+    </>
   );
 }

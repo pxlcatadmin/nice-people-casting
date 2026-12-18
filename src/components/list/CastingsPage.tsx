@@ -30,7 +30,7 @@ let cachedJobs: Job[] | null = null;
 class SignedOutError extends Error {}
 
 function fetchJobList(): Promise<Job[]> {
-  return fetch("/api/admin/jobs", { cache: "no-store" }).then((res) => {
+  return fetch("/api/admin/jobs?stats=1", { cache: "no-store" }).then((res) => {
     if (res.status === 401) throw new SignedOutError();
     if (!res.ok) throw new Error(`GET /api/admin/jobs ${res.status}`);
     return res.json();
