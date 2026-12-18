@@ -12,7 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-server";
 
 // The page waits for this before anything is sent, so a slow database never
 // holds it up for longer than this: past it, the page loads as normal.
-const TIMEOUT_MS = 1500;
+const TIMEOUT_MS = 3000;
 
 // An unknown casting link is rendered twice (the page, then the 404 page) and
 // React's cache() doesn't carry over between the two. Keep each answer for a
