@@ -1258,6 +1258,33 @@ export default function SubmissionForm() {
               </div>
             )}
 
+            {isRegistration && (
+              <div className="rounded-lg bg-nice-gray p-4">
+                <p className="text-sm text-neutral-700">
+                  Welcome to Nice People. This takes about 10 minutes in {TOTAL_STEPS} short steps, and
+                  we save your answers on this device as you go.
+                </p>
+                <p className="text-xs font-medium text-neutral-600 mt-4 mb-2">Have these handy</p>
+                <ul className="space-y-1 text-sm text-neutral-600">
+                  {[
+                    "Your measurements",
+                    "An emergency contact's name and phone number",
+                    "Your bank details (BSB and account number)",
+                    "Your ABN or TFN, if you have one",
+                    "Portfolio photos, if you have them",
+                  ].map((item) => (
+                    <li key={item} className="flex gap-2">
+                      <span aria-hidden="true">•</span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-neutral-500 mt-3">
+                  At the end you&apos;ll read and sign our Talent Agreement. We email you a copy.
+                </p>
+              </div>
+            )}
+
             {job.brief_url && (
               <div>
                 <a href={job.brief_url} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
@@ -2359,10 +2386,16 @@ export default function SubmissionForm() {
           )}
         </div>
         {currentStepName === "welcome" && !profileId && (
+          // A registration is usually someone's first time, so the Google option
+          // is a quieter link there; on castings it's a full button.
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="btn btn-secondary btn-lg mt-3 h-auto min-h-11 w-full whitespace-normal py-2.5 text-center text-neutral-700"
+            className={
+              isRegistration
+                ? "mt-3 flex min-h-10 w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-center text-sm text-neutral-600 underline underline-offset-2 hover:text-nice-black"
+                : "btn btn-secondary btn-lg mt-3 h-auto min-h-11 w-full whitespace-normal py-2.5 text-center text-neutral-700"
+            }
           >
             <GoogleIcon />
             {googleLabel}
