@@ -208,3 +208,38 @@ export function linkify(line: string): TextPart[] {
 export function shortUrl(href: string) {
   return href.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/$/, "");
 }
+
+// ---- Share links -------------------------------------------------------------
+
+export interface ClientPick {
+  submission_id: string;
+  note: string;
+  created_at: string;
+  /** False once that person is no longer shortlisted: the client can't see them. */
+  on_shortlist: boolean;
+}
+
+export interface ShareLink {
+  id: string;
+  token: string;
+  client_name: string;
+  is_active: boolean;
+  allow_selections: boolean;
+  created_at: string;
+  expires_at: string | null;
+  /** Picks the client can see right now (person still shortlisted). */
+  selection_count: number;
+  stale_selection_count: number;
+  selections: ClientPick[];
+}
+
+/** What the client gets when they open the link. Same rules as /api/shortlist. */
+export function linkState(link: Pick<ShareLink, "is_active" | "expires_at">, now = new Date()) {
+  if (!link.is_active) return "off" as const;
+  if (link.expires_at && new Date(link.expires_at) < now) return "expired" as const;
+  return "active" as const;
+}
+
+export function linkLabel(link: Pick<ShareLink, "client_name">) {
+  return link.client_name.trim() || "Untitled link";
+}
