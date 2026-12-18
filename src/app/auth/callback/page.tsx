@@ -1,62 +1,134 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import Image from "next/image";
-import { StatePage } from "@/components/ui/StatePage";
+import { StatePage, type StateAction } from "@/components/ui/StatePage";
 import { Spinner } from "@/components/ui/Spinner";
+import {
+  clearAuthHandoff,
+  readProfileHandoff,
+  signOutHere,
+  startHandoff,
+  withTimeout,
+} from "@/components/form/authHandoff";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 );
 
+type View = {
+  title: string;
+  message?: string;
+  primary?: StateAction;
+  secondary?: StateAction;
+};
+
+/** What the casting form left in this browser before it sent the person to Google. */
+type Handoff = {
+  action: string | null;
+  slug: string | null;
+  title: string | null;
+  profileData: Record<string, unknown> | null;
+  submissionId: string | null;
+};
+
+function readHandoff(): Handoff {
+  try {
+    return {
+      action: localStorage.getItem("np_auth_action"),
+      slug: localStorage.getItem("np_auth_return"),
+      title: localStorage.getItem("np_auth_return_title"),
+      profileData: readProfileHandoff(),
+      submissionId: localStorage.getItem("np_submission_id"),
+    };
+  } catch {
+    return { action: null, slug: null, title: null, profileData: null, submissionId: null };
+  }
+}
+
 export default function AuthCallback() {
-  const [status, setStatus] = useState<"loading" | "saving" | "done" | "error">("loading");
-  const [message, setMessage] = useState("");
-  const [title, setTitle] = useState("");
-  // Where "Back" goes: the casting they came from, if we know it.
-  const [backSlug, setBackSlug] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>("Signing you in");
+  const [view, setView] = useState<View | null>(null);
+  // Read once: later attempts (Try again) reuse it after the device copy is cleared.
+  const handoffRef = useRef<Handoff | null>(null);
+  const welcomeSentRef = useRef(false);
 
-  useEffect(() => {
-    async function handleCallback() {
-      // Supabase handles the OAuth token exchange automatically
-      const { data: { session }, error } = await supabase.auth.getSession();
+  const run = useCallback(async () => {
+    setView(null);
+    setBusy("Signing you in");
+    if (!handoffRef.current) handoffRef.current = readHandoff();
+    const handoff = handoffRef.current;
+    const backHref = handoff.slug ? `/${handoff.slug}` : null;
+    const backLabel = "Back to the casting";
+    const castings: StateAction = { label: "See open castings", href: "/castings" };
+    const back: StateAction = backHref ? { label: backLabel, href: backHref } : castings;
 
-      const slugBeforeSignIn = localStorage.getItem("np_auth_return");
+    // Start Google again with the same details, e.g. after it was cancelled.
+    const retrySignIn: StateAction = {
+      label: "Try again",
+      onClick: () => {
+        if (handoff.slug && (handoff.action === "autofill" || handoff.action === "save_profile")) {
+          startHandoff({
+            action: handoff.action,
+            slug: handoff.slug,
+            title: handoff.title ?? undefined,
+            profileData: handoff.profileData ?? undefined,
+            submissionId: handoff.submissionId,
+          });
+        }
+        supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: `${window.location.origin}/auth/callback` },
+        });
+      },
+    };
+
+    try {
+      // Supabase finishes the Google sign-in when the client starts.
+      const {
+        data: { session },
+        error,
+      } = await withTimeout(supabase.auth.getSession());
+
       if (error || !session) {
-        localStorage.removeItem("np_auth_action");
-        localStorage.removeItem("np_auth_return");
-        setBackSlug(slugBeforeSignIn);
-        setStatus("error");
-        setTitle("We couldn't sign you in");
-        setMessage(
-          slugBeforeSignIn
-            ? "Google didn't finish signing you in. Go back to the casting and try again, or fill in your details by hand."
-            : "Google didn't finish signing you in. Please try again."
-        );
+        clearAuthHandoff();
+        setView({
+          title: "We couldn't sign you in",
+          message:
+            handoff.action === "save_profile"
+              ? "Google didn't finish signing you in, so your profile isn't saved. Your application was still sent."
+              : backHref
+                ? "Google didn't finish signing you in. Try again, or go back to the casting and fill in your details by hand."
+                : "Google didn't finish signing you in. Please try again.",
+          primary: handoff.action ? retrySignIn : castings,
+          secondary: handoff.action ? back : undefined,
+        });
         return;
       }
 
       const userId = session.user.id;
       const userEmail = session.user.email || "";
 
-      // Check what action we need to perform
-      const action = localStorage.getItem("np_auth_action");
-      const returnSlug = localStorage.getItem("np_auth_return");
+      if (handoff.action === "save_profile") {
+        setBusy("Saving your profile");
+        const data = handoff.profileData;
+        if (!data) {
+          clearAuthHandoff();
+          await signOutHere(supabase.auth);
+          setView({
+            title: "We couldn't save your profile",
+            message:
+              "Your details are only kept on this device for 15 minutes, and that time has passed. Your application was still sent. You can save your profile next time you apply.",
+            primary: back,
+            secondary: backHref ? castings : undefined,
+          });
+          return;
+        }
 
-      if (action === "save_profile") {
-        // Save profile from last submission data
-        setStatus("saving");
-        setMessage("Saving your profile");
-        let saved = false;
-
-        const savedData = localStorage.getItem("np_profile_data");
-        if (savedData) {
-          const data = JSON.parse(savedData);
-
-          // Upsert profile
-          const { error: profileError } = await supabase.from("profiles").upsert({
+        const { error: profileError } = await withTimeout(
+          supabase.from("profiles").upsert({
             id: userId,
             email: userEmail,
             first_name: data.first_name || "",
@@ -65,109 +137,111 @@ export default function AuthCallback() {
             instagram: data.instagram || "",
             date_of_birth: data.date_of_birth || null,
             gender: data.gender || "",
-            height_cm: data.height_cm ? parseInt(data.height_cm) : null,
-            bust_cm: data.bust_cm ? parseInt(data.bust_cm) : null,
-            waist_cm: data.waist_cm ? parseInt(data.waist_cm) : null,
-            hips_cm: data.hips_cm ? parseInt(data.hips_cm) : null,
+            height_cm: data.height_cm ? parseInt(String(data.height_cm)) : null,
+            bust_cm: data.bust_cm ? parseInt(String(data.bust_cm)) : null,
+            waist_cm: data.waist_cm ? parseInt(String(data.waist_cm)) : null,
+            hips_cm: data.hips_cm ? parseInt(String(data.hips_cm)) : null,
             shoe_size: data.shoe_size || "",
             hair_color: data.hair_color || "",
             eye_color: data.eye_color || "",
             experience_level: data.experience_level || "none",
             experience_notes: data.experience_notes || "",
-            saved_digis: data.digis || [],
+            saved_digis: Array.isArray(data.digis) ? data.digis : [],
             updated_at: new Date().toISOString(),
+          })
+        );
+
+        // Welcome email (fire and forget), once per visit.
+        if (!welcomeSentRef.current) {
+          welcomeSentRef.current = true;
+          fetch("/api/welcome-email", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: userEmail, first_name: data.first_name || "" }),
+          }).catch(() => {});
+        }
+
+        if (profileError) {
+          console.error("Profile save error:", profileError);
+          // Keep the details in memory so Try again doesn't need Google again.
+          clearAuthHandoff();
+          setView({
+            title: "We couldn't save your profile",
+            message: "Your application was still sent. Try saving again, or save your profile next time you apply.",
+            primary: { label: "Try again", onClick: () => void run() },
+            secondary: {
+              ...back,
+              onClick: () => void signOutHere(supabase.auth),
+            },
           });
-
-          if (profileError) {
-            console.error("Profile save error:", profileError);
-          } else {
-            saved = true;
-          }
-
-          // Send welcome email for new profiles (fire and forget)
-          try {
-            await fetch("/api/welcome-email", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: userEmail, first_name: data.first_name || "" }),
-            });
-          } catch {}
-
-          // Link the submission to this profile if we have a submission ID
-          const submissionId = localStorage.getItem("np_submission_id");
-          if (submissionId) {
-            await supabase
-              .from("submissions")
-              .update({ profile_id: userId })
-              .eq("id", submissionId);
-          }
+          return;
         }
 
-        // Clean up
-        localStorage.removeItem("np_auth_action");
-        localStorage.removeItem("np_profile_data");
-        localStorage.removeItem("np_submission_id");
-        localStorage.removeItem("np_auth_return");
-
-        if (saved) {
-          setStatus("done");
-          setTitle("Your profile is saved");
-          setMessage("Next time you apply, choose \u201cFill in my details with Google\u201d and we'll fill in the form for you.");
-        } else {
-          setStatus("error");
-          setTitle("We couldn't save your profile");
-          setMessage("Your application was still sent. You can save your profile next time you apply.");
+        // Link the application to this profile.
+        if (handoff.submissionId) {
+          const { error: linkError } = await supabase
+            .from("submissions")
+            .update({ profile_id: userId })
+            .eq("id", handoff.submissionId);
+          if (linkError) console.error("Submission link error:", linkError);
         }
 
-      } else if (action === "autofill") {
-        // Fetch profile and store for autofill
-        setStatus("saving");
-        setMessage("Getting your details");
-
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", userId)
-          .single();
-
-        if (profile) {
-          sessionStorage.setItem("np_autofill", JSON.stringify(profile));
-        } else {
-          // First-timer who clicked sign in - pass their ID and email so the form knows they're authenticated
-          sessionStorage.setItem("np_autofill", JSON.stringify({ id: userId, email: userEmail }));
-        }
-
-        // Clean up and redirect back to the form
-        localStorage.removeItem("np_auth_action");
-        const slug = returnSlug || "/";
-        localStorage.removeItem("np_auth_return");
-
-        window.location.href = `/${slug}`;
+        clearAuthHandoff();
+        // Nothing else needs the sign-in, so don't leave it on a shared device.
+        await signOutHere(supabase.auth);
+        setView({
+          title: "Your profile is saved",
+          message:
+            "Next time you apply, choose \u201cFill in my details with Google\u201d and we'll fill in the form for you.",
+          primary: back,
+          secondary: backHref ? castings : undefined,
+        });
         return;
-
-      } else {
-        // Unknown action, just redirect home
-        localStorage.removeItem("np_auth_action");
-        localStorage.removeItem("np_auth_return");
-        setStatus("done");
-        setTitle("You're signed in");
-        setMessage("");
       }
-    }
 
-    handleCallback();
+      if (handoff.action === "autofill") {
+        setBusy("Getting your details");
+        const { data: profile, error: profileError } = await withTimeout(
+          supabase.from("profiles").select("*").eq("id", userId).maybeSingle()
+        );
+        if (profileError) console.error("Profile load error:", profileError);
+        // No saved profile yet: pass the id and email so the form knows they're signed in.
+        // A failed lookup is flagged so the form can say so instead of treating them as new.
+        const autofill = profile ?? { id: userId, email: userEmail, ...(profileError ? { load_failed: true } : {}) };
+        sessionStorage.setItem("np_autofill", JSON.stringify(autofill));
+        clearAuthHandoff();
+        window.location.replace(backHref ?? "/castings");
+        return;
+      }
+
+      clearAuthHandoff();
+      setView({
+        title: "You're signed in",
+        message: "Open the casting link again to apply with your saved details.",
+        primary: castings,
+      });
+    } catch (err) {
+      console.error("Sign-in callback error:", err);
+      setView({
+        title: "Something went wrong signing you in",
+        message:
+          handoff.action === "save_profile"
+            ? "We lost the connection while saving your profile. Your application was still sent."
+            : "We lost the connection while signing you in. Check your connection and try again.",
+        primary: { label: "Try again", onClick: () => void run() },
+        secondary: back,
+      });
+    } finally {
+      setBusy(null);
+    }
   }, []);
 
-  if (status === "done" || status === "error") {
-    const back = backSlug ? `/${backSlug}` : null;
-    return (
-      <StatePage
-        title={title}
-        message={message || undefined}
-        primary={back ? { label: "Back to the casting", href: back } : { label: "See open castings", href: "/castings" }}
-        secondary={back ? { label: "See open castings", href: "/castings" } : undefined}
-      />
-    );
+  useEffect(() => {
+    void run();
+  }, [run]);
+
+  if (view) {
+    return <StatePage title={view.title} message={view.message} primary={view.primary} secondary={view.secondary} />;
   }
 
   return (
@@ -179,7 +253,7 @@ export default function AuthCallback() {
       <Image src="/nice-people-logo.png" alt="Nice People" width={108} height={48} unoptimized priority />
       <p role="status" className="mt-10 flex items-center gap-2 text-sm text-neutral-500">
         <Spinner />
-        {status === "loading" ? "Signing you in" : message}
+        {busy ?? "Signing you in"}
       </p>
     </main>
   );

@@ -73,3 +73,43 @@ export function startHandoff({
   }
   if (submissionId) localStorage.setItem("np_submission_id", submissionId);
 }
+
+/**
+ * Sign out on this device only. If the sign-out request fails (offline), the
+ * saved session is removed anyway, so a shared phone isn't left signed in.
+ */
+export async function signOutHere(auth: { signOut: (o: { scope: "local" }) => Promise<{ error: unknown }> }) {
+  let failed = false;
+  try {
+    const { error } = await auth.signOut({ scope: "local" });
+    failed = Boolean(error);
+  } catch {
+    failed = true;
+  }
+  if (!failed) return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && /^sb-.+-auth-token(-code-verifier)?$/.test(key)) localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/** Rejects if the promise takes longer than ms. */
+export function withTimeout<T>(promise: PromiseLike<T>, ms = 10000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
