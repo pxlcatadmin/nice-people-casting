@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
-import { AdminNav } from "@/components/AdminNav";
+import { AdminHeader } from "@/components/ui/AdminHeader";
 import { CastingCard } from "@/components/list/CastingCard";
 import { DEFAULT_ASSET_CONFIG, mergeConfig, type AssetConfig, type FieldConfig } from "@/components/list/assetConfig";
 import { PUBLIC_ORIGIN, type ListJob, type SortKey } from "@/components/list/types";
@@ -234,39 +234,35 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-white">
-      {/* Header */}
-      <div className="border-b border-nice-border">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Image
-              src="/nice-people-logo.png"
-              alt="Nice People"
-              width={72}
-              height={32}
-              unoptimized
-            />
-            <span className="text-sm font-medium text-gray-400">Casting</span>
-          </div>
+      <AdminHeader
+        current="/admin"
+        actions={
           <button
+            type="button"
             onClick={() => { setShowNewJob(true); setCreateError(""); }}
-            className="px-4 py-2 rounded-full bg-nice-black text-white text-sm font-medium hover:bg-black transition-colors"
+            className="btn btn-primary btn-sm max-sm:hidden"
           >
-            + New callout
+            + New casting
           </button>
-        </div>
-      </div>
+        }
+      />
 
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 mb-6">
-          <div>
-            <AdminNav current="/admin" />
-            <h1 className="text-2xl font-semibold mt-2">Casting callouts</h1>
-          </div>
+      <main id="main" className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+          <h1 className="text-2xl font-semibold">Castings</h1>
+          {/* On phones the header has no room for it, so it sits next to the title. */}
+          <button
+            type="button"
+            onClick={() => { setShowNewJob(true); setCreateError(""); }}
+            className="btn btn-primary btn-sm sm:hidden"
+          >
+            + New casting
+          </button>
           {jobs.length > 1 && (
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              aria-label="Sort callouts"
+              aria-label="Sort castings"
               className="field field-sm w-full sm:w-auto"
             >
               <option value="newest">Newest first</option>
@@ -551,7 +547,7 @@ export default function AdminDashboard() {
             ))}
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }
