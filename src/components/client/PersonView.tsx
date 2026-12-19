@@ -142,8 +142,12 @@ export function PersonView({
             <ChevronLeftIcon className="size-4" />
             Back
           </button>
-          <p className="text-[13px] tabular-nums text-neutral-500" aria-hidden="true">
-            {index + 1} of {total}
+          {/* Phones show who it is up here too: their name is below the photo. */}
+          <p className="min-w-0 flex-1 text-center leading-tight" aria-hidden="true">
+            <span className="block truncate text-sm font-medium text-nice-black md:hidden">{name}</span>
+            <span className="block text-[13px] tabular-nums text-neutral-500">
+              {index + 1} of {total}
+            </span>
           </p>
           <div className="flex items-center gap-1">
             {canPick && (
