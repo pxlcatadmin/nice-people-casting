@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
@@ -240,6 +240,17 @@ function readStoredDrafts(): Record<string, Draft> {
 function UnsavedBack({ onBack }: { onBack: () => void }) {
   useOverlayHistory(true, onBack);
   return null;
+}
+
+/** Where the page shows below the bars that stay at the top as you scroll. */
+function coveredTop() {
+  let bottom = 0;
+  for (const el of document.querySelectorAll<HTMLElement>("header, [data-sticky-bar]")) {
+    if (getComputedStyle(el).position !== "sticky") continue;
+    const box = el.getBoundingClientRect();
+    if (box.top <= 1) bottom = Math.max(bottom, box.bottom);
+  }
+  return bottom;
 }
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -558,7 +569,12 @@ export default function WebsitePage() {
   };
   /** Close these people, asking first if any of them has details typed but not saved. */
   const closePeople = (slugs: string[]) => {
-    const close = () => setView({ open: latestView.current.open.filter((s) => !slugs.includes(s)) }, { closed: slugs });
+    const close = () => {
+      // One closed from its row keeps that row where it is; closing everyone keeps the
+      // row you were looking at, so a long panel closing never drops you somewhere else.
+      holdPlace(slugs.length === 1 ? slugs[0] : undefined);
+      setView({ open: latestView.current.open.filter((s) => !slugs.includes(s)) }, { closed: slugs });
+    };
     if (!unsavedAmong(slugs).length) close();
     else void discardEdits(slugs).then((ok) => ok && close());
   };
@@ -566,6 +582,68 @@ export default function WebsitePage() {
   useEffect(() => {
     closePeopleRef.current = closePeople;
   });
+
+  /**
+   * A row to keep still on screen through the next change (people closing, the search
+   * clearing), so the page never jumps out from under you. A slug keeps that row (if
+   * it's on screen); undefined keeps whichever row is at the top of the screen.
+   */
+  const placeHold = useRef<{ slug: string; top: number; at: number } | null>(null);
+  const holdPlace = (slug?: string | null) => {
+    placeHold.current = null;
+    if (slug === null) return;
+    const top = coveredTop();
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-model]")];
+    const el = slug
+      ? rows.find((r) => r.dataset.model === slug)
+      : rows.find((r) => r.getBoundingClientRect().bottom > top + 1);
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    if (box.bottom <= top || box.top >= window.innerHeight) return;
+    placeHold.current = { slug: el.dataset.model!, top: Math.max(box.top, top), at: performance.now() };
+  };
+  useLayoutEffect(() => {
+    const hold = placeHold.current;
+    if (!hold) return;
+    placeHold.current = null;
+    if (performance.now() - hold.at > 1500) return;
+    const el = document.querySelector<HTMLElement>(`[data-model="${CSS.escape(hold.slug)}"]`);
+    if (!el) return;
+    const d = el.getBoundingClientRect().top - hold.top;
+    if (Math.abs(d) >= 1) window.scrollBy(0, d);
+  });
+  /** The person you were on: the row you're in, else someone open on screen. */
+  const personInView = () => {
+    const inRow = document.activeElement?.closest<HTMLElement>("[data-model]");
+    if (inRow) return inRow.dataset.model!;
+    const top = coveredTop();
+    const seen = [...document.querySelectorAll<HTMLElement>("[data-model]")].find((r) => {
+      if (!latestView.current.open.includes(r.dataset.model!)) return false;
+      const box = r.getBoundingClientRect();
+      return box.bottom > top && box.top < window.innerHeight;
+    });
+    return seen?.dataset.model ?? null;
+  };
+  /** Clearing the search (or Needs attention) keeps the person you were on in view. */
+  const showEveryone = (patch: { q?: string; attention?: boolean }) => {
+    holdPlace(personInView());
+    setView(patch);
+  };
+
+  // Someone closed while you were in their panel (Back, Escape): you land on their name,
+  // not at the top of the page.
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    const before = wasOpen.current;
+    wasOpen.current = open;
+    const closed = [...before].filter((s) => !open.has(s));
+    if (!closed.length) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    document
+      .querySelector<HTMLElement>(`[aria-controls="panel-${CSS.escape(closed[closed.length - 1])}"]`)
+      ?.focus({ preventScroll: true });
+  }, [open]);
 
   /** The last click on a move arrow, so a quick second click in the same spot moves the same person again. */
   const lastArrow = useRef<{ slug: string; dir: -1 | 1; x: number; y: number; at: number } | null>(null);
@@ -2001,11 +2079,11 @@ export default function WebsitePage() {
               ref={searchRef}
               type="search"
               value={query}
-              onChange={(e) => setView({ q: e.target.value })}
+              onChange={(e) => (e.target.value || !query ? setView({ q: e.target.value }) : showEveryone({ q: "" }))}
               onKeyDown={(e) => {
                 if (e.key === "Escape" && query) {
                   e.preventDefault();
-                  setView({ q: "" });
+                  showEveryone({ q: "" });
                 }
               }}
               placeholder="Find a person"
@@ -2027,7 +2105,7 @@ export default function WebsitePage() {
             <button
               type="button"
               aria-pressed={onlyOverdue}
-              onClick={() => setView({ attention: !onlyOverdue })}
+              onClick={() => (onlyOverdue ? showEveryone({ attention: false }) : setView({ attention: true }))}
               title={`Not spoken to in ${CHECK_IN_DAYS} days, or no test shoot in 6 months`}
               className={`btn btn-sm ${
                 onlyOverdue
@@ -2098,7 +2176,7 @@ export default function WebsitePage() {
             Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months.{" "}
             <button
               type="button"
-              onClick={() => setView({ attention: false })}
+              onClick={() => showEveryone({ attention: false })}
               className="relative rounded underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
             >
               Show everyone
@@ -2122,7 +2200,7 @@ export default function WebsitePage() {
             {q ? (
               <>
                 <p>No one in {tabName} matches “{query.trim()}”.</p>
-                <button type="button" onClick={() => setView({ q: "" })} className="btn btn-ghost btn-sm mt-2">
+                <button type="button" onClick={() => showEveryone({ q: "" })} className="btn btn-ghost btn-sm mt-2">
                   Clear search
                 </button>
               </>
