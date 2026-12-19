@@ -36,6 +36,27 @@ const PICKS_ENTRY = "npPicksSheet";
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
+/** The grid shows everyone, or only the client's picks. */
+type GridView = "all" | "picks";
+
+/** Where the grid was scrolled to, per view, for this tab (sessionStorage survives a reload). */
+const scrollKey = (token: string) => `np-shortlist-scroll:${token}`;
+function readGridScroll(token: string): Partial<Record<GridView, number>> {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(scrollKey(token)) ?? "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch {
+    return {};
+  }
+}
+function storeGridScroll(token: string, scroll: Partial<Record<GridView, number>>) {
+  try {
+    window.sessionStorage.setItem(scrollKey(token), JSON.stringify(scroll));
+  } catch {
+    /* private mode or full: a reload just starts at the top */
+  }
+}
+
 // Roles from an earlier job keep the order the agency used for it.
 const ROLE_ORDER = ["Hero", "Mum", "Brother"];
 
@@ -330,18 +351,68 @@ function ClientLookbook() {
           : null,
   );
 
-  // Where the grid was scrolled to, to come back to after a person.
-  const gridScroll = useRef(0);
+  // The page puts the grid's scroll back itself (after a person, after a
+  // reload), so the browser's own restoring can't undo that a moment later.
+  useEffect(() => {
+    const before = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = before;
+    };
+  }, []);
+
+  // Where the grid was scrolled to (everyone, or only picks), to come back to
+  // after a person. Kept for the tab too, so a reload (or a phone reloading a
+  // tab in the background) comes back to the same place.
+  const gridView: GridView = onlyPicks ? "picks" : "all";
+  const gridViewRef = useRef(gridView);
+  useLayoutEffect(() => {
+    gridViewRef.current = gridView;
+  });
+  const gridScroll = useRef<Partial<Record<GridView, number>> | null>(null);
+  const savedGridScroll = useCallback((view: GridView) => {
+    gridScroll.current ??= readGridScroll(token);
+    return gridScroll.current[view] ?? 0;
+  }, [token]);
+  const saveGridScroll = useCallback((y: number) => {
+    gridScroll.current = { ...(gridScroll.current ?? readGridScroll(token)), [gridViewRef.current]: Math.round(y) };
+    storeGridScroll(token, gridScroll.current);
+  }, [token]);
   useEffect(() => {
     if (activeId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // Only while the grid is what's in the URL: the swap to a person can
     // clamp the scroll a moment before this listener goes.
     const onScroll = () => {
-      if (!new URLSearchParams(window.location.search).get("p")) gridScroll.current = window.scrollY;
+      if (timer || new URLSearchParams(window.location.search).get("p")) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!new URLSearchParams(window.location.search).get("p")) saveGridScroll(window.scrollY);
+      }, 150);
+    };
+    // Leaving or reloading straight after a scroll still keeps it.
+    const onPageHide = () => {
+      if (!new URLSearchParams(window.location.search).get("p")) saveGridScroll(window.scrollY);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [activeId]);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pagehide", onPageHide);
+    };
+  }, [activeId, saveGridScroll]);
+
+  // After a reload on the grid, back to where it was (once it has loaded).
+  const loadScrollDone = useRef(false);
+  useLayoutEffect(() => {
+    if (status !== "ready" || loadScrollDone.current) return;
+    loadScrollDone.current = true;
+    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (!activeId && (nav?.type === "reload" || nav?.type === "back_forward")) {
+      window.scrollTo(0, savedGridScroll(gridView));
+    }
+  }, [status, activeId, gridView, savedGridScroll]);
 
   // A person opened from the grid gets its own history entry, marked so that
   // closing it (from wherever: a click, Back then Forward, a reload) steps
@@ -350,9 +421,9 @@ function ClientLookbook() {
   // A tap straight after closing the picks sheet waits for its step back, or
   // that step would land on the new entry and undo the tap.
   const openPerson = useCallback((id: string) => afterPicksStep(() => {
-    gridScroll.current = window.scrollY;
+    saveGridScroll(window.scrollY);
     window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
-  }), [pathname, afterPicksStep]);
+  }), [pathname, afterPicksStep, saveGridScroll]);
 
   /**
    * Previous / next person: replaces the entry, so one Back returns to the grid.
@@ -370,7 +441,9 @@ function ClientLookbook() {
   }), [pathname]);
 
   // A person opens at the top; closing goes back to where the grid was, with
-  // keyboard focus on that person's card (not back at the top of the page).
+  // keyboard focus on the card of the person you were last on. If you moved
+  // on to people further down (or up), the grid comes back with that card in
+  // the middle of the screen instead, so you carry on from there.
   const lastOpenId = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (activeId) {
@@ -379,10 +452,23 @@ function ClientLookbook() {
     } else if (lastOpenId.current) {
       const id = lastOpenId.current;
       lastOpenId.current = null;
-      window.scrollTo(0, gridScroll.current);
-      document.querySelector<HTMLElement>(`[data-open-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      window.scrollTo(0, savedGridScroll(gridView));
+      const card = document.querySelector<HTMLElement>(`[data-open-id="${CSS.escape(id)}"]`);
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      // Clear of the sticky header and of the Review picks button along the bottom.
+      // Mostly in view already (it's the one you opened from here): leave the grid be.
+      const top = 64;
+      const bottom = window.innerHeight - 88;
+      const inView = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
+      if (inView < rect.height / 2) {
+        const room = bottom - top;
+        const offset = rect.height > room ? rect.top - top : rect.top + rect.height / 2 - (top + room / 2);
+        window.scrollTo(0, Math.max(0, window.scrollY + offset));
+      }
+      card.focus({ preventScroll: true });
     }
-  }, [activeId]);
+  }, [activeId, gridView, savedGridScroll]);
 
   // Where keyboard focus goes once the grid has changed under it (see
   // setPick): a person's heart, or the "Your picks" filter button.
