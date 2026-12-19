@@ -4,7 +4,8 @@ import { normaliseInstagram, normaliseTiktok } from "./validation";
 /*
  * "Check your details" on the Talent Agreement step: a short summary of what
  * the person entered, folded away by default, with Edit on each part that opens
- * that step. Bank numbers only show their last 3 digits.
+ * that step. Bank numbers only show their last 3 digits. The page keeps it open
+ * or folded, so it's still open when the person comes back from an Edit.
  */
 
 const EXPERIENCE: Record<string, string> = {
@@ -44,11 +45,15 @@ export function RegistrationReview({
   form,
   reg,
   portfolioCount,
+  open,
+  onOpenChange,
   onEdit,
 }: {
   form: FormState;
   reg: RegState;
   portfolioCount: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** Opens the step with this name. */
   onEdit: (step: string) => void;
 }) {
@@ -108,7 +113,11 @@ export function RegistrationReview({
   ];
 
   return (
-    <details className="group rounded-xl border border-nice-border">
+    <details
+      open={open}
+      onToggle={(e) => onOpenChange(e.currentTarget.open)}
+      className="group rounded-xl border border-nice-border"
+    >
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium text-nice-black [&::-webkit-details-marker]:hidden">
         Check your details
         <svg
@@ -138,6 +147,7 @@ export function RegistrationReview({
             <button
               type="button"
               onClick={() => onEdit(row.step)}
+              data-edit-step={row.step}
               aria-label={`Edit ${row.title.toLowerCase()}`}
               className="btn btn-ghost btn-sm shrink-0"
             >

@@ -272,6 +272,10 @@ export default function SubmissionForm() {
   const [jobLoading, setJobLoading] = useState(true);
   const [jobError, setJobError] = useState<JobError>("");
   const [step, setStep] = useState(1);
+  // A step opened with Edit from "Check your details" on the agreement step: Back
+  // from it returns to signing, with the details open where they were (y: scroll).
+  const [editing, setEditing] = useState<{ step: number; section: string; y: number } | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // What the Submit button says while sending: uploading (with a count), then saving.
   const [submitPhase, setSubmitPhase] = useState<"" | "starting" | "uploading" | "saving">("");
@@ -1119,12 +1123,27 @@ export default function SubmissionForm() {
     setFieldErrors({});
     setPreviousWorkHint("");
     setRestoredNote(null);
+    setEditing((e) => (e && next < e.step ? null : e));
     setStep(next);
   }, [setPreviousWorkHint, setRestoredNote]);
+
+  // Back on the agreement step from a step opened with Edit: where they were.
+  const reviewReturnRef = useRef<{ section: string; y: number } | null>(null);
 
   useEffect(() => {
     if (shownStepRef.current === step) return;
     shownStepRef.current = step;
+    const back = reviewReturnRef.current;
+    reviewReturnRef.current = null;
+    const edit = back && stepRef.current?.querySelector<HTMLElement>(`[data-edit-step="${back.section}"]`);
+    if (back && edit) {
+      // The details are still open: put the page where it was, with focus on that Edit.
+      window.scrollTo({ top: back.y });
+      edit.focus({ preventScroll: true });
+      const r = edit.getBoundingClientRect();
+      if (r.top < 80 || r.bottom > window.innerHeight) edit.scrollIntoView({ block: "center" });
+      return;
+    }
     window.scrollTo({ top: 0 });
     const heading = stepRef.current?.querySelector<HTMLElement>("h1, h2");
     if (heading) {
@@ -1161,16 +1180,31 @@ export default function SubmissionForm() {
   // Back pops it, we step back one, and put it back if there's still a step to go back to.
   const historyGuardRef = useRef(false);
   const ignorePopRef = useRef(false);
-  const liveRef = useRef({ step, submitting, submitted });
+  const liveRef = useRef({ step, submitting, submitted, editedStep: 0 });
   useEffect(() => {
-    liveRef.current = { step, submitting, submitted };
-  }, [step, submitting, submitted]);
+    liveRef.current = { step, submitting, submitted, editedStep: editing?.step ?? 0 };
+  }, [step, submitting, submitted, editing]);
+  // The latest "Back to signing", for the browser's Back.
+  const backToSigningRef = useRef<() => boolean>(() => false);
 
   // A used registration link shows "You're already registered" first. The form
   // behind it isn't open yet, even if a saved draft put it on a later step, so
   // Back must leave that page straight away.
   const showRegistered = isRegistration && !!job?.registered_at && !submitted && !registerAgain;
   const formIsOpen = !!job && !jobError && !submitted && !showRegistered;
+
+  // The steps share one address, so when Back moves between them the browser would put
+  // back whatever scroll that history entry last had (often partway down another step).
+  // While the form is open each step decides instead: the top, or where the person was.
+  useEffect(() => {
+    if (!formIsOpen) return;
+    const before = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      // Whichever entry is current by now (the board after leaving): as it was.
+      window.history.scrollRestoration = before;
+    };
+  }, [formIsOpen]);
 
   /** Drops the extra history entry (if there is one) without stepping back. */
   const dropHistoryGuard = useCallback(() => {
@@ -1207,6 +1241,15 @@ export default function SubmissionForm() {
         historyGuardRef.current = true;
         return;
       }
+      if (live.editedStep && live.step === live.editedStep) {
+        // Opened with Edit from "Check your details": Back returns to signing. If
+        // something needs fixing first, it stays here (and shows what) with Back still to come.
+        if (!backToSigningRef.current()) {
+          window.history.pushState(formStepState(), "");
+          historyGuardRef.current = true;
+        }
+        return;
+      }
       if (live.step > 1) changeStep(live.step - 1);
     };
     window.addEventListener("popstate", onPopState);
@@ -1234,6 +1277,10 @@ export default function SubmissionForm() {
   }, [jobLoading, formIsOpen, dropHistoryGuard]);
 
   const goBack = () => {
+    if (backIsToSigning) {
+      backToSigning();
+      return;
+    }
     const prev = step - 1;
     changeStep(prev);
     if (prev === 1) dropHistoryGuard();
@@ -1293,25 +1340,34 @@ export default function SubmissionForm() {
 
   // Edit from "Check your details" on the agreement step: open that step, and
   // offer a way straight back to signing instead of Continue through every step.
-  const [returnToSigning, setReturnToSigning] = useState(false);
+  // Back from the step it opened goes there too.
+  const returnToSigning = editing !== null;
+  const backIsToSigning = editing !== null && step === editing.step;
   const editFromReview = (name: string) => {
     const i = steps.indexOf(name);
     if (i < 0) return;
-    setReturnToSigning(true);
+    setEditing({ step: i + 1, section: name, y: window.scrollY });
     changeStep(i + 1);
   };
+  /** Returns false when something needs fixing first (it's shown on its step). */
   const backToSigning = () => {
     const ctx = tidySizes();
     for (let i = step - 1; i < steps.length - 1; i++) {
       const p = stepProblemsWith(steps[i], ctx);
       if (p) {
         if (i + 1 !== step) changeStep(i + 1);
-        return showProblems(p);
+        showProblems(p);
+        return false;
       }
     }
-    setReturnToSigning(false);
+    reviewReturnRef.current = editing && { section: editing.section, y: editing.y };
+    setEditing(null);
     changeStep(TOTAL_STEPS);
+    return true;
   };
+  useEffect(() => {
+    backToSigningRef.current = backToSigning;
+  });
 
   // Continue (button or Enter) checks the step and either moves on or shows
   // what to fix. Submit checks every step first and opens the first one with
@@ -1323,6 +1379,7 @@ export default function SubmissionForm() {
     if (step < TOTAL_STEPS) {
       const p = stepProblemsWith(currentStepName, ctx);
       if (p) return showProblems(p);
+      if (step + 1 === TOTAL_STEPS) setEditing(null);
       changeStep(step + 1);
       return;
     }
@@ -2665,6 +2722,8 @@ export default function SubmissionForm() {
               form={form}
               reg={reg}
               portfolioCount={portfolioFiles.length}
+              open={reviewOpen}
+              onOpenChange={setReviewOpen}
               onEdit={editFromReview}
             />
 
@@ -2805,7 +2864,7 @@ export default function SubmissionForm() {
         <div className="flex gap-3 mt-8">
           {step > 1 && (
             <button type="button" onClick={goBack} className="btn btn-secondary btn-lg px-6">
-              Back
+              {backIsToSigning ? "Back to signing" : "Back"}
             </button>
           )}
 
@@ -2826,7 +2885,7 @@ export default function SubmissionForm() {
             </button>
           )}
         </div>
-        {returnToSigning && isRegistration && currentStepName !== "agreement" && (
+        {returnToSigning && !backIsToSigning && isRegistration && currentStepName !== "agreement" && (
           <button type="button" onClick={backToSigning} className="btn btn-ghost btn-lg mt-3 w-full">
             Back to signing
           </button>
