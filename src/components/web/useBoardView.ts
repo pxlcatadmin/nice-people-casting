@@ -50,8 +50,8 @@ const NEXT_TREE = "__PRIVATE_NEXTJS_INTERNALS_TREE";
 /** id: this entry, for its scroll. pos: how far along this visit's entries it is.
  *  seq: when it was last written. run: this visit (the entries made since arriving). */
 type Entry = { id: string; pos: number; seq: number; run?: string };
-/** What an entry shows: its address, and when it was written. */
-type Known = { s: string; q: number };
+/** What an entry shows: its address, when it was written, and its id (for its scroll). */
+type Known = { s: string; q: number; i?: string };
 type Run = (Known | null)[];
 
 const EMPTY: BoardView = { tab: "live", q: "", attention: false, open: [] };
@@ -128,7 +128,7 @@ function remember(e: Entry, search: string | null, { cut = false } = {}) {
   const runs = readJSON<Record<string, Run>>(RUNS_KEY);
   const list: Run = Array.isArray(runs[e.run]) ? runs[e.run].slice(0, cut ? e.pos + 1 : undefined) : [];
   while (list.length <= e.pos) list.push(null);
-  if (search !== null) list[e.pos] = { s: search, q: e.seq };
+  if (search !== null) list[e.pos] = { s: search, q: e.seq, i: e.id };
   delete runs[e.run];
   runs[e.run] = list;
   writeJSON(RUNS_KEY, runs, 6);
@@ -515,9 +515,9 @@ export function useBoardView(
 
   /**
    * The entries of this visit ahead of the one we're on (`at`), put back as they were:
-   * the question's own step took their place. Forward then still goes where it went.
-   * `keep`: the entry the screen was showing, which keeps its scroll position. Returns
-   * the top one (we're on it now), or null if there were none.
+   * the question's own step took their place. Forward then still goes where it went,
+   * and each keeps its scroll position. `keep`: the entry the screen was showing.
+   * Returns the top one (we're on it now), or null if there were none.
    */
   const restoreAhead = useCallback(
     (at: Entry, keep: Entry | null) => {
@@ -527,7 +527,7 @@ export function useBoardView(
       for (let p = at.pos + 1; list && p < list.length && p <= upTo; p++) {
         const k = list[p];
         if (!k) break;
-        const id = keep && keep.run === at.run && keep.pos === p ? keep.id : newId();
+        const id = keep && keep.run === at.run && keep.pos === p ? keep.id : (k.i ?? newId());
         const e: Entry = { id, pos: p, seq: k.q, run: at.run };
         try {
           putEntry(e, k.s);
@@ -632,8 +632,10 @@ export function useBoardView(
     const save = () => {
       window.clearTimeout(timer);
       timer = undefined;
-      // Not while the board is still loading: that's the top of an empty page.
-      if (lastY !== null && entryRef.current && readyRef.current && pendingScroll.current === null) {
+      // Not while the board is still loading: that's the top of an empty page. Nor while a
+      // Back is held or our quiet step is on its way: the screen isn't showing that entry.
+      const away = held.current !== null || stepping.current !== null;
+      if (lastY !== null && entryRef.current && readyRef.current && pendingScroll.current === null && !away) {
         saveScroll(entryRef.current.id, lastY);
       }
       lastY = null;
@@ -666,8 +668,9 @@ export function useBoardView(
     const onPop = () => {
       const from = entryRef.current;
       // Where we were on the entry we just left (scroll restoration is ours, so it hasn't moved).
-      // Not while a Back is held: the screen isn't showing that entry.
-      if (from && readyRef.current && !held.current) saveScroll(from.id, window.scrollY);
+      // Not while a Back is held, or on our own quiet step: the screen isn't showing that entry
+      // (after a question, it's the top one of the entries just put back, with its own place).
+      if (from && readyRef.current && !held.current && stepping.current === null) saveScroll(from.id, window.scrollY);
       if (window.location.pathname !== PATH) {
         // Leaving the board: Next takes it from here.
         leftByTraverse.current = true;
