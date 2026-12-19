@@ -781,17 +781,33 @@ export default function WebsitePage() {
   });
   /**
    * Back would close someone with details typed but not saved (or leave the board): ask.
-   * Discard and the Back goes ahead; Keep editing and you stay where you are.
+   * Discard and the Back goes ahead; Keep editing and you stay where you are. A second
+   * Back pressed straight after the first leaves the question up.
    */
   const askingBack = useRef(false);
   const askBack = (slugs: string[]) => {
     if (askingBack.current) return;
     askingBack.current = true;
-    void discardEdits(slugs).then((ok) => {
-      askingBack.current = false;
-      if (ok) finishBack();
-      else keepView();
-    });
+    const at = Date.now();
+    // A click (Keep editing) or Escape answers it; Back closes it with neither.
+    let answered = false;
+    const note = (e: Event) => {
+      if (e.type === "click" || (e as KeyboardEvent).key === "Escape") answered = true;
+    };
+    document.addEventListener("click", note, true);
+    document.addEventListener("keydown", note, true);
+    const ask = () =>
+      void discardEdits(slugs).then((ok) => {
+        // Closed by a Back within a moment of asking: a second Back right behind the first,
+        // not an answer. Still asking.
+        if (!ok && !answered && Date.now() - at < 600 && window.location.pathname === "/admin/website") return ask();
+        document.removeEventListener("click", note, true);
+        document.removeEventListener("keydown", note, true);
+        askingBack.current = false;
+        if (ok) finishBack();
+        else keepView();
+      });
+    ask();
   };
   useEffect(() => {
     askBackRef.current = askBack;

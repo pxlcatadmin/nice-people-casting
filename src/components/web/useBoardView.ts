@@ -271,6 +271,8 @@ export function useBoardView(
   /** Views shown by Back and Forward so far, to tell whether an answer is still about the same Back. */
   const moves = useRef(0);
   const askedAt = useRef(-1);
+  /** Asking about a Back now (until finishBack or keepView). */
+  const asking = useRef(false);
   /** The unsaved-details step is taken off for a moment, to come back on top of a new entry. */
   const [paused, setPaused] = useState(false);
   const searchTimer = useRef<number | undefined>(undefined);
@@ -313,7 +315,27 @@ export function useBoardView(
   });
   const askFirst = useCallback((slugs: string[]) => {
     askedAt.current = moves.current;
+    asking.current = true;
     askRef.current?.(slugs);
+  }, []);
+  // While it asks, a Back or Forward that would leave the board waits (a second Back that
+  // Chrome lines up behind the first lands one entry further down than it, and a long
+  // press on Back can go anywhere). Where the browser lets a page stop it, that is.
+  useEffect(() => {
+    type NavigateEvent = Event & { navigationType?: string; destination?: { url: string } };
+    const nav = (window as unknown as { navigation?: EventTarget }).navigation;
+    if (!nav) return;
+    const onNavigate = (ev: Event) => {
+      const e = ev as NavigateEvent;
+      if (!asking.current || e.navigationType !== "traverse" || !e.cancelable || !e.destination) return;
+      try {
+        if (new URL(e.destination.url).pathname !== PATH) e.preventDefault();
+      } catch {
+        /* let it go */
+      }
+    };
+    nav.addEventListener("navigate", onNavigate);
+    return () => nav.removeEventListener("navigate", onNavigate);
   }, []);
   useOverlayHistory(guarded.length > 0, () => askFirst(guardedRef.current));
   // Back on after a moment, so the step goes on top of the entry that took its place.
@@ -525,6 +547,7 @@ export function useBoardView(
   const finishBack = useCallback(() => {
     const h = held.current;
     held.current = null;
+    asking.current = false;
     if (askedAt.current !== moves.current || window.location.pathname !== PATH) return;
     if (!h) {
       window.history.back();
@@ -547,6 +570,7 @@ export function useBoardView(
   const keepView = useCallback(() => {
     const h = held.current;
     held.current = null;
+    asking.current = false;
     if (!h || askedAt.current !== moves.current || window.location.pathname !== PATH) return;
     const at = readEntry() ?? h.entry;
     const from = h.from && h.from.run === at.run && h.from.pos !== at.pos ? h.from : null;
