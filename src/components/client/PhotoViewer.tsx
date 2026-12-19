@@ -2,12 +2,16 @@
 
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { useOverlayHistory } from "@/components/ui/overlayHistory";
+import { useEscapeLayer } from "@/components/ui/overlays";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "./icons";
 
 /**
- * Full-screen photo viewer. Arrows or swipe move between photos, Escape or X
- * closes. Pinch-zoom is the phone's own; a swipe made while zoomed in (or with
- * two fingers) pans instead of changing photo.
+ * Full-screen photo viewer. Arrows or swipe move between photos. X, Escape,
+ * a tap on the black around the photo, swiping down on a phone, or Back
+ * (swiping back, Android's Back) close it, and only it: the person stays.
+ * Pinch-zoom is the phone's own; a swipe made while zoomed in (or with two
+ * fingers) pans instead of changing photo.
  */
 export function PhotoViewer({
   photos,
@@ -28,10 +32,14 @@ export function PhotoViewer({
   const count = photos.length;
 
   // Latest values for the key listener.
-  const latest = useRef({ index, count, onIndex, onClose });
+  const latest = useRef({ index, count, onIndex });
   useEffect(() => {
-    latest.current = { index, count, onIndex, onClose };
+    latest.current = { index, count, onIndex };
   });
+
+  // Its own history entry (Back closes just this), and Escape in turn with any dialogs.
+  useOverlayHistory(true, onClose);
+  useEscapeLayer(true, onClose, () => panelRef.current);
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -41,12 +49,8 @@ export function PhotoViewer({
     closeRef.current?.focus({ preventScroll: true });
 
     function onKeyDown(e: KeyboardEvent) {
-      const { index: i, count: n, onIndex: go, onClose: close } = latest.current;
-      if (e.key === "Escape") {
-        // preventDefault so the person view under it doesn't also close.
-        e.preventDefault();
-        close();
-      } else if (e.key === "ArrowLeft") {
+      const { index: i, count: n, onIndex: go } = latest.current;
+      if (e.key === "ArrowLeft") {
         e.preventDefault();
         if (i > 0) go(i - 1);
       } else if (e.key === "ArrowRight") {
@@ -84,6 +88,10 @@ export function PhotoViewer({
       aria-modal="true"
       aria-label={`${name}, photos`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black motion-safe:animate-[fadeImage_150ms_ease-out]"
+      // A tap or click on the black around the photo closes it (not on the photo or a button).
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       onTouchStart={(e) => {
         touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, multi: e.touches.length > 1 };
       }}

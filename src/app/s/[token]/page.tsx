@@ -7,6 +7,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { usePageTitle } from "@/components/ui/usePageTitle";
 import { useToast } from "@/components/ui/UIProvider";
 import { useToastOffset } from "@/components/ui/useToastOffset";
+import { afterOverlaysClosed } from "@/components/ui/overlayHistory";
 import { useShortlistWrites, type WriteResult } from "@/components/client/useShortlistWrites";
 import { useNoteDrafts } from "@/components/client/useNoteDrafts";
 import { type ShortlistPerson, type ShareData } from "@/components/client/types";
@@ -353,16 +354,20 @@ function ClientLookbook() {
     window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
   }), [pathname, afterPicksStep]);
 
-  /** Previous / next person: replaces the entry, so one Back returns to the grid. */
-  const showPerson = useCallback((id: string) => {
+  /**
+   * Previous / next person: replaces the entry, so one Back returns to the grid.
+   * Like Back and Review picks below, it waits for a full-screen photo that just
+   * closed to step back off its history entry, or that step would undo it.
+   */
+  const showPerson = useCallback((id: string) => afterOverlaysClosed(() => {
     const fromGrid = Boolean(window.history.state?.[PERSON_ENTRY]);
     window.history.replaceState({ [PERSON_ENTRY]: fromGrid }, "", `${pathname}?p=${encodeURIComponent(id)}`);
-  }, [pathname]);
+  }), [pathname]);
 
-  const closePerson = useCallback(() => {
+  const closePerson = useCallback(() => afterOverlaysClosed(() => {
     if (window.history.state?.[PERSON_ENTRY]) window.history.back();
     else window.history.replaceState(null, "", pathname);
-  }, [pathname]);
+  }), [pathname]);
 
   // A person opens at the top; closing goes back to where the grid was, with
   // keyboard focus on that person's card (not back at the top of the page).
@@ -414,12 +419,12 @@ function ClientLookbook() {
     setPicksOpen(true);
   }, [everyone]);
   /** The picks sheet gets its own history entry, so Back or swiping back closes it first. */
-  const openPicks = useCallback(() => afterPicksStep(() => {
+  const openPicks = useCallback(() => afterPicksStep(() => afterOverlaysClosed(() => {
     showPicks();
     if (!window.history.state?.[PICKS_ENTRY]) {
       window.history.pushState({ [PERSON_ENTRY]: Boolean(window.history.state?.[PERSON_ENTRY]), [PICKS_ENTRY]: true }, "");
     }
-  }), [showPicks, afterPicksStep]);
+  })), [showPicks, afterPicksStep]);
   /** X, Escape, a tap outside, Done...: `then` runs once its history entry is gone too. */
   const closePicks = useCallback((then?: () => void) => {
     // Closing removes the note fields without a blur: save what was typed.
