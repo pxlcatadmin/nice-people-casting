@@ -56,9 +56,10 @@ type GridView = "all" | "picks";
 
 /**
  * For this tab (sessionStorage survives a reload): where the grid was
- * scrolled to, per view, and the person open when the page was left.
+ * scrolled to, per view, the person open when the page was left, and
+ * whether the brief was open.
  */
-type TabMemory = Partial<Record<GridView, number>> & { last?: string };
+type TabMemory = Partial<Record<GridView, number>> & { last?: string; brief?: boolean };
 const memoryKey = (token: string) => `np-shortlist-place:${token}`;
 function readTabMemory(token: string): TabMemory {
   try {
@@ -412,6 +413,9 @@ function ClientLookbook() {
   }, [token]);
   const recall = useCallback(() => (tabMemory.current ??= readTabMemory(token)), [token]);
   const saveGridScroll = useCallback((y: number) => remember({ [gridViewRef.current]: Math.round(y) }), [remember]);
+
+  // The brief stays open (or closed) as it was left, back from a person or after a reload.
+  const [briefOpen, setBriefOpen] = useState(() => typeof window !== "undefined" && recall().brief === true);
   useEffect(() => {
     if (activeId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -954,7 +958,15 @@ function ClientLookbook() {
             )}
           </p>
           {data.job.description?.trim() && (
-            <details className="group mt-1 max-w-xl text-sm">
+            <details
+              open={briefOpen}
+              onToggle={(e) => {
+                const open = e.currentTarget.open;
+                setBriefOpen(open);
+                remember({ brief: open });
+              }}
+              className="group mt-1 max-w-xl text-sm"
+            >
               <summary className="-ml-1 inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-md px-1 font-medium text-nice-black [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon className="size-4 text-neutral-500 transition-transform group-open:rotate-90" />
                 Brief
