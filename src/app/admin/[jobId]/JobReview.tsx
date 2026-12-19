@@ -1204,6 +1204,11 @@ function JobReview() {
         return;
       }
       if (shouldIgnoreHotkey(e)) return;
+      if (e.key === "Escape" && viewMode === "slideshow" && selected.size === 0) {
+        e.preventDefault();
+        backToList();
+        return;
+      }
       if (e.key === "/") {
         e.preventDefault();
         searchRef.current?.focus();

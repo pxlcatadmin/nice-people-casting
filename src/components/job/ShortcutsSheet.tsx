@@ -9,6 +9,7 @@ const GROUPS: { title: string; rows: [keys: string[][], what: string][] }[] = [
       [[["←"], ["→"]], "Previous / next person"],
       [[["J"], ["K"]], "Next / previous person"],
       [[["Home"], ["End"]], "First / last person"],
+      [[["Esc"]], "Back to Grid or Table"],
       [[["Shift", "←"], ["Shift", "→"]], "Previous / next photo"],
       [[["S"]], "Shortlist"],
       [[["B"]], "Book"],
