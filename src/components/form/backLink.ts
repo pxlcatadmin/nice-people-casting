@@ -124,6 +124,21 @@ export function noteBoardExit(from: string, to: string) {
   }
 }
 
+// When the form last sent the person back to a board. The board comes back straight away,
+// so the second tap of a double tap on "Back to castings" would land on whatever casting
+// is now under the finger: the board lets that tap go (see BoardExitMark).
+let boardReturnAt = -Infinity;
+
+/** The casting, as it heads back to a board. */
+export function noteBoardReturn() {
+  boardReturnAt = performance.now();
+}
+
+/** The board: whether a tap now is most likely the rest of a double tap from the casting. */
+export function justReturnedToBoard() {
+  return performance.now() - boardReturnAt < 600;
+}
+
 /** The casting, when it opens: marks its entry if it was opened by a tap on the board. */
 export function markArrival() {
   if (typeof window === "undefined" || navigationApi()) return;

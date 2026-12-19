@@ -15,7 +15,7 @@ import { usePageTitle } from "@/components/ui/usePageTitle";
 import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { FormHeader } from "@/components/form/FormHeader";
-import { FROM_BOARD, markArrival, resolveBackLink, stepsBackTo, type BackLink } from "@/components/form/backLink";
+import { FROM_BOARD, markArrival, noteBoardReturn, resolveBackLink, stepsBackTo, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
@@ -1138,6 +1138,7 @@ export default function SubmissionForm() {
   const leaveTo = (href: string) => {
     if (steppingBackRef.current) return;
     leavingRef.current = true;
+    if (href.startsWith("/castings")) noteBoardReturn();
     const steps = stepsBackTo(href);
     if (steps) {
       steppingBackRef.current = true;
@@ -1160,7 +1161,10 @@ export default function SubmissionForm() {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const href = e.currentTarget.getAttribute("href") || "/castings";
     const ask = !submitted && (submitting || photosAdded);
-    if (!ask && !stepsBackTo(href)) return;
+    if (!ask && !stepsBackTo(href)) {
+      if (href.startsWith("/castings")) noteBoardReturn();
+      return;
+    }
     e.preventDefault();
     if (ask) {
       const ok = await confirm(
