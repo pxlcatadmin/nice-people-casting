@@ -5,7 +5,6 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { Menu } from "@/components/ui/Menu";
 import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
@@ -13,6 +12,7 @@ import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { afterOverlaysClosed } from "@/components/ui/overlayHistory";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { CastingCard } from "./CastingCard";
+import { ListMenu } from "./ListMenu";
 import { LoginForm } from "./LoginForm";
 import { DeleteCastingModal } from "./DeleteCastingModal";
 import { EditCastingModal, NewCastingModal, draftFrom, emptyDraft, isDraftDirty, type CastingDraft } from "./CastingFormModal";
@@ -730,7 +730,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
               />
             </div>
             <div className="shrink-0 md:order-last md:ml-auto">
-              <Menu
+              <ListMenu
                 label="Sort castings"
                 items={SORTS.map((key) => ({
                   label: SORT_LABELS[key],

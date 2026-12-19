@@ -3,8 +3,9 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { IconButton } from "@/components/ui/IconButton";
-import { Menu, type MenuItem, type MenuTriggerProps } from "@/components/ui/Menu";
+import type { MenuItem, MenuTriggerProps } from "@/components/ui/Menu";
 import { mergeConfig } from "./assetConfig";
+import { ListMenu } from "./ListMenu";
 import { formatDate, isPastDate, plural, submissionCount, type ListJob } from "./types";
 
 export function DotsIcon() {
@@ -244,7 +245,7 @@ export function CastingCard({
           {copied ? <CheckIcon className="text-green-700" /> : <LinkIcon />}
           <span className="max-[379px]:sr-only">{copied ? "Copied" : "Copy link"}</span>
         </button>
-        <Menu
+        <ListMenu
           align="start"
           label={`${isReg ? "Signing" : "Applications"} for ${job.title}`}
           items={[
@@ -262,7 +263,7 @@ export function CastingCard({
           )}
         />
         {!isReg && (
-          <Menu
+          <ListMenu
             align="start"
             label={`Who can see ${job.title}`}
             items={[
@@ -291,7 +292,7 @@ export function CastingCard({
       </div>
 
       <div className="[grid-area:menu] relative z-10 -mr-1.5 -mt-1 self-start sm:-mt-0.5">
-        <Menu
+        <ListMenu
           label={`Actions for ${job.title}`}
           items={menuItems}
           trigger={(props) => (
