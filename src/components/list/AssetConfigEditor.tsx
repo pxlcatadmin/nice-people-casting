@@ -361,11 +361,6 @@ export function AssetConfigEditor({
             <Switch strong checked={experience.enabled} onChange={(enabled) => onChange({ ...config, experience: { enabled } })}>
               Experience
             </Switch>
-            {experience.enabled && (
-              <Detail>
-                <p className="hint">Applicants say how much experience they have and can add a note.</p>
-              </Detail>
-            )}
           </Section>
         </div>
       </div>
