@@ -976,9 +976,9 @@ function ClientLookbook() {
           <p className="mt-3 max-w-xl text-sm text-neutral-600">
             {data.allow_selections ? (
               <>
-                Tap the <HeartIcon filled className="inline-block size-3.5 -mt-0.5 text-red-400" />
-                <span className="sr-only">heart</span> on anyone you like and add a note if you want. Your
-                picks save automatically and we can see them.
+                Tap <HeartIcon filled className="inline-block size-3.5 -mt-0.5 text-red-400" />
+                <span className="sr-only">the heart</span> on anyone you like. Your picks save automatically and
+                we can see them.
               </>
             ) : (
               "This shortlist is view only."

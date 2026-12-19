@@ -58,7 +58,6 @@ export function PicksSheet({
       // The page gives the sheet its own history entry (see openPicks in s/[token]/page.tsx).
       history={false}
       title={`Your picks (${pickedCount})`}
-      description="Your picks save automatically and we can see them."
       footer={
         <>
           {!onlyPicks && pickedCount > 0 && (
@@ -79,7 +78,7 @@ export function PicksSheet({
     >
       {people.length === 0 ? (
         <p className="py-6 text-center text-sm text-neutral-500">
-          No picks yet. Tap the heart on anyone you like.
+          No picks yet.
         </p>
       ) : (
         <ul className="-mx-5 divide-y divide-nice-border border-y border-nice-border sm:-mx-6">

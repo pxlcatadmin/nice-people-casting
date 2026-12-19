@@ -136,7 +136,7 @@ export function PersonView({
           <button
             type="button"
             onClick={onBack}
-            title="Back to everyone (Esc)"
+            title="Back (Esc)"
             className="inline-flex h-11 items-center gap-1 rounded-full px-3 text-sm text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-nice-black"
           >
             <ChevronLeftIcon className="size-4" />
@@ -236,7 +236,7 @@ export function PersonView({
                   type="button"
                   onClick={onTogglePick}
                   aria-pressed={person.selected}
-                  title={person.selected ? "Remove from your picks (S)" : "Add to your picks (S)"}
+                  title={person.selected ? "Unselect (S)" : "Select (S)"}
                   className={`btn btn-lg ${selectClass} hidden w-full md:inline-flex`}
                 >
                   {heart}
