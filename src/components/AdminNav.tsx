@@ -93,6 +93,8 @@ export function AdminLink({
 
 export function AdminNav({ current }: { current: string }) {
   const pathname = usePathname();
+  // With a tab's back arrow showing, "soon" needs a little more room to fit.
+  const backArrow = ADMIN_SECTIONS.some((s) => s.href === current && pathname !== s.href);
   return (
     <nav aria-label="Admin sections" className="flex items-center gap-0.5 min-[380px]:gap-1 text-[13px]">
       {ADMIN_SECTIONS.map((s) => {
@@ -107,8 +109,8 @@ export function AdminNav({ current }: { current: string }) {
             aria-current={active ? "page" : undefined}
             // The ::before strip makes the tap target 44px tall on phones (32px on
             // desktop) without making the tab itself look any bigger. Under 380px wide
-            // (small phones) the tabs are a little tighter, and under 390px "soon" is
-            // left off, so they fit next to the logo.
+            // (small phones) the tabs are a little tighter and "soon" is left off (under
+            // 390px with the back arrow), so they fit next to the logo.
             className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 min-[380px]:px-2.5 py-1 leading-5 rounded-md transition-colors before:absolute before:inset-x-0 before:-inset-y-2 sm:before:-inset-y-0.5 ${
               active
                 ? "bg-neutral-100 text-neutral-900 font-medium"
@@ -118,7 +120,7 @@ export function AdminNav({ current }: { current: string }) {
             {inside && <ChevronLeftIcon className="-ml-1 -mr-0.5 hidden size-3.5 shrink-0 min-[340px]:block sm:hidden" />}
             {s.label}
             {"soon" in s && s.soon && (
-              <span className="hidden min-[390px]:inline text-[10px] font-medium uppercase tracking-wide text-neutral-400">
+              <span className={`hidden ${backArrow ? "min-[390px]:inline" : "min-[380px]:inline"} text-[10px] font-medium uppercase tracking-wide text-neutral-400`}>
                 soon
               </span>
             )}
