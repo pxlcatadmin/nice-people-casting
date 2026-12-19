@@ -417,6 +417,22 @@ function JobReview() {
     const top = el.getBoundingClientRect().top + window.scrollY - 56;
     if (window.scrollY > top) window.scrollTo({ top });
   }, [currentId, isDesktop]);
+  // Opening the slideshow on a phone (the page, or a person from Grid or Table):
+  // the casting's title and filters scroll up out of the way, so the name and the
+  // whole photo fit between the top bar and the buttons at the bottom. They're
+  // just above when you scroll up.
+  const openedSlideshow = useRef(false);
+  useLayoutEffect(() => {
+    if (viewMode !== "slideshow") {
+      openedSlideshow.current = false;
+      return;
+    }
+    if (loadState !== "ready" || openedSlideshow.current || !current) return;
+    openedSlideshow.current = true;
+    const el = slideshowRef.current;
+    if (!el || window.matchMedia("(min-width: 1024px)").matches) return;
+    window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 56) });
+  }, [viewMode, loadState, current]);
 
   const goToIndex = useCallback(
     (index: number) => {

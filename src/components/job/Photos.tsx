@@ -130,12 +130,12 @@ export function PhotoViewer({
   const arrow =
     "absolute top-1/2 -translate-y-1/2 flex size-10 items-center justify-center rounded-full bg-black/40 text-white transition-opacity hover:bg-black/60 disabled:pointer-events-none disabled:opacity-0";
   const personArrow =
-    "absolute top-1/2 -translate-y-1/2 flex h-10 items-center gap-1 rounded-full bg-black/40 text-sm font-medium whitespace-nowrap text-white hover:bg-black/60";
+    "absolute top-1/2 -translate-y-1/2 flex h-10 items-center gap-1 rounded-full bg-black/40 text-sm font-medium whitespace-nowrap text-white hover:bg-black/60 max-lg:h-8 max-lg:text-xs";
   return (
     <div
       data-viewer=""
       aria-busy={pending || undefined}
-      className="group relative aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray lg:aspect-auto lg:min-h-0 lg:flex-1"
+      className="group relative aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray max-lg:max-h-[max(16rem,calc(100svh-15rem))] lg:aspect-auto lg:min-h-0 lg:flex-1"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
