@@ -1998,6 +1998,7 @@ export default function SubmissionForm() {
         title="You're already registered"
         message={`You signed your agreement with us on ${signedOn}. There's nothing more to do.`}
         logoHref="https://nicepeople.au"
+        onLogoClick={guardLeave}
         primary={{ label: "Visit nicepeople.au", href: "https://nicepeople.au" }}
         secondary={{ label: "Register again", onClick: openRegisterAgain }}
       >
@@ -2037,6 +2038,7 @@ export default function SubmissionForm() {
           </>
         }
         logoHref={moreHref}
+        onLogoClick={guardLeave}
         primary={{
           label: "See other castings",
           href: moreHref,

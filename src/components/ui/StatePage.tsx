@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 export type StateAction = {
   label: string;
@@ -21,6 +21,7 @@ export function StatePage({
   title,
   message,
   logoHref = "/castings",
+  onLogoClick,
   primary,
   secondary,
   children,
@@ -29,6 +30,9 @@ export function StatePage({
   message?: ReactNode;
   /** Where the logo goes. null leaves it unlinked (e.g. a client's shortlist). */
   logoHref?: string | null;
+  /** Runs before the logo's link is followed; it can call preventDefault and go there
+   *  its own way (the application form steps back to the board it came from). */
+  onLogoClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
   primary?: StateAction;
   secondary?: StateAction;
   /** Anything extra under the actions, e.g. a small Instagram link. */
@@ -45,7 +49,7 @@ export function StatePage({
       className="flex min-h-dvh flex-col items-center justify-center bg-white px-6 py-16 text-center"
     >
       {logoHref ? (
-        <Link href={logoHref} aria-label="Nice People home" className="rounded-md">
+        <Link href={logoHref} aria-label="Nice People home" className="rounded-md" onClick={onLogoClick}>
           {logo}
         </Link>
       ) : (
