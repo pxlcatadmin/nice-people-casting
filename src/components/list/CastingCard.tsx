@@ -121,14 +121,8 @@ export function CastingCard({
 
   // Registrations are signed, not applied for, so they're worded that way.
   const words = isReg
-    ? { close: "Close signing", reopen: "Reopen signing", openHint: "Can be signed", closedHint: "Can't be signed", what: "can be signed" }
-    : {
-        close: "Close applications",
-        reopen: "Reopen applications",
-        openHint: "Taking applications",
-        closedHint: "Not taking any",
-        what: "takes applications",
-      };
+    ? { close: "Close signing", reopen: "Reopen signing", what: "can be signed" }
+    : { close: "Close applications", reopen: "Reopen applications", what: "takes applications" };
 
   const menuItems: MenuItem[] = [
     { label: "Edit", onSelect: onEdit },
@@ -258,8 +252,8 @@ export function CastingCard({
           align="start"
           label={`${isReg ? "Signing" : "Applications"} for ${job.title}`}
           items={[
-            { label: "Open", checked: open, hint: words.openHint, onSelect: () => !open && onSetStatus("open") },
-            { label: "Closed", checked: !open, hint: words.closedHint, onSelect: () => open && onSetStatus("closed") },
+            { label: "Open", checked: open, onSelect: () => !open && onSetStatus("open") },
+            { label: "Closed", checked: !open, onSelect: () => open && onSetStatus("closed") },
           ]}
           trigger={(props) => (
             <SettingButton
@@ -279,13 +273,11 @@ export function CastingCard({
               {
                 label: "Public",
                 checked: visibility === "public",
-                hint: "On /castings",
                 onSelect: () => visibility !== "public" && onSetVisibility("public"),
               },
               {
                 label: "Private",
                 checked: visibility === "private",
-                hint: "Link only",
                 onSelect: () => visibility !== "private" && onSetVisibility("private"),
               },
             ]}
