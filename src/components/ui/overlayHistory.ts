@@ -22,6 +22,10 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * useOverlayHistory(open, requestClose). Code that closes one and then changes the
  * address (router.push, history.replaceState) waits with afterOverlaysClosed(fn),
  * or its change would land on the entry that is about to be stepped off.
+ *
+ * None of these steps moves the page: the page's own entry doesn't restore its scroll
+ * until a step down onto it has landed (Safari would otherwise put the page back where
+ * it was when the dialog opened).
  */
 
 const KEY = "npOverlay";
@@ -68,6 +72,9 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
   let baseHref = window.location.href;
   /** The page entry's own scroll restoration, while ours are "manual". */
   let pageRestoration: ScrollRestoration = "auto";
+  /** The page's setting, waiting to go back on its entry just after a step down onto it. */
+  let restoreLater: ScrollRestoration | null = null;
+  let restoreTimer: ReturnType<typeof setTimeout> | undefined;
   /** Steps we took ourselves and are waiting for. swallow: keep it from the page.
    *  sr: put this scroll restoration back on the entry it lands on (the page's own).
    *  href: the address to keep there (the page may have changed it while a dialog was open). */
@@ -99,8 +106,26 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
 
   /** Before the first entry: the page's own entry stops restoring scroll for now. */
   function holdPageScroll() {
-    pageRestoration = window.history.scrollRestoration;
+    // Still waiting to be put back from the last time: that's the page's own setting.
+    pageRestoration = restoreLater ?? window.history.scrollRestoration;
+    restoreLater = null;
+    clearTimeout(restoreTimer);
     window.history.scrollRestoration = "manual";
+  }
+
+  /** The page's own scroll restoration, put back on its entry once a step down onto it has landed. */
+  function putBackPageScroll(sr: ScrollRestoration) {
+    // Not straight away: set while Back or a step lands, Safari still restores the
+    // scroll the page had when the menu or dialog opened (a menu closed by scrolling
+    // would jump the page back). A moment later it only applies to the next visit.
+    restoreLater = sr;
+    clearTimeout(restoreTimer);
+    restoreTimer = setTimeout(() => {
+      const put = restoreLater;
+      restoreLater = null;
+      // On an entry that isn't ours: the page's own (or one it went on to, which took "manual" from it).
+      if (put && !readMarker()) window.history.scrollRestoration = put;
+    }, 0);
   }
 
   function go(delta: number, swallow: boolean, sr?: ScrollRestoration, href?: string) {
@@ -202,7 +227,7 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
     const step = expected.shift();
     if (step) {
       if (step.swallow) e.stopImmediatePropagation();
-      if (step.sr) window.history.scrollRestoration = step.sr;
+      if (step.sr) putBackPageScroll(step.sr);
       if (step.href && step.href !== window.location.href) {
         // The page changed its address while the dialog was open (the job page moving to
         // the next person): keep that address. With Next's own state, so Next leaves it be.
@@ -299,6 +324,8 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
       window.removeEventListener("popstate", onPopState, true);
       nav?.removeEventListener("currententrychange", onEntryChange);
       clearTimeout(giveUpTimer);
+      clearTimeout(restoreTimer);
+      if (restoreLater && !readMarker()) window.history.scrollRestoration = restoreLater;
       for (const fn of waiting.splice(0)) fn();
     },
   };
