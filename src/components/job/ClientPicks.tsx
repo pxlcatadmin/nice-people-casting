@@ -30,7 +30,7 @@ export function PickBadge({ picks, compact = false, className = "" }: { picks?: 
       <span aria-hidden="true" className={earlier ? "text-neutral-400" : "text-red-500"}>
         ♥
       </span>
-      {compact ? <span className="sr-only">{label}</span> : label}
+      {compact ? <span className="sr-only">{label}</span> : <span className="min-w-0 truncate">{label}</span>}
     </span>
   );
 }

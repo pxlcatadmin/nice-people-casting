@@ -1440,34 +1440,44 @@ function JobReview() {
               </div>
               {current && (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* On desktop the name and the line under it are one line each
+                      (the full text on hover), so the buttons below them stay in
+                      the same place from person to person. */}
+                  <div className="flex items-center gap-2 max-lg:flex-wrap">
                     {isNewSinceVisit(current) && <NewDot />}
-                    <h2 className="text-xl font-semibold">
+                    <h2 className="min-w-0 text-xl font-semibold lg:truncate" title={fullName(current)}>
                       {current.first_name} {current.last_name}
                     </h2>
-                    <StatusBadge status={current.status} />
-                    <PickBadge picks={picksBySubmission.get(current.id)} />
+                    <StatusBadge status={current.status} className="shrink-0" />
                   </div>
-                  {/* "@handle", the same as Grid and Table, whether they typed
-                      @name, name or a whole instagram.com link. Anything that
-                      isn't a handle is shown as typed, without a link. */}
-                  {(() => {
-                    const handle = instagramHandle(current.instagram);
-                    if (handle) {
-                      return (
-                        <a
-                          href={`https://instagram.com/${handle}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1 inline-block text-sm text-neutral-500 hover:text-nice-black"
-                        >
-                          @{handle}
-                        </a>
-                      );
-                    }
-                    const raw = current.instagram?.trim();
-                    return raw ? <p className="mt-1 break-words text-sm text-neutral-500">{raw}</p> : null;
-                  })()}
+                  <div className="mt-1 flex items-center gap-2 text-sm text-neutral-500 max-lg:flex-wrap max-lg:empty:hidden lg:h-5">
+                    {/* "@handle", the same as Grid and Table, whether they typed
+                        @name, name or a whole instagram.com link. Anything that
+                        isn't a handle is shown as typed, without a link. */}
+                    {(() => {
+                      const handle = instagramHandle(current.instagram);
+                      if (handle) {
+                        return (
+                          <a
+                            href={`https://instagram.com/${handle}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`@${handle}`}
+                            className="min-w-0 hover:text-nice-black lg:truncate"
+                          >
+                            @{handle}
+                          </a>
+                        );
+                      }
+                      const raw = current.instagram?.trim();
+                      return raw ? (
+                        <p className="min-w-0 break-words lg:truncate" title={raw}>
+                          {raw}
+                        </p>
+                      ) : null;
+                    })()}
+                    <PickBadge picks={picksBySubmission.get(current.id)} className="min-w-0 max-w-full shrink-0 lg:shrink" />
+                  </div>
                 </>
               )}
             </div>
@@ -1553,27 +1563,10 @@ function JobReview() {
             >
               {current && (
                 <>
-                  {(() => {
-                    const role = parseRoleFromNotes(current.admin_notes);
-                    if (!role) return null;
-                    const theme = roleTheme(role);
-                    return (
-                      <div className={`mb-1 rounded-xl px-4 py-3 ${theme.bg}`}>
-                        <div className="flex items-center gap-2">
-                          <span aria-hidden="true" className={`size-2 rounded-full ${theme.dot}`} />
-                          <span className={`text-xs font-medium ${theme.text} opacity-70`}>Casting for</span>
-                        </div>
-                        <p className={`mt-0.5 text-lg font-semibold ${theme.text}`}>{role}</p>
-                      </div>
-                    );
-                  })()}
-                  <PickNotes picks={picksBySubmission.get(current.id)} />
-                  {job?.type === "registration" && current.registration_data && (
-                    <RegistrationSummary s={current} />
-                  )}
-
-                  {/* Status. On phones Shortlist lives in the bar at the bottom. */}
-                  <div className="mt-3 first:mt-0">
+                  {/* Status first, then Notes, so both stay put from person to
+                      person; anything some people have and others don't comes
+                      after them. On phones Shortlist lives in the bar at the bottom. */}
+                  <div>
                     <div className="max-lg:hidden">
                       <ShortlistButton
                         status={current.status}
@@ -1599,6 +1592,25 @@ function JobReview() {
                       onBackgroundFail={onNotesBackgroundFail}
                     />
                   </div>
+
+                  {(() => {
+                    const role = parseRoleFromNotes(current.admin_notes);
+                    if (!role) return null;
+                    const theme = roleTheme(role);
+                    return (
+                      <div className={`mt-4 rounded-xl px-4 py-3 ${theme.bg}`}>
+                        <div className="flex items-center gap-2">
+                          <span aria-hidden="true" className={`size-2 rounded-full ${theme.dot}`} />
+                          <span className={`text-xs font-medium ${theme.text} opacity-70`}>Casting for</span>
+                        </div>
+                        <p className={`mt-0.5 text-lg font-semibold ${theme.text}`}>{role}</p>
+                      </div>
+                    );
+                  })()}
+                  <PickNotes picks={picksBySubmission.get(current.id)} />
+                  {job?.type === "registration" && current.registration_data && (
+                    <RegistrationSummary s={current} />
+                  )}
 
                   <div className="mt-4">
                     <SubmissionDetails key={`details-${current.id}`} s={current} />
