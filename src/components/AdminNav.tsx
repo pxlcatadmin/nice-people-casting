@@ -100,10 +100,10 @@ export function AdminNav({ current }: { current: string }) {
             key={s.href}
             href={s.href}
             aria-current={active ? "page" : undefined}
-            // The ::before strip makes the tap target 40px tall on phones (32px on
+            // The ::before strip makes the tap target 44px tall on phones (32px on
             // desktop) without making the tab itself look any bigger. Under 380px wide
             // (small phones) the tabs are a little tighter so they fit next to the logo.
-            className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 min-[380px]:px-2.5 py-1 leading-5 rounded-md transition-colors before:absolute before:inset-x-0 before:-inset-y-1.5 sm:before:-inset-y-0.5 ${
+            className={`relative inline-flex items-center gap-1.5 whitespace-nowrap px-2 min-[380px]:px-2.5 py-1 leading-5 rounded-md transition-colors before:absolute before:inset-x-0 before:-inset-y-2 sm:before:-inset-y-0.5 ${
               active
                 ? "bg-neutral-100 text-neutral-900 font-medium"
                 : "text-neutral-500 hover:text-neutral-800 hover:bg-neutral-50"

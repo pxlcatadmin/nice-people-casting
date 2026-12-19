@@ -40,12 +40,16 @@ export function AdminHeader({
       <div className="mx-auto max-w-6xl px-5 sm:px-6">
         <div className="flex min-h-14 flex-wrap items-center gap-x-4 sm:flex-nowrap">
           <div className="flex h-14 min-w-0 items-center gap-2 min-[380px]:gap-3 sm:gap-5">
-            <AdminLink href="/admin" className="shrink-0 rounded-md">
+            {/* The ::before strip makes the logo a 44px-tall tap target on phones. */}
+            <AdminLink
+              href="/admin"
+              className="relative shrink-0 rounded-md before:absolute before:inset-x-0 before:-inset-y-1.5 sm:before:inset-y-0"
+            >
               <Image src="/nice-people-logo.png" alt="Nice People" width={72} height={32} unoptimized priority />
             </AdminLink>
             {/* Scrolls sideways only if the tabs can't fit (under ~320px). The padding keeps the
                 tabs' tap areas and focus rings inside the scroll box; the negative margin cancels it. */}
-            <div className="-mx-1 -my-1.5 min-w-0 overflow-x-auto px-1 py-1.5 hide-scrollbar">
+            <div className="-mx-1 -my-2 min-w-0 overflow-x-auto px-1 py-2 hide-scrollbar">
               <AdminNav current={current} />
             </div>
           </div>
