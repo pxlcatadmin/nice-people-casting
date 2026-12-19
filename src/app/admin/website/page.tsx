@@ -567,6 +567,21 @@ export default function WebsitePage() {
     closePeopleRef.current = closePeople;
   });
 
+  /** The last click on a move arrow, so a quick second click in the same spot moves the same person again. */
+  const lastArrow = useRef<{ slug: string; dir: -1 | 1; x: number; y: number; at: number } | null>(null);
+  const arrowClick = (slug: string, dir: -1 | 1, e: React.MouseEvent) => {
+    // The row moves under the pointer, so a double click used to land on whoever took its place.
+    const last = lastArrow.current;
+    const now = performance.now();
+    const again =
+      e.detail > 0 && !!last && last.slug !== slug && last.dir === dir && now - last.at < 1500 &&
+      Math.abs(e.clientX - last.x) < 6 && Math.abs(e.clientY - last.y) < 6;
+    const who = again ? last!.slug : slug;
+    lastArrow.current = e.detail > 0 ? { slug: who, dir, x: e.clientX, y: e.clientY, at: now } : null;
+    move(who, dir);
+    if (again) document.getElementById(`${dir < 0 ? "up" : "down"}-${who}`)?.focus({ preventScroll: true });
+  };
+
   const confirm = useConfirm();
   /** Of these people, the ones with details typed but not saved. */
   const unsavedAmong = (slugs: string[]) =>
@@ -2190,7 +2205,8 @@ export default function WebsitePage() {
                       <span className="flex flex-col transition-opacity pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 group-focus-within/row:opacity-100 sm:pointer-fine:absolute sm:pointer-fine:inset-y-0 sm:pointer-fine:right-full sm:pointer-fine:justify-center">
                         <button
                           type="button"
-                          onClick={() => move(slug, -1)}
+                          id={`up-${slug}`}
+                          onClick={(e) => arrowClick(slug, -1, e)}
                           disabled={boardIndex === 0}
                           aria-label={`Move ${name} up`}
                           className="relative grid h-8 w-8 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0 max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-top-2 max-sm:before:bottom-0 sm:h-6 sm:pointer-fine:h-4 sm:pointer-fine:w-6"
@@ -2199,7 +2215,8 @@ export default function WebsitePage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => move(slug, 1)}
+                          id={`down-${slug}`}
+                          onClick={(e) => arrowClick(slug, 1, e)}
                           disabled={boardIndex === manifest.board.length - 1}
                           aria-label={`Move ${name} down`}
                           className="relative grid h-8 w-8 place-items-center rounded text-neutral-500 hover:text-nice-black hover:bg-neutral-100 disabled:opacity-25 focus-visible:outline-offset-0 max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:top-0 max-sm:before:-bottom-2 sm:h-6 sm:pointer-fine:h-4 sm:pointer-fine:w-6"
