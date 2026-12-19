@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   AGREEMENT_CLAUSES,
@@ -21,6 +21,7 @@ import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
 import { ToastClearance } from "@/components/form/ToastClearance";
 import { RegistrationReview } from "@/components/form/RegistrationReview";
+import { useInitialCasting } from "./InitialCastingProvider";
 import { startHandoff, dropStaleProfileHandoff, signOutHere, withTimeout } from "@/components/form/authHandoff";
 import {
   type Issues,
@@ -286,6 +287,10 @@ async function fetchJob(slug: string): Promise<JobFetchResult> {
 
 export default function SubmissionForm() {
   const { slug } = useParams();
+  // A casting comes with the page (see initialCasting.ts), so the form can open
+  // straight away. The browser still asks for it once open, which catches one
+  // closed or changed in the minute since the page was made.
+  const initialCasting = useInitialCasting() as JobInfo | null;
   const [job, setJob] = useState<JobInfo | null>(null);
   const [jobLoading, setJobLoading] = useState(true);
   const [jobError, setJobError] = useState<JobError>("");
@@ -502,10 +507,24 @@ export default function SubmissionForm() {
     setJobLoading(false);
   }, [slug, restoreProgress]);
 
+  // With the casting already here, open the form before the first paint, on the
+  // step saved on this device (which the server can't know, so its copy of the page
+  // is the placeholder). Until then the placeholder stands in, as while loading.
+  useLayoutEffect(() => {
+    if (!initialCasting) return;
+    dropStaleProfileHandoff();
+    applyJobResult({ job: initialCasting, error: initialCasting.status === "closed" ? "closed" : "" });
+  }, [initialCasting, applyJobResult]);
+
   useEffect(() => {
     dropStaleProfileHandoff();
-    fetchJob(String(slug)).then(applyJobResult);
-  }, [slug, applyJobResult]);
+    fetchJob(String(slug)).then((result) => {
+      // Already open from the page's copy: only a fresh answer about the casting
+      // (closed now, or its steps changed) changes anything, never a failed check.
+      if (initialCasting && !result.job) return;
+      applyJobResult(result);
+    });
+  }, [slug, applyJobResult, initialCasting]);
 
   // Opened by a tap on the board: note it on this page's history entry, so the
   // ways back to the board can step back to it (browsers without the Navigation API).

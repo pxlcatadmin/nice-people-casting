@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { clip, formatShootDate, lookupJob, type JobLookup } from "../_meta/lookups";
 import { NO_INDEX, OPEN_GRAPH_BASE } from "../_meta/site";
+import { loadInitialCasting } from "./initialCasting";
+import { InitialCastingProvider } from "./InitialCastingProvider";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -12,17 +14,20 @@ export const revalidate = 60;
 
 /**
  * Tab title and link preview for a casting or registration link, and a real
- * 404 for links that don't exist. The page itself is a client component.
+ * 404 for links that don't exist. The page itself is a client component; a
+ * casting comes with it, so the form opens without a loading placeholder.
  */
 export default async function CastingLayout({
   children,
   params,
 }: Props & { children: React.ReactNode }) {
   const { slug } = await params;
+  // Both at once, so the head start doesn't hold the page up.
+  const [lookup, casting] = await Promise.all([lookupJob(slug), loadInitialCasting(slug)]);
   // Only a definite "no such casting" is a 404. If the lookup failed, the page
   // loads as normal and shows its own error state.
-  if ((await lookupJob(slug)).kind === "missing") notFound();
-  return children;
+  if (lookup.kind === "missing") notFound();
+  return <InitialCastingProvider casting={casting}>{children}</InitialCastingProvider>;
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
