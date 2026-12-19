@@ -321,16 +321,21 @@ function JobReview() {
   }, [roleFiltered]);
   const pickedCount = useMemo(() => roleFiltered.filter((s) => hasCurrentPick(s.id)).length, [roleFiltered, hasCurrentPick]);
   // What's on screen, in order: status/picks filter, then search, then sort.
-  const filtered = useMemo(() => {
-    const byStatus =
-      filterStatus === "all"
-        ? roleFiltered
-        : filterStatus === "picked"
-          ? roleFiltered.filter((s) => hasCurrentPick(s.id))
-          : roleFiltered.filter((s) => s.status === filterStatus);
-    const q = query.trim();
-    return sortList(q ? byStatus.filter((s) => matchesSearch(s, q)) : byStatus, sort);
-  }, [roleFiltered, filterStatus, hasCurrentPick, query, sort]);
+  const listFor = useCallback(
+    (status: string, role: string, q: string) => {
+      const byRole = role === "all" ? submissions : submissions.filter((s) => parseRoleFromNotes(s.admin_notes) === role);
+      const byStatus =
+        status === "all"
+          ? byRole
+          : status === "picked"
+            ? byRole.filter((s) => hasCurrentPick(s.id))
+            : byRole.filter((s) => s.status === status);
+      const text = q.trim();
+      return sortList(text ? byStatus.filter((s) => matchesSearch(s, text)) : byStatus, sort);
+    },
+    [submissions, hasCurrentPick, sort]
+  );
+  const filtered = useMemo(() => listFor(filterStatus, filterRole, query), [listFor, filterStatus, filterRole, query]);
   const picksFor = useCallback((id: string) => picksBySubmission.get(id), [picksBySubmission]);
 
   const currentIndex = useMemo(() => {
@@ -420,22 +425,40 @@ function JobReview() {
     const next = typeof update === "function" ? update(currentPhoto) : update;
     setPhotoCursor({ id: current.id, index: next });
   };
-  // A filter or search change starts again from the first person, and drops the
-  // selection so a bulk action never hits people you can't see.
+  // A filter or search change stays on the person you're on if they're still in
+  // the list; otherwise it moves to the next one after them (in everyone's order),
+  // or the one before if nobody after them matches. With nobody left it keeps them,
+  // so clearing the filter brings them back. It also drops the selection, so a
+  // bulk action never hits people you can't see.
+  const keepPlace = (status: string, role: string, q: string) => {
+    setSelected(new Set());
+    const id = current?.id ?? cursor.id;
+    if (!id) return;
+    const next = listFor(status, role, q);
+    const at = next.findIndex((s) => s.id === id);
+    if (at !== -1 || next.length === 0) {
+      setCursor({ id, index: Math.max(at, 0) });
+      return;
+    }
+    const everyone = sortList(submissions, sort);
+    const from = everyone.findIndex((s) => s.id === id);
+    const inNext = new Set(next.map((s) => s.id));
+    const after = from === -1 ? undefined : everyone.slice(from + 1).find((s) => inNext.has(s.id));
+    const before = from === -1 ? undefined : everyone.slice(0, from).reverse().find((s) => inNext.has(s.id));
+    const pick = after ?? before ?? next[0];
+    setCursor({ id: pick.id, index: next.indexOf(pick) });
+  };
   const changeFilterStatus = (value: string) => {
     setFilterStatus(value);
-    setCursor({ id: null, index: 0 });
-    setSelected(new Set());
+    keepPlace(value, filterRole, query);
   };
   const changeFilterRole = (value: string) => {
     setFilterRole(value);
-    setCursor({ id: null, index: 0 });
-    setSelected(new Set());
+    keepPlace(filterStatus, value, query);
   };
   const changeQuery = (value: string) => {
     setQuery(value);
-    setCursor({ id: null, index: 0 });
-    setSelected(new Set());
+    keepPlace(filterStatus, filterRole, value);
   };
   const changeSort = (key: SortKey) => {
     // Ascending, then descending, then back to newest applicant first.
@@ -1124,8 +1147,7 @@ function JobReview() {
     setFilterStatus("all");
     setFilterRole("all");
     setQuery("");
-    setCursor({ id: null, index: 0 });
-    setSelected(new Set());
+    keepPlace("all", "all", "");
   };
   const emptyFilterMessage = (() => {
     const status = STATUSES.find((st) => st.value === filterStatus)?.label.toLowerCase();
