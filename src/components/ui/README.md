@@ -301,6 +301,13 @@ Rules for pages:
   A page's own `pushState` (a new person, a new step) stays as it is: that entry is the
   page's, not the dialog's.
 - A page's own `popstate` listener needs no changes; it only hears real Back and Forward.
+- **Writing the page's own entry over one's entry** (`replaceState` without its mark) and then
+  going on through history straight away: call the `release()` that `useOverlayHistory`
+  returns, right after the `replaceState`. The overlay is let go of there and then, instead of
+  on React's next update; otherwise a step that lands first (Safari lands one at once) would
+  get a new entry for it on top, cutting off everything ahead for Forward. Nothing steps back
+  off the entry, and the overlay gets a new one the next time `open` turns true. The website
+  board does this with its step for unsaved details.
 
 ### Loading and errors
 
