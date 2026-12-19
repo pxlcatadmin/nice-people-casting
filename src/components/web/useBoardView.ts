@@ -403,6 +403,13 @@ export function useBoardView(ready: boolean) {
         // Our own quiet step. The view is already on screen; the address may need to catch up.
         window.clearTimeout(stepping.current);
         stepping.current = null;
+        // More people closed while it was on its way: on down past the entries that only opened them.
+        const list = landed ? runOf(landed) : null;
+        const to = landed && list ? lowestShowing(list, landed.pos, viewRef.current, closedAt.current) : null;
+        if (landed && to !== null && to < landed.pos) {
+          stepQuietly(to - landed.pos);
+          return;
+        }
         // Where you are stays put: you closed someone, you didn't go back anywhere.
         const s = viewSearch(viewRef.current);
         if (s !== window.location.search) replaceEntry(s);
