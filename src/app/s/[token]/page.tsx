@@ -175,6 +175,11 @@ function ClientLookbook() {
   // The floating "Review picks" button: toasts sit above it while it shows.
   const [picksButton, setPicksButton] = useState<HTMLButtonElement | null>(null);
   useToastOffset(picksButton);
+  // Phones: the grid's toasts (Undo after un-hearting someone) sit at the top,
+  // under the header, not over the hearts of the cards along the bottom. An
+  // invisible block filling the screen up to there lifts them (see the grid).
+  const [toastsAtTop, setToastsAtTop] = useState<HTMLDivElement | null>(null);
+  useToastOffset(toastsAtTop);
 
   // "Your picks" filter on the grid (in the address, so Back and a reload keep
   // it; it goes when picks are switched off), and the picks review sheet.
@@ -1066,6 +1071,11 @@ function ClientLookbook() {
           Review picks · <span className="tabular-nums">{selectedCount}</span>
         </button>
       )}
+      <div
+        ref={setToastsAtTop}
+        aria-hidden="true"
+        className="pointer-events-none invisible fixed inset-x-0 bottom-0 h-[calc(100dvh-8.5rem)] md:hidden"
+      />
     </div>
   );
 }
