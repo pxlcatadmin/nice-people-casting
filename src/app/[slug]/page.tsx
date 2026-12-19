@@ -1662,13 +1662,27 @@ export default function SubmissionForm() {
           </p>
         )}
         {step > 1 && (
-          <p className="mb-2 flex min-w-0 gap-1.5 text-xs text-neutral-500">
-            <span className="truncate">{job.title}</span>
+          // A way back at the top too, so a long step (photos, the agreement) doesn't
+          // need scrolling to the bottom first. py-3.5 gives a 44px tap area; the
+          // negative margins keep the line where it was.
+          <div className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-neutral-500">
+            <button
+              type="button"
+              onClick={goBack}
+              className="-my-3.5 -mx-2 inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-3.5 transition-colors hover:text-nice-black"
+            >
+              <span aria-hidden="true">←</span>
+              {backIsToSigning ? "Back to signing" : "Back"}
+            </button>
             <span aria-hidden="true">·</span>
-            <span className="shrink-0">
-              Step {step} of {TOTAL_STEPS}
-            </span>
-          </p>
+            <p className="flex min-w-0 gap-1.5">
+              <span className="truncate">{job.title}</span>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0">
+                Step {step} of {TOTAL_STEPS}
+              </span>
+            </p>
+          </div>
         )}
         {/* Welcome Screen */}
         {currentStepName === "welcome" && (
