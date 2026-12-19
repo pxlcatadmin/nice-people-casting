@@ -2088,7 +2088,8 @@ export default function WebsitePage() {
         {pub.phase === "error" ? pub.message : ""}
       </p>
 
-      <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 py-8">
+      {/* room at the bottom so a message never sits over the last rows */}
+      <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 pt-8 pb-24">
         <div ref={publishNoteSpot} />
         {isPhone && publishNote && (
           <div className="-mt-3 mb-5 rounded-lg border border-nice-border bg-neutral-50 px-3 py-2.5">{publishNote}</div>
