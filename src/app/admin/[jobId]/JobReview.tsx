@@ -115,6 +115,16 @@ function arrival() {
   documentArrival = loadedHere ? entry!.type : "app";
   return documentArrival;
 }
+/**
+ * Opened afresh from an address typed or pasted, a bookmark or a link, rather
+ * than Back. Back after reloading the slideshow also loads the page anew as a
+ * "navigate", but with the slideshow's entry still ahead of it; a new address
+ * leaves nothing ahead.
+ */
+function openedFromLink(how: string) {
+  const nav = (window as unknown as { navigation?: { canGoForward?: boolean } }).navigation;
+  return how === "navigate" && nav?.canGoForward === false;
+}
 
 // The job review page (/admin/<id>). page.tsx renders it once it has made sure
 // the casting exists. useSearchParams needs a Suspense boundary above it.
@@ -614,6 +624,8 @@ function JobReview() {
   // the person you were last on (Back after reloading the slideshow loads the
   // page again, with the address that entry had): show and outline that person.
   const backFromSlideshow = useRef(false);
+  // A link or bookmark to Grid or Table with someone in it: that person, put in view.
+  const fromLink = useRef(false);
   useLayoutEffect(() => {
     if (arrived.current) return;
     arrived.current = true;
@@ -653,8 +665,11 @@ function JobReview() {
     const view = parseView(params.get("view"));
     if (view !== "slideshow" && memory.viewed) {
       if (memory.viewed !== params.get("p")) {
-        backFromSlideshow.current = true;
-        setCursor({ id: memory.viewed, index: 0 });
+        if (params.get("p") && openedFromLink(how)) fromLink.current = true;
+        else {
+          backFromSlideshow.current = true;
+          setCursor({ id: memory.viewed, index: 0 });
+        }
       } else if (how !== "reload" && memory.view === "slideshow") {
         backFromSlideshow.current = true;
       }
@@ -790,11 +805,13 @@ function JobReview() {
     if (prev !== viewMode) {
       scrolledFor.current = key;
       const fromSlideshow = prev === "slideshow" || (prev === null && backFromSlideshow.current);
+      const linked = prev === null && fromLink.current;
       backFromSlideshow.current = false;
+      fromLink.current = false;
       const memory = readMemory(jobId);
       const y = memory.list === listKey ? memory.y : undefined;
       if (y !== undefined) window.scrollTo(0, y);
-      if (fromSlideshow || y === undefined) showCard();
+      if (fromSlideshow || linked || y === undefined) showCard();
       if (fromSlideshow && card && currentId) {
         setFlash({ id: currentId, phase: "on" });
         card.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
