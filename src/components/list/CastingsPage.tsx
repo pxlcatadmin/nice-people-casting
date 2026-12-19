@@ -147,6 +147,9 @@ async function copyText(text: string) {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
+    // The old way selects a hidden textarea, which takes focus. Hand it back after, so
+    // the "Copy the link" dialog (if this fails too) returns focus to the button pressed.
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
@@ -161,6 +164,7 @@ async function copyText(text: string) {
       ok = false;
     }
     ta.remove();
+    if (before?.isConnected) before.focus({ preventScroll: true });
     return ok;
   }
 }
