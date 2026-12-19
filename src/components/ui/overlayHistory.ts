@@ -18,7 +18,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * before Next's router or a page's own listener (the job page, the application form)
  * can react to them.
  *
- * Modal does all this for itself. Anything else laid over the page uses
+ * Modal and Menu do all this for themselves. Anything else laid over the page uses
  * useOverlayHistory(open, requestClose). Code that closes one and then changes the
  * address (router.push, history.replaceState) waits with afterOverlaysClosed(fn),
  * or its change would land on the entry that is about to be stepped off.
@@ -26,6 +26,9 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * None of these steps moves the page: the page's own entry doesn't restore its scroll
  * until a step down onto it has landed (Safari would otherwise put the page back where
  * it was when the dialog opened).
+ *
+ * A menu always closes on Back, so Back simply leaves its entry behind: nothing is put
+ * back or stepped off again.
  */
 
 const KEY = "npOverlay";
@@ -43,7 +46,8 @@ type NavLike = {
   removeEventListener(type: "currententrychange", fn: (e: Event) => void): void;
 };
 
-type Entry = { close: () => void };
+/** menu: Back always closes it, so its entry is simply left behind. */
+type Entry = { close: () => void; menu?: boolean };
 
 type Machine = {
   nonce: string;
@@ -253,8 +257,14 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
 
     if (open.length) {
       if (here !== baseHref) {
-        // Somewhere else entirely (a long press on Back): let the page follow it. What
-        // is still open gets a new entry here.
+        // Somewhere else entirely (a long press on Back): let the page follow it. Menus
+        // just close; anything else still open gets a new entry here.
+        for (let i = open.length - 1; i >= 0; i--) {
+          const entry = open[i];
+          if (!entry.menu) continue;
+          open.splice(i, 1);
+          entry.close();
+        }
         pushed = 0;
         restHref = here;
         scheduleFlush();
@@ -270,6 +280,27 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
       if (d > pushed) {
         // Forward onto an entry of one closed earlier: back down to the open one's, quietly.
         go(pushed - d, true);
+        return;
+      }
+      const top = open[open.length - 1];
+      if (top.menu && d === pushed - 1 && open.length === pushed) {
+        // Back (or swiping back) from a menu's own entry: the menu closes, and its entry is
+        // simply gone. Nothing to put back or step off, and whatever it's on stays as it was.
+        open.pop();
+        pushed = d;
+        restHref = here;
+        // The page moved on while it was open (the job page's next person): keep that address.
+        if (from?.url && from.url !== here) {
+          try {
+            window.history.replaceState({ ...window.history.state }, "", from.url);
+            restHref = window.location.href;
+          } catch {
+            /* the page just shows the address it had when the menu opened */
+          }
+        }
+        if (d === 0) putBackPageScroll(pageRestoration);
+        top.close();
+        settle();
         return;
       }
       // Back (or swiping back) from it: put its entry straight back, then ask it to close as
@@ -345,15 +376,21 @@ if (typeof window !== "undefined") {
 /**
  * Gives something laid over the page (a dialog, a sheet, a full-screen viewer) a history
  * entry while `open`, so Back or swiping back calls `requestClose` instead of leaving the
- * page. Closing it any other way steps back off the entry by itself. Modal already does
- * this; use it for overlays that aren't built on Modal.
+ * page. Closing it any other way steps back off the entry by itself. Modal and Menu already
+ * do this; use it for overlays that aren't built on them.
  *
  *   useOverlayHistory(open, () => setOpen(false));
  *
  * `requestClose` can decline (ask first, or ignore it while saving): the overlay then
  * keeps its entry. `enabled: false` for an overlay whose page manages its own entry.
+ * `menu: true` for one that always closes on Back (Menu): Back then just leaves its
+ * entry behind, instead of putting it back and stepping off it again.
  */
-export function useOverlayHistory(open: boolean, requestClose: () => void, { enabled = true }: { enabled?: boolean } = {}) {
+export function useOverlayHistory(
+  open: boolean,
+  requestClose: () => void,
+  { enabled = true, menu = false }: { enabled?: boolean; menu?: boolean } = {},
+) {
   const latest = useRef(requestClose);
   useEffect(() => {
     latest.current = requestClose;
@@ -362,10 +399,10 @@ export function useOverlayHistory(open: boolean, requestClose: () => void, { ena
   useLayoutEffect(() => {
     const m = machine;
     if (!open || !enabled || !m) return;
-    const entry: Entry = { close: () => latest.current() };
+    const entry: Entry = { close: () => latest.current(), menu };
     m.register(entry);
     return () => m.unregister(entry);
-  }, [open, enabled]);
+  }, [open, enabled, menu]);
 }
 
 /**

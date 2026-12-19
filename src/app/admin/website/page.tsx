@@ -7,7 +7,6 @@ import { Spinner } from "@/components/ui/Spinner";
 import { IconButton } from "@/components/ui/IconButton";
 import { Menu } from "@/components/ui/Menu";
 import { DateMenu } from "@/components/web/DateMenu";
-import { MenuBack } from "@/components/web/MenuBack";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
 import { PhotoView } from "@/components/web/PhotoView";
@@ -2087,7 +2086,6 @@ export default function WebsitePage() {
       label="Hidden signings"
       trigger={(props) => (
         <>
-          <MenuBack open={props["aria-expanded"]} triggerId={props.id} />
           <button {...props} className="btn btn-ghost btn-sm shrink-0 text-neutral-600">
             {label} <span className="tabular-nums">{hiddenSignings.length}</span>
           </button>

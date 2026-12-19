@@ -245,10 +245,20 @@ blurs first) calls `e.preventDefault()` in its own `onKeyDown`.
 ```
 
 Never clipped by a card, flips up near the bottom of the screen, arrow keys move
-between items. Escape, an outside click, Back and going to another page close it (Back in a
-dialog closes just the menu). A tap or click outside only closes it: the button or link
-under the finger isn't pressed as well. A `hint` (grey text on the right) is
-hidden from screen readers; for a real shortcut also pass `keyshortcuts: "E"`.
+between items. A tap or click outside only closes it: the button or link under the finger
+isn't pressed as well. A `hint` (grey text on the right) is hidden from screen readers; for
+a real shortcut also pass `keyshortcuts: "E"`.
+
+While it's open it has a history entry of its own, like a dialog (see Back, below): Back,
+swiping back or Android's Back closes just the menu and you stay where you are, on any page.
+In a dialog, the next Back closes the dialog. Closed by Back from the keyboard, focus goes
+back to its button, as with Escape; after a tap it doesn't, so no focus ring shows up.
+Escape, a click outside and scrolling close it too, without leaving an extra Back step or
+moving the page; so does going to another page. An item that opens a dialog hands the menu's
+entry to the dialog. An item that goes to another page or changes the address waits for the
+menu's entry to go first, as after closing a dialog:
+`onSelect: () => afterOverlaysClosed(() => router.push(url))`. Don't add a history entry of
+your own for a menu.
 
 A menu of choices (Open / Closed, a sort order) gives every item a `checked`: the chosen
 one gets a tick, and screen readers hear it as the selected option. Don't draw your own tick.
@@ -269,7 +279,7 @@ entry quietly. The page underneath never hears any of this: the job page's `?p=`
 application form's steps and Next's router only see real moves. A reload with one open
 lands on the page; Forward never reopens one or gets stuck on its entry.
 
-`Modal` does this itself. Something laid over the page that isn't a `Modal` (a full-screen
+`Modal` and `Menu` do this themselves. Something else laid over the page (a full-screen
 viewer, a custom sheet) does it with:
 
 ```tsx

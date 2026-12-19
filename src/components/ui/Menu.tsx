@@ -12,7 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
-import { onHistoryTraverse } from "./overlayHistory";
+import { onHistoryTraverse, useOverlayHistory } from "./overlayHistory";
 import { useEscapeLayer, useOverlay } from "./overlays";
 
 export type MenuItem =
@@ -109,6 +109,8 @@ function CheckIcon() {
  * A dropdown of actions. Opens on click, closes on Escape, a click outside,
  * choosing an item, scrolling, Back, or going to another page. Arrow keys move
  * between items. A tap outside only closes it (what's underneath isn't pressed too).
+ * While it's open it has a history entry of its own, like a dialog, so Back or
+ * swiping back closes just the menu and you stay where you are.
  * It is fixed to the screen, so a card with overflow-hidden never clips it,
  * and it opens upwards when there is no room below.
  */
@@ -136,6 +138,27 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
 
   // Escape closes it even when focus isn't in it, before any dialog it's in and before the page.
   useEscapeLayer(open, () => close(true), () => menuRef.current);
+
+  // Back, swiping back or Android's Back closes just the menu: it has a history entry of
+  // its own while open, so the page (or the dialog it's in) stays as it was. Closed by Back
+  // while using the keyboard, focus goes back to its button, as with Escape; after a tap,
+  // focus is left alone, so no focus ring shows up.
+  const refocus = useRef(false);
+  const closeByBack = useCallback(() => {
+    refocus.current = !!document.activeElement?.matches(":focus-visible");
+    setOpenOn(null);
+  }, []);
+  useOverlayHistory(open, closeByBack, { menu: true });
+  useEffect(() => {
+    if (open) {
+      refocus.current = false;
+      return;
+    }
+    if (!refocus.current) return;
+    refocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) triggerEl?.focus({ preventScroll: true });
+  }, [open, triggerEl]);
 
   const enabledItems = () =>
     menuRef.current
@@ -187,15 +210,15 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
-    // Back or Forward closes it (in a dialog, Back closes just the menu).
-    const stopTraverse = onHistoryTraverse(() => setOpenOn(null));
+    // Any Back or Forward closes it, even one its own entry didn't catch.
+    const stopTraverse = onHistoryTraverse(closeByBack);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
       stopTraverse();
     };
-  }, [open, triggerEl]);
+  }, [open, triggerEl, closeByBack]);
 
   function onTriggerKeyDown(e: ReactKeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
