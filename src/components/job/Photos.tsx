@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@/components/ui/Spinner";
+import { loadPhoto, photoReady } from "./photoLoader";
 
 function Chevron({ dir, className = "size-5" }: { dir: "left" | "right"; className?: string }) {
   return (
@@ -27,6 +28,12 @@ function OpenIcon() {
 /**
  * The big photo. Fixed 3:4 box on phones (so the arrows don't jump between
  * shots); fills the column on desktop.
+ *
+ * Never a blank box between people: the photo on screen stays until the next
+ * one has downloaded and decoded, then swaps (with a short fade). If that takes
+ * more than a moment, the old photo dims and the counter shows a spinner.
+ * `paused` (an arrow key held down to skim) fetches nothing new: only photos
+ * already loaded show, and the one you stop on loads when you let go.
  */
 export function PhotoViewer({
   name,
@@ -37,6 +44,8 @@ export function PhotoViewer({
   onRestoreAll,
   onTouchStart,
   onTouchEnd,
+  paused = false,
+  onShown,
 }: {
   name: string;
   photos: string[];
@@ -46,7 +55,53 @@ export function PhotoViewer({
   onRestoreAll: () => void;
   onTouchStart?: (e: React.TouchEvent) => void;
   onTouchEnd?: (e: React.TouchEvent) => void;
+  paused?: boolean;
+  /** A photo is on screen (loaded and painted). */
+  onShown?: (src: string) => void;
 }) {
+  const want: string | undefined = photos[index];
+  // The last photo that finished loading here. Until the one you want can paint
+  // straight away, that one stays up. The very first photo loads in place.
+  const [shown, setShown] = useState<string | null>(null);
+  const display = want && (shown === null || photoReady(want)) ? want : shown;
+  const pending = !!want && shown !== want;
+  const stale = !!want && display !== want;
+
+  useEffect(() => {
+    if (!want || !stale || paused) return;
+    let live = true;
+    loadPhoto(want, "high").then(() => {
+      if (live) setShown(want);
+    });
+    return () => {
+      live = false;
+    };
+  }, [want, stale, paused]);
+
+  // Only if it takes a while: dim the old photo and spin in the counter.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setSlow(true), 300);
+    return () => {
+      window.clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [pending, want]);
+
+  // The photo before stays underneath while the new one fades in.
+  const [layers, setLayers] = useState<{ top: string | null; under: string | null }>({ top: display, under: null });
+  if (display !== layers.top) setLayers({ top: display, under: layers.top });
+
+  const latestOnShown = useRef(onShown);
+  useEffect(() => {
+    latestOnShown.current = onShown;
+  });
+  const loaded = (src: string) => {
+    setShown(src);
+    latestOnShown.current?.(src);
+  };
+
   if (photos.length === 0) {
     return (
       <div className="flex aspect-[3/4] flex-col items-center justify-center gap-3 rounded-xl bg-nice-gray px-6 text-center lg:aspect-auto lg:min-h-0 lg:flex-1">
@@ -64,17 +119,36 @@ export function PhotoViewer({
     );
   }
 
-  const src = photos[index];
   const arrow =
     "absolute top-1/2 -translate-y-1/2 flex size-10 items-center justify-center rounded-full bg-black/40 text-white transition-opacity hover:bg-black/60 disabled:pointer-events-none disabled:opacity-0";
   return (
     <div
+      data-viewer=""
+      aria-busy={pending || undefined}
       className="group relative aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray lg:aspect-auto lg:min-h-0 lg:flex-1"
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element -- storage URLs, sized by the box */}
-      <img key={src} src={src} alt={`${name}, photo ${index + 1} of ${photos.length}`} className="animate-fade-image h-full w-full object-contain" />
+      {layers.under && layers.under !== display && (
+        // eslint-disable-next-line @next/next/no-img-element -- storage URLs, sized by the box
+        <img src={layers.under} alt="" aria-hidden="true" decoding="async" className="absolute inset-0 h-full w-full object-contain" />
+      )}
+      {display && (
+        // eslint-disable-next-line @next/next/no-img-element -- storage URLs, sized by the box
+        <img
+          key={display}
+          src={display}
+          alt={stale ? "" : `${name}, photo ${index + 1} of ${photos.length}`}
+          fetchPriority="high"
+          decoding="async"
+          onLoad={() => loaded(display)}
+          onError={() => loaded(display)}
+          onAnimationEnd={() => setLayers((l) => (l.top === display ? { ...l, under: null } : l))}
+          className={`animate-fade-image relative h-full w-full object-contain transition-opacity duration-200 ${
+            stale && slow ? "opacity-60" : ""
+          }`}
+        />
+      )}
       {photos.length > 1 && (
         <>
           <button type="button" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="Previous photo" className={`${arrow} left-3`}>
@@ -91,11 +165,12 @@ export function PhotoViewer({
           </button>
         </>
       )}
-      <span className="absolute bottom-3 left-3 rounded-full bg-black/55 px-2 py-0.5 text-xs tabular-nums text-white">
+      <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-xs tabular-nums text-white">
+        {pending && slow && <Spinner label="Loading photo" />}
         {index + 1} / {photos.length}
       </span>
       <a
-        href={src}
+        href={want}
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Open original photo in a new tab"
@@ -129,6 +204,7 @@ export function PhotoStrip({
   onAdd,
   upload,
   error,
+  loadThumbs = true,
 }: {
   photos: string[];
   hidden: string[];
@@ -143,12 +219,25 @@ export function PhotoStrip({
   onAdd: (files: FileList) => void;
   upload: Upload | null;
   error: string;
+  /** False until the big photo is up, so the thumbnails don't hold it up. */
+  loadThumbs?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
   const dragFrom = useRef<number | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+
+  // Leaving this person: stop any thumbnails still downloading. (Only once the
+  // strip has really left the page; a dev-mode remount keeps it.)
+  useEffect(() => {
+    const el = stripRef.current;
+    return () => {
+      window.setTimeout(() => {
+        if (el && !el.isConnected) el.querySelectorAll("img").forEach((img) => img.removeAttribute("src"));
+      });
+    };
+  }, []);
 
   // Show the fades and the ‹ › buttons only when there's more to scroll to.
   // Thumbnails have no width until their image arrives, and that doesn't
@@ -293,8 +382,12 @@ export function PhotoStrip({
                   i === index ? "ring-2 ring-nice-black ring-offset-2" : "opacity-90 hover:opacity-100"
                 } ${dropAt === i ? "ring-2 ring-neutral-400 ring-offset-2" : ""}`}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element -- storage URLs */}
-                <img src={photo} alt="" draggable={false} className="h-24 w-auto object-contain" />
+                {loadThumbs ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- storage URLs
+                  <img src={photo} alt="" draggable={false} decoding="async" fetchPriority="low" className="h-24 w-auto object-contain" />
+                ) : (
+                  <span aria-hidden="true" className="block h-24 w-[72px]" />
+                )}
                 <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 text-xs text-white tabular-nums">
                   {i + 1}
                 </span>

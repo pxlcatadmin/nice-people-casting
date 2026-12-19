@@ -29,6 +29,7 @@ import { JobViewSkeleton } from "@/components/job/JobSkeletons";
 import { RegistrationSummary, SubmissionDetails } from "@/components/job/SubmissionDetails";
 import { SelfTape } from "@/components/job/SelfTape";
 import { PhotoStrip, PhotoViewer } from "@/components/job/Photos";
+import { dropPhotosExcept, loadPhoto } from "@/components/job/photoLoader";
 import { PhoneReviewBar } from "@/components/job/PhoneReviewBar";
 import { ShareModal } from "@/components/job/ShareModal";
 import { PickBadge, PickNotes, type Pick } from "@/components/job/ClientPicks";
@@ -1045,16 +1046,68 @@ function JobReview() {
     xhr.send(fd);
   };
 
-  // Preload next submission's photos
+  // Photos around the person on screen, so the next face is ready when you get
+  // there: theirs first, then the next person's first photo, then the first
+  // photo of the two after that and of the one before, along with the rest of
+  // this person's photos (the strip). Nothing new is fetched while an arrow key
+  // is held down to skim (only the person you stop on matters), and anything
+  // still downloading for people you've moved away from is dropped.
+  const [skimming, setSkimming] = useState(false);
+  const skimTimer = useRef<number | undefined>(undefined);
+  const [mainShown, setMainShown] = useState<string | null>(null);
+  const [nextReadyFor, setNextReadyFor] = useState<string | null>(null);
+  const viewerPhoto = viewMode === "slideshow" ? currentPhotos[currentPhoto] : undefined;
+  const nearbyKey = useMemo(() => {
+    if (currentIndex < 0) return "";
+    const first = (s: Submission | undefined) => (s ? shownPhotos(s)[0] : undefined);
+    return [1, 2, 3, -1]
+      .map((step) => first(filtered[currentIndex + step]))
+      .filter((url): url is string => !!url)
+      .join("\n");
+  }, [filtered, currentIndex]);
   useEffect(() => {
-    if (viewMode !== "slideshow" || !filtered[currentIndex + 1]) return;
-    const next = filtered[currentIndex + 1];
-    const photos = [...(next.digis || []), ...(next.portfolio || [])];
-    photos.forEach((url) => {
-      const img = new window.Image();
-      img.src = url;
-    });
-  }, [currentIndex, filtered, viewMode]);
+    if (viewMode !== "slideshow" || skimming) {
+      dropPhotosExcept(new Set(viewerPhoto ? [viewerPhoto] : []));
+      return;
+    }
+    const nearby = nearbyKey ? nearbyKey.split("\n") : [];
+    dropPhotosExcept(new Set([...(viewerPhoto ? [viewerPhoto] : []), ...nearby]));
+    let live = true;
+    let stripTimer: number | undefined;
+    (viewerPhoto ? loadPhoto(viewerPhoto, "high") : Promise.resolve(true))
+      .then(() => (live && nearby[0] ? loadPhoto(nearby[0], "high") : true))
+      .then(() => {
+        if (!live) return;
+        nearby.slice(1).forEach((url) => loadPhoto(url, "low"));
+        // The strip waits until you've stopped on someone for a moment, so
+        // flicking through people only fetches faces.
+        const wait = Math.max(0, 350 - (performance.now() - personShownAt.current));
+        stripTimer = window.setTimeout(() => setNextReadyFor(currentId), wait);
+      });
+    return () => {
+      live = false;
+      window.clearTimeout(stripTimer);
+    };
+  }, [viewMode, skimming, viewerPhoto, nearbyKey, currentId]);
+  useEffect(() => {
+    const stop = (e: KeyboardEvent) => {
+      if (!["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) return;
+      window.clearTimeout(skimTimer.current);
+      setSkimming(false);
+    };
+    window.addEventListener("keyup", stop);
+    window.addEventListener("blur", stop as unknown as EventListener);
+    return () => {
+      window.removeEventListener("keyup", stop);
+      window.removeEventListener("blur", stop as unknown as EventListener);
+      window.clearTimeout(skimTimer.current);
+    };
+  }, []);
+  const skim = () => {
+    setSkimming(true);
+    window.clearTimeout(skimTimer.current);
+    skimTimer.current = window.setTimeout(() => setSkimming(false), 250);
+  };
 
   // Keyboard. Never while typing, with a modifier held (Cmd+S is "save", not
   // "shortlist") or with a dialog open. The list of keys is in ShortcutsSheet.
@@ -1091,9 +1144,11 @@ function JobReview() {
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (key === "ArrowRight" || key === "ArrowDown" || key === "j") {
         e.preventDefault();
+        if (e.repeat) skim();
         goToIndex(currentIndex + 1);
       } else if (key === "ArrowLeft" || key === "ArrowUp" || key === "k") {
         e.preventDefault();
+        if (e.repeat) skim();
         goToIndex(currentIndex - 1);
       } else if (key === "Home") {
         e.preventDefault();
@@ -1529,6 +1584,8 @@ function JobReview() {
                         onRestoreAll={() => restoreAllPhotos(current)}
                         onTouchStart={handleTouchStart}
                         onTouchEnd={handleTouchEnd}
+                        paused={skimming}
+                        onShown={setMainShown}
                       />
                     )}
                     <PhotoStrip
@@ -1546,6 +1603,10 @@ function JobReview() {
                       onAdd={(files) => uploadPhotos(current, files)}
                       upload={upload?.id === current.id ? upload : null}
                       error={photoNote?.id === current.id ? photoNote.text : ""}
+                      loadThumbs={
+                        !skimming &&
+                        (showVideo || (nextReadyFor === current.id && !!mainShown && currentPhotos.includes(mainShown)))
+                      }
                     />
                   </>
                 );
