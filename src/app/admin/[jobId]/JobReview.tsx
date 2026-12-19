@@ -12,7 +12,6 @@ import {
   fullName,
   hiddenPhotos,
   instagramHandle,
-  linkState,
   parseRoleFromNotes,
   roleTheme,
   shownPhotos,
@@ -199,9 +198,6 @@ function JobReview() {
   const [showShareModal, setShowShareModal] = useState(false);
   const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
   const [linksState, setLinksState] = useState<"loading" | "ready" | "error">("loading");
-  // Client links show shortlisted and booked people (booked with a "Booked"
-  // tag). The status buttons say so while there's a live link.
-  const liveLinkCount = useMemo(() => shareLinks.filter((l) => linkState(l) === "active").length, [shareLinks]);
 
   // ---- Loading ------------------------------------------------------------
   // "notfound" only when the castings list loaded and this id isn't in it, so a
@@ -1551,11 +1547,6 @@ function JobReview() {
                       />
                     </div>
                     <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
-                    {current.status === "shortlisted" && liveLinkCount > 0 && (
-                      <p className="hint mt-1.5">
-                        Booked people stay on the client link{liveLinkCount === 1 ? "" : "s"} with a Booked tag.
-                      </p>
-                    )}
                   </div>
 
                   {/* Notes sit right under the decision: they're used on almost everyone. */}
@@ -1587,19 +1578,18 @@ function JobReview() {
                       Delete applicant
                     </button>
                     <p className="mt-3 hidden text-center text-xs text-neutral-500 lg:block">
-                      Arrows move between people, S shortlists.{" "}
                       <button
                         type="button"
                         onClick={() => setShowShortcuts(true)}
                         className="underline decoration-neutral-300 underline-offset-2 hover:text-nice-black hover:decoration-nice-black"
                       >
-                        All shortcuts
+                        Keyboard shortcuts
                       </button>
                     </p>
                   </div>
                   {/* The fade: stuck to the bottom while there's more below, and
                       after the last line once you reach the end, so it never
-                      greys out the shortcuts hint. */}
+                      greys out the shortcuts link. */}
                   <div aria-hidden="true" className="pointer-events-none sticky bottom-0 hidden h-8 shrink-0 bg-gradient-to-t from-white lg:block" />
                 </>
               )}
