@@ -245,10 +245,11 @@ function UnsavedBack({ onBack }: { onBack: () => void }) {
 /** Where the page shows below the bars that stay at the top as you scroll. */
 function coveredTop() {
   let bottom = 0;
+  // top to bottom: each bar counts if it's stuck against the one above it
   for (const el of document.querySelectorAll<HTMLElement>("header, [data-sticky-bar]")) {
     if (getComputedStyle(el).position !== "sticky") continue;
     const box = el.getBoundingClientRect();
-    if (box.top <= 1) bottom = Math.max(bottom, box.bottom);
+    if (box.top <= bottom + 1) bottom = Math.max(bottom, box.bottom);
   }
   return bottom;
 }
@@ -656,6 +657,54 @@ export default function WebsitePage() {
       .querySelector<HTMLElement>(`[aria-controls="panel-${CSS.escape(closed[closed.length - 1])}"]`)
       ?.focus({ preventScroll: true });
   }, [open]);
+
+  /*
+   * The bars that stay at the top as you scroll: the site's header, then the tabs, then
+   * the name of whoever's panel you're in. Their heights go into CSS variables, so each
+   * one sits just under the one above, on every screen size.
+   */
+  const mainRef = useRef<HTMLElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const searchRowRef = useRef<HTMLDivElement>(null);
+  const boardShown = !!manifest;
+  useLayoutEffect(() => {
+    const main = mainRef.current;
+    const tabs = tabsRef.current;
+    if (!main || !tabs) return;
+    const header = document.querySelector("header");
+    const measure = () => {
+      const h = header && getComputedStyle(header).position === "sticky" ? header.getBoundingClientRect().height : 0;
+      main.style.setProperty("--np-top", `${Math.round(h)}px`);
+      main.style.setProperty("--np-sticky", `${Math.round(h + tabs.getBoundingClientRect().height)}px`);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (header) ro.observe(header);
+    ro.observe(tabs);
+    return () => ro.disconnect();
+  }, [boardShown]);
+  /** The search row has scrolled away under the bars: the tabs then show what's narrowing the list. */
+  const [searchAway, setSearchAway] = useState(false);
+  useEffect(() => {
+    if (!boardShown) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const row = searchRowRef.current;
+      setSearchAway(!!row && row.getBoundingClientRect().bottom <= coveredTop());
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    check();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [boardShown]);
 
   /** The last click on a move arrow, so a quick second click in the same spot moves the same person again. */
   const lastArrow = useRef<{ slug: string; dir: -1 | 1; x: number; y: number; at: number } | null>(null);
@@ -2089,54 +2138,78 @@ export default function WebsitePage() {
       </p>
 
       {/* room at the bottom so a message never sits over the last rows */}
-      <main id="main" className="mx-auto max-w-5xl px-5 sm:px-6 pt-8 pb-24">
+      <main ref={mainRef} id="main" className="mx-auto max-w-5xl px-5 sm:px-6 pt-8 pb-24">
         <div ref={publishNoteSpot} />
         {isPhone && publishNote && (
           <div className="-mt-3 mb-5 rounded-lg border border-nice-border bg-neutral-50 px-3 py-2.5">{publishNote}</div>
         )}
-        <div className="mb-6">
+        <div className="mb-4">
           <h1 className="text-2xl font-semibold">Website</h1>
           <p className="mt-1 text-[13px] text-neutral-500">
             {manifest.board.length} live · {waiting.length} pending · {plural(totalPhotos, "photo")} on the site
           </p>
         </div>
 
-        {/* tabs read as quiet text, underlined when active */}
-        <div role="tablist" aria-label="Board" className="mb-4 flex items-center gap-5 border-b border-nice-border">
-          {([
-            ["live", "Live", manifest.board.length],
-            ["waiting", "Pending", waiting.length],
-          ] as const).map(([key, label, count]) => (
+        {/* tabs read as quiet text, underlined when active. They stay at the top as you
+            scroll, so the other tab (and a search to clear) is never a long way back up. */}
+        <div
+          ref={tabsRef}
+          data-sticky-bar=""
+          style={{ top: "var(--np-top, 0px)" }}
+          className="sticky z-20 mb-4 flex items-center gap-5 border-b border-nice-border bg-white pt-2 shadow-[-6px_0_white,6px_0_white]"
+        >
+          <div role="tablist" aria-label="Board" className="flex shrink-0 items-center gap-5">
+            {([
+              ["live", "Live", manifest.board.length],
+              ["waiting", "Pending", waiting.length],
+            ] as const).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                id={`tab-${key}`}
+                aria-selected={tab === key}
+                aria-controls="board-panel"
+                tabIndex={tab === key ? 0 : -1}
+                onClick={() => {
+                  if (tab !== key) setView({ tab: key }, { push: true });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  const next = key === "live" ? "waiting" : "live";
+                  setView({ tab: next }, { push: true });
+                  document.getElementById(`tab-${next}`)?.focus();
+                }}
+                className={`relative -mb-px border-b-2 pb-2.5 text-sm whitespace-nowrap transition-colors max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-top-2 max-sm:before:bottom-0 ${
+                  tab === key
+                    ? "border-nice-black font-medium text-nice-black"
+                    : "border-transparent text-neutral-500 hover:text-nice-black"
+                }`}
+              >
+                {label} <span className="tabular-nums text-neutral-500">{count}</span>
+              </button>
+            ))}
+          </div>
+          {searchAway && (query.trim() || onlyOverdue) && (
             <button
-              key={key}
               type="button"
-              role="tab"
-              id={`tab-${key}`}
-              aria-selected={tab === key}
-              aria-controls="board-panel"
-              tabIndex={tab === key ? 0 : -1}
-              onClick={() => {
-                if (tab !== key) setView({ tab: key }, { push: true });
-              }}
-              onKeyDown={(e) => {
-                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                e.preventDefault();
-                const next = key === "live" ? "waiting" : "live";
-                setView({ tab: next }, { push: true });
-                document.getElementById(`tab-${next}`)?.focus();
-              }}
-              className={`relative -mb-px border-b-2 pb-2.5 text-sm transition-colors max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-top-2 max-sm:before:bottom-0 ${
-                tab === key
-                  ? "border-nice-black font-medium text-nice-black"
-                  : "border-transparent text-neutral-500 hover:text-nice-black"
-              }`}
+              onClick={() => showEveryone({ q: "", attention: false })}
+              title="Show everyone"
+              aria-label={`Show everyone, not just ${[query.trim() && `“${query.trim()}”`, onlyOverdue && "who needs attention"].filter(Boolean).join(" and ")}`}
+              className="mb-1.5 ml-auto flex h-6 min-w-0 items-center gap-1 rounded-full border border-nice-border pr-1.5 pl-2.5 text-[12px] text-nice-black hover:bg-neutral-50"
             >
-              {label} <span className="tabular-nums text-neutral-500">{count}</span>
+              <span className="truncate">
+                {query.trim() && `“${query.trim()}”`}
+                {query.trim() && onlyOverdue && " · "}
+                {onlyOverdue && <span className="text-amber-700">needs attention</span>}
+              </span>
+              <CrossIcon className="size-3 shrink-0 text-neutral-500" />
             </button>
-          ))}
+          )}
         </div>
 
-        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div ref={searchRowRef} className="mb-4 flex flex-wrap items-center gap-2">
           {/* never narrower than "Find a person" (plus the space the browser keeps for its clear button):
               on small phones, under about 370px, the chip goes under it instead */}
           <div className="relative isolate min-w-42 flex-1 sm:max-w-64">
@@ -2330,8 +2403,18 @@ export default function WebsitePage() {
                     if ((e.target as Element).closest("button, a, input, select, label")) return;
                     toggleOpen(slug);
                   }}
+                  // Open, their name stays at the top while you look through a long panel,
+                  // so it can be closed (or you can see whose it is) from anywhere in it.
+                  // Not on phones, where the name takes two lines: the panel ends with Close.
+                  style={isOpen ? { top: "var(--np-sticky, 0px)" } : undefined}
                   className={`group/row flex items-center gap-2 sm:gap-3 py-2 sm:py-1.5 pr-1 rounded-lg hover:bg-neutral-50 cursor-pointer select-none transition-[background-color,opacity] ${
                     draggingRow === slug ? "opacity-40" : ""
+                  } ${
+                    isOpen
+                      ? `sm:sticky sm:z-10 sm:shadow-[-6px_0_white,6px_0_white] ${
+                          flash?.slug === slug ? (flash.tone === "error" ? "sm:bg-red-50" : "sm:bg-neutral-100") : "sm:bg-white"
+                        }`
+                      : ""
                   }`}
                 >
                   {reorderable && (
@@ -2751,6 +2834,11 @@ export default function WebsitePage() {
                         </IconButton>
                       </div>
                     )}
+                    <div className="mt-3 flex justify-end sm:hidden">
+                      <button type="button" onClick={() => toggleOpen(slug)} aria-label={`Close ${name}`} className="btn btn-ghost btn-sm">
+                        Close
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
