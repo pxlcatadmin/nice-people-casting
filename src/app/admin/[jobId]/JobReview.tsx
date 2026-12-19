@@ -724,6 +724,19 @@ function JobReview() {
     }
   };
 
+  // Right after the person on screen changes (Next, or the one you just
+  // shortlisted left the filter and the next took their place), the status
+  // buttons and S, B, R and N wait a moment, so a double tap or a quick second
+  // press can't mark the next person too.
+  const personShownAt = useRef(0);
+  useLayoutEffect(() => {
+    personShownAt.current = performance.now();
+  }, [currentId]);
+  const pressStatus = (s: Submission, status: Status) => {
+    if (performance.now() - personShownAt.current < 400) return;
+    changeStatus(s, status);
+  };
+
   // Several people at once from the bulk bar: one request, all or nothing, with Undo.
   const [bulkSaving, setBulkSaving] = useState(false);
   const patchStatuses = async (ids: string[], status: Status) => {
@@ -1089,11 +1102,11 @@ function JobReview() {
         e.preventDefault();
         goToIndex(filtered.length - 1);
       } else if (current && !e.repeat) {
-        const toggle = (status: Status) => changeStatus(current, current.status === status ? "new" : status);
+        const toggle = (status: Status) => pressStatus(current, current.status === status ? "new" : status);
         if (key === "s") toggle("shortlisted");
         else if (key === "b") toggle("booked");
         else if (key === "r") toggle("rejected");
-        else if (key === "n") changeStatus(current, "new");
+        else if (key === "n") pressStatus(current, "new");
       }
     };
 
@@ -1565,10 +1578,10 @@ function JobReview() {
                       <ShortlistButton
                         status={current.status}
                         saving={savingStatus.has(current.id)}
-                        onChange={(next) => changeStatus(current, next)}
+                        onChange={(next) => pressStatus(current, next)}
                       />
                     </div>
-                    <BookRejectButtons status={current.status} onChange={(next) => changeStatus(current, next)} />
+                    <BookRejectButtons status={current.status} onChange={(next) => pressStatus(current, next)} />
                   </div>
 
                   {/* Notes sit right under the decision: they're used on almost everyone. */}
@@ -1625,7 +1638,7 @@ function JobReview() {
               hasNext={currentIndex < filtered.length - 1}
               onPrev={() => goToIndex(currentIndex - 1)}
               onNext={() => goToIndex(currentIndex + 1)}
-              onStatus={(next) => changeStatus(current, next)}
+              onStatus={(next) => pressStatus(current, next)}
               media={mediaEl}
             />
           )}
