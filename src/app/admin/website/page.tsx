@@ -13,7 +13,7 @@ import { PhotoTile } from "@/components/web/PhotoTile";
 import { PhotoView } from "@/components/web/PhotoView";
 import { useRowDrag } from "@/components/web/useRowDrag";
 import { useBoardView } from "@/components/web/useBoardView";
-import { overlaysClosed, useOverlayHistory } from "@/components/ui/overlayHistory";
+import { overlaysClosed } from "@/components/ui/overlayHistory";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import {
@@ -237,12 +237,6 @@ function readStoredDrafts(): Record<string, Draft> {
   }
 }
 
-/** Gives a details editor with unsaved changes a Back step of its own, so Back asks first. */
-function UnsavedBack({ onBack }: { onBack: () => void }) {
-  useOverlayHistory(true, onBack);
-  return null;
-}
-
 /** Where the page shows below the bars that stay at the top as you scroll. */
 function coveredTop() {
   let bottom = 0;
@@ -275,9 +269,6 @@ export default function WebsitePage() {
    * comparing two people or uploading to both impossible. Each tab keeps its
    * own: switching to Pending and back finds the same people open.
    */
-  const { view, setView } = useBoardView(!!manifest);
-  const open = useMemo(() => new Set(view.open), [view.open]);
-  const { tab, attention: onlyOverdue, q: query } = view;
   /** Signings hidden on this visit, so showing one again can put it straight back. */
   const hiddenHere = useRef(new Map<string, { signing: NewSigning; at: number }>());
   /** People being moved and signings being added, each shown busy on its own row. */
@@ -316,6 +307,19 @@ export default function WebsitePage() {
    * session too, so a reload (or the browser dropping the page) doesn't lose them.
    */
   const [drafts, setDrafts] = useState<Record<string, Draft>>(readStoredDrafts);
+  /** Of the details being edited, the ones that differ from what's saved. */
+  const unsaved = useMemo(
+    () => (manifest ? Object.keys(drafts).filter((s) => isDraftChanged(drafts[s], manifest.models[s])) : []),
+    [drafts, manifest]
+  );
+  /** Asks before a Back that would close someone with unsaved details (set further down). */
+  const askBackRef = useRef<(slugs: string[]) => void>(() => {});
+  const { view, setView, finishBack, keepView } = useBoardView(!!manifest, {
+    unsaved,
+    ask: (slugs) => askBackRef.current(slugs),
+  });
+  const open = useMemo(() => new Set(view.open), [view.open]);
+  const { tab, attention: onlyOverdue, q: query } = view;
   const [savingDetails, setSavingDetails] = useState<string | null>(null);
   /** Photos currently uploading, shown straight away so the wait is visible. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -767,13 +771,30 @@ export default function WebsitePage() {
       for (const s of changed) delete next[s];
       return next;
     });
-    // Each had a Back step of its own while unsaved: let those go first.
+    // While unsaved, Back had a step of its own that asks: let it go first.
     await overlaysClosed();
     return true;
   };
   const discardEditsRef = useRef(discardEdits);
   useEffect(() => {
     discardEditsRef.current = discardEdits;
+  });
+  /**
+   * Back would close someone with details typed but not saved (or leave the board): ask.
+   * Discard and the Back goes ahead; Keep editing and you stay where you are.
+   */
+  const askingBack = useRef(false);
+  const askBack = (slugs: string[]) => {
+    if (askingBack.current) return;
+    askingBack.current = true;
+    void discardEdits(slugs).then((ok) => {
+      askingBack.current = false;
+      if (ok) finishBack();
+      else keepView();
+    });
+  };
+  useEffect(() => {
+    askBackRef.current = askBack;
   });
   /** After the editor closes, back to its Edit details (unless you've moved on). */
   const focusEdit = (slug: string) =>
@@ -2608,10 +2629,6 @@ export default function WebsitePage() {
                         aria-label={`Details for ${name}`}
                         className="mb-4 rounded-lg border border-nice-border bg-neutral-50/70 p-3 sm:p-4"
                       >
-                        {/* while something's changed, Back asks before throwing it away */}
-                        {unsaved && (
-                          <UnsavedBack onBack={() => void discardEdits([slug]).then((ok) => ok && focusEdit(slug))} />
-                        )}
                         <label htmlFor={`name-${slug}`} className="label text-xs">
                           Name on the site
                         </label>

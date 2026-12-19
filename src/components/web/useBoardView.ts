@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { overlayEntryState } from "@/components/ui/overlayHistory";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { overlayEntryState, useOverlayHistory } from "@/components/ui/overlayHistory";
 
 /*
  * What the Website board is showing (tab, search, Needs attention, open people),
@@ -22,6 +22,14 @@ import { overlayEntryState } from "@/components/ui/overlayHistory";
  *   entry shows is noted in sessionStorage, by its place in this visit's entries.
  * - Each entry remembers its scroll position: Back, Forward, a reload and coming
  *   back from another page put you where you were.
+ * - Details typed but not saved: the Back that would close that person (or leave
+ *   the board) asks first, and only that one. Until then Back closes whoever was
+ *   opened after them as usual. Any Back or Forward that would close them lands,
+ *   leaves the screen as it is and asks; after the answer the entries ahead are put
+ *   back, so Forward still goes where it went. On the newest entry, or where Back
+ *   would leave the board, a step of its own sits on top as well, like a dialog's,
+ *   so the Back lands on that and nothing moves (two quick Backs land one entry
+ *   further down, which still asks).
  *
  *   /admin/website?tab=pending&q=isla&attention=1&open=isla,leo
  */
@@ -157,6 +165,32 @@ function landingFor(list: Run, pos: number, dir: number, now: BoardView, closedA
   return dir < 0 ? -1 : list.length;
 }
 
+/**
+ * What the next Back does: the people it closes, or it leaves the board. `ahead`: there
+ * are entries of this visit ahead of this one (Forward goes somewhere).
+ */
+type NextBack = { closes: string[]; leaves: boolean; ahead: boolean };
+const sameBack = (a: NextBack, b: NextBack) =>
+  a.leaves === b.leaves && a.ahead === b.ahead && a.closes.join() === b.closes.join();
+function nextBack(e: Entry | null, now: BoardView, closedAt: Record<string, number>): NextBack {
+  // Not marked yet: the board was only just arrived at, so Back leaves it.
+  if (!e) return { closes: now.open, leaves: true, ahead: false };
+  const list = runOf(e);
+  const ahead = !!list && list.length > e.pos + 1;
+  const to = list ? landingFor(list, e.pos, -1, now, closedAt) : e.pos === 0 ? -1 : null;
+  if (to !== null && to < 0) return { closes: now.open, leaves: true, ahead };
+  // Not known: Back goes one entry at a time, and the last person opened is the likeliest to go.
+  if (to === null || !list?.[to]) return { closes: now.open.slice(-1), leaves: false, ahead };
+  const v = shown(list[to]!, closedAt);
+  return { closes: now.open.filter((s) => !v.open.includes(s)), leaves: false, ahead };
+}
+
+/** How many dialog steps (overlayHistory) are on top of the board's entry where we are. */
+function overlayDepth() {
+  const m = overlayEntryState()?.npOverlay as { d?: unknown } | undefined;
+  return typeof m?.d === "number" ? m.d : 0;
+}
+
 /*
  * Back or Forward onto an entry made before a reload. Every entry carries Next's own copy
  * of the page, and one made before the reload holds the copy from before it. Next swaps
@@ -198,12 +232,19 @@ if (typeof window !== "undefined") {
  * The board's view, in the address and history. `ready` is false until the board
  * has loaded: a scroll position is only put back once the rows are there.
  *
- *   const { view, setView } = useBoardView(!!manifest);
+ *   const { view, setView } = useBoardView(!!manifest, { unsaved, ask });
  *   setView({ tab: "waiting" }, { push: true });     // a new entry
  *   setView({ q: "isla" });                          // the same entry
  *   setView({ open: [] }, { closed: ["isla"] });     // closed by hand
+ *
+ * `unsaved`: people with details typed but not saved. A Back that would close one of
+ * them (or leave the board) calls `ask(them)` instead; the page asks, then calls
+ * `finishBack()` (discarded: the Back goes ahead) or `keepView()` (kept: stay put).
  */
-export function useBoardView(ready: boolean) {
+export function useBoardView(
+  ready: boolean,
+  { unsaved = [], ask }: { unsaved?: string[]; ask?: (slugs: string[]) => void } = {}
+) {
   const [view, setViewState] = useState<BoardView>(() =>
     typeof window === "undefined" || window.location.pathname !== PATH ? EMPTY : readView(window.location.search)
   );
@@ -213,6 +254,25 @@ export function useBoardView(ready: boolean) {
   const stepping = useRef<number | null>(null);
   /** A jump over entries with nothing to show, on its way (its landing is shown as usual). */
   const jumping = useRef<number | null>(null);
+  /** A step or jump of ours is on its way: nothing else touches history until it lands. */
+  const [moving, setMoving] = useState(false);
+  /** What the next Back does, for the unsaved-details step. */
+  const [back, setBack] = useState<NextBack>(() =>
+    typeof window === "undefined" || window.location.pathname !== PATH
+      ? { closes: [], leaves: false, ahead: false }
+      : nextBack(readEntry(), readView(window.location.search), readMap(CLOSED_KEY))
+  );
+  /**
+   * A Back or Forward that would have closed someone with unsaved details landed, and the
+   * screen stayed as it was while they're asked: the entry it landed on, which way it went,
+   * and the entry the screen is showing.
+   */
+  const held = useRef<{ entry: Entry; dir: number; from: Entry | null } | null>(null);
+  /** Views shown by Back and Forward so far, to tell whether an answer is still about the same Back. */
+  const moves = useRef(0);
+  const askedAt = useRef(-1);
+  /** The unsaved-details step is taken off for a moment, to come back on top of a new entry. */
+  const [paused, setPaused] = useState(false);
   const searchTimer = useRef<number | undefined>(undefined);
   /** Landings in a row with nothing to show, after a jump: a guard against going round in circles. */
   const skips = useRef(0);
@@ -226,6 +286,60 @@ export function useBoardView(ready: boolean) {
   useEffect(() => {
     readyRef.current = ready;
   });
+
+  /*
+   * Details typed but not saved: while the next Back would close one of those people, a
+   * step of its own on top, so that Back lands on it and asks with nothing moved. Only
+   * then: Back closes anyone opened after them first, as usual. Not while there are
+   * entries ahead (its step would take their place, and Forward would stop working):
+   * that Back lands and asks instead (see onPop). Always where Back leaves the board,
+   * which nothing could stop once it went. Never while a step of ours is on its way,
+   * which a new entry would throw off.
+   */
+  const guarded = useMemo(
+    () =>
+      moving || paused
+        ? []
+        : unsaved.filter((s) => back.leaves || (!back.ahead && back.closes.includes(s))),
+    [moving, paused, unsaved, back]
+  );
+  const unsavedRef = useRef(unsaved);
+  const guardedRef = useRef(guarded);
+  const askRef = useRef(ask);
+  useLayoutEffect(() => {
+    unsavedRef.current = unsaved;
+    guardedRef.current = guarded;
+    askRef.current = ask;
+  });
+  const askFirst = useCallback((slugs: string[]) => {
+    askedAt.current = moves.current;
+    askRef.current?.(slugs);
+  }, []);
+  useOverlayHistory(guarded.length > 0, () => askFirst(guardedRef.current));
+  // Back on after a moment, so the step goes on top of the entry that took its place.
+  useEffect(() => {
+    if (!paused) return;
+    const t = window.setTimeout(() => setPaused(false), 0);
+    return () => window.clearTimeout(t);
+  }, [paused]);
+
+  /** Note what the next Back does, from where we are now. */
+  const refreshBack = useCallback(() => {
+    const b = nextBack(entryRef.current, viewRef.current, closedAt.current);
+    setBack((was) => (sameBack(was, b) ? was : b));
+  }, []);
+
+  /**
+   * A new entry of ours above the one we're on. If the unsaved-details step is the one on
+   * top, this entry takes its place, and the step comes back above it if it's still needed
+   * (left under it, the step would throw Back off: it isn't one of the board's entries).
+   */
+  const putEntry = useCallback((e: Entry, search: string) => {
+    if (guardedRef.current.length > 0 && overlayDepth() === 1) {
+      window.history.replaceState({ [KEY]: e }, "", PATH + search);
+      setPaused(true);
+    } else window.history.pushState({ [KEY]: e }, "", PATH + search);
+  }, []);
 
   const replaceEntry = useCallback((search: string, { keepSeq = false } = {}) => {
     const cur = readEntry() ?? entryRef.current ?? { id: newId(), pos: 0, seq: 0, run: newId() };
@@ -243,14 +357,17 @@ export function useBoardView(ready: boolean) {
   /** A quiet step back or forward through our own entries: the screen already shows where it lands. */
   const stepQuietly = useCallback(
     (delta: number) => {
+      setMoving(true);
       stepping.current = window.setTimeout(() => {
         // It never landed (the browser ignored it): just write the address.
         stepping.current = null;
+        setMoving(false);
         replaceEntry(viewSearch(viewRef.current));
+        refreshBack();
       }, 1000);
       window.history.go(delta);
     },
-    [replaceEntry]
+    [replaceEntry, refreshBack]
   );
 
   const flushSearch = useCallback(() => {
@@ -279,7 +396,7 @@ export function useBoardView(ready: boolean) {
         const base = readEntry() ?? entryRef.current;
         const e: Entry = { id: newId(), pos: (base?.pos ?? 0) + 1, seq: nextSeq(), run: base?.run ?? newId() };
         try {
-          window.history.pushState({ [KEY]: e }, "", PATH + search);
+          putEntry(e, search);
           entryRef.current = e;
           remember(e, search, { cut: true });
         } catch {
@@ -313,7 +430,7 @@ export function useBoardView(ready: boolean) {
       }
       replaceEntry(search);
     },
-    [flushSearch, replaceEntry, stepQuietly]
+    [flushSearch, replaceEntry, stepQuietly, putEntry]
   );
 
   const setView = useCallback(
@@ -328,9 +445,131 @@ export function useBoardView(ready: boolean) {
       viewRef.current = next;
       setViewState(next);
       write(before, next, !!how.push);
+      refreshBack();
     },
-    [write]
+    [write, refreshBack]
   );
+
+  /**
+   * Show what the entry a Back or Forward landed on shows. `onTop`: the entries ahead of
+   * it were put back and we're on the top one: back down to it, quietly.
+   */
+  const showLanded = useCallback(
+    (landed: Entry | null, next: BoardView, dir: number, onTop: Entry | null = null) => {
+      moves.current++;
+      viewRef.current = next;
+      setViewState(next);
+      if (landed) {
+        const y = readMap(SCROLL_KEY)[landed.id];
+        if (typeof y === "number") pendingScroll.current = y;
+      }
+      // Going back, and the entries below this one show the same: settle on the lowest of
+      // them now, quietly, so the next Back moves on straight away too.
+      // On a dialog's leftover entry its own code steps off it: leave that alone.
+      const list = landed && overlayEntryState() === null ? runOf(landed) : null;
+      const to = dir < 0 && landed && list ? lowestShowing(list, landed.pos, next, closedAt.current) : landed?.pos;
+      const here = onTop ?? landed;
+      if (here && to !== undefined && to !== here.pos) stepQuietly(to - here.pos);
+      refreshBack();
+    },
+    [stepQuietly, refreshBack]
+  );
+
+  /** What an entry shows: its address, less anyone closed by hand after it was written. */
+  const landedView = useCallback(
+    (landed: Entry | null) => {
+      const next = readView(window.location.search);
+      const seq = landed?.seq ?? 0;
+      const kept = next.open.filter((s) => !((closedAt.current[s] ?? -1) > seq));
+      if (kept.length === next.open.length) return next;
+      replaceEntry(viewSearch({ ...next, open: kept }), { keepSeq: true });
+      return { ...next, open: kept };
+    },
+    [replaceEntry]
+  );
+
+  /**
+   * The entries of this visit ahead of the one we're on (`at`), put back as they were:
+   * the question's own step took their place. Forward then still goes where it went.
+   * `keep`: the entry the screen was showing, which keeps its scroll position. Returns
+   * the top one (we're on it now), or null if there were none.
+   */
+  const restoreAhead = useCallback(
+    (at: Entry, keep: Entry | null) => {
+      const list = runOf(at);
+      const upTo = Math.max(at.pos, keep && keep.run === at.run ? keep.pos : 0) + 10;
+      let top: Entry | null = null;
+      for (let p = at.pos + 1; list && p < list.length && p <= upTo; p++) {
+        const k = list[p];
+        if (!k) break;
+        const id = keep && keep.run === at.run && keep.pos === p ? keep.id : newId();
+        const e: Entry = { id, pos: p, seq: k.q, run: at.run };
+        try {
+          putEntry(e, k.s);
+        } catch {
+          break;
+        }
+        entryRef.current = e;
+        remember(e, k.s, { cut: true });
+        top = e;
+      }
+      return top;
+    },
+    [putEntry]
+  );
+
+  /**
+   * After "Discard your changes?" (yes): the Back goes ahead. If it had already landed
+   * (the screen was kept while asking) that's shown now; otherwise it goes now.
+   */
+  const finishBack = useCallback(() => {
+    const h = held.current;
+    held.current = null;
+    if (askedAt.current !== moves.current || window.location.pathname !== PATH) return;
+    if (!h) {
+      window.history.back();
+      return;
+    }
+    const landed = readEntry();
+    entryRef.current = landed;
+    const next = landedView(landed);
+    const top = landed ? restoreAhead(landed, h.from) : null;
+    showLanded(landed, next, h.dir, top);
+  }, [showLanded, landedView, restoreAhead]);
+
+  /**
+   * After "Keep editing": you stay where you are. If a Back or Forward had already
+   * landed, the entries ahead go back as they were and we step quietly back to the one
+   * the screen is showing: the address matches again, Back carries on from there as
+   * before (closing whoever was opened after them first, then asking again), and
+   * Forward still goes where it went.
+   */
+  const keepView = useCallback(() => {
+    const h = held.current;
+    held.current = null;
+    if (!h || askedAt.current !== moves.current || window.location.pathname !== PATH) return;
+    const at = readEntry() ?? h.entry;
+    const from = h.from && h.from.run === at.run && h.from.pos !== at.pos ? h.from : null;
+    const top = restoreAhead(at, from);
+    const here = top ?? at;
+    if (from && (from.pos < at.pos || (top && top.pos >= from.pos))) {
+      if (from.pos !== here.pos) stepQuietly(from.pos - here.pos);
+      else refreshBack();
+      return;
+    }
+    // Where the screen's entry was isn't known: one showing the screen, on top.
+    const search = viewSearch(viewRef.current);
+    const e: Entry = { id: newId(), pos: here.pos + 1, seq: nextSeq(), run: at.run };
+    try {
+      putEntry(e, search);
+    } catch {
+      return;
+    }
+    saveScroll(e.id, window.scrollY);
+    entryRef.current = e;
+    remember(e, search, { cut: true });
+    refreshBack();
+  }, [putEntry, refreshBack, restoreAhead, stepQuietly]);
 
   // Arriving: mark this entry, and take over scroll restoration (the board loads
   // after the browser would have restored it, so it always landed at the top).
@@ -400,7 +639,8 @@ export function useBoardView(ready: boolean) {
     const onPop = () => {
       const from = entryRef.current;
       // Where we were on the entry we just left (scroll restoration is ours, so it hasn't moved).
-      if (from && readyRef.current) saveScroll(from.id, window.scrollY);
+      // Not while a Back is held: the screen isn't showing that entry.
+      if (from && readyRef.current && !held.current) saveScroll(from.id, window.scrollY);
       if (window.location.pathname !== PATH) {
         // Leaving the board: Next takes it from here.
         leftByTraverse.current = true;
@@ -422,36 +662,67 @@ export function useBoardView(ready: boolean) {
           stepQuietly(to - landed.pos);
           return;
         }
+        setMoving(false);
         // Where you are stays put: you closed someone, you didn't go back anywhere.
         const s = viewSearch(viewRef.current);
         if (s !== window.location.search) replaceEntry(s);
+        // Next writes down the address it last heard of when it catches up, a moment later:
+        // after entries put back just before this step, the top one's. Ours again after it.
+        for (const ms of [60, 200, 600]) {
+          window.setTimeout(() => {
+            const busy = stepping.current !== null || jumping.current !== null || held.current !== null;
+            if (busy || !landed || entryRef.current?.id !== landed.id || window.location.pathname !== PATH) return;
+            const now = viewSearch(viewRef.current);
+            if (now !== window.location.search) replaceEntry(now, { keepSeq: true });
+          }, ms);
+        }
+        refreshBack();
         return;
       }
       const ourJump = jumping.current !== null;
       if (ourJump) {
         window.clearTimeout(jumping.current!);
         jumping.current = null;
+        setMoving(false);
       }
 
-      let next = readView(window.location.search);
       // Someone closed by hand after this entry was written stays closed.
-      const seq = landed?.seq ?? 0;
-      const kept = next.open.filter((s) => !((closedAt.current[s] ?? -1) > seq));
-      if (kept.length !== next.open.length) {
-        next = { ...next, open: kept };
-        replaceEntry(viewSearch(next), { keepSeq: true });
-      }
+      const next = landedView(landed);
       const dir = landed && from && landed.run === from.run ? Math.sign(landed.pos - from.pos) : 0;
-      // On a dialog's leftover entry its own code steps off it: leave that alone.
-      const dialogEntry = overlayEntryState() !== null;
-      const list = landed && !dialogEntry ? runOf(landed) : null;
+
+      // It would close someone with details typed but not saved: the screen stays as it is
+      // and they're asked (two Backs in quick succession, a long press on Back, a Back that
+      // came before their own step was back on top). The answer either shows this entry
+      // (Discard) or puts one showing the screen back above it (Keep editing).
+      const keep = viewRef.current.open.filter((s) => !next.open.includes(s) && unsavedRef.current.includes(s));
+      if (keep.length && landed) {
+        held.current = { entry: landed, dir: dir || -1, from: held.current ? held.current.from : from };
+        skips.current = 0;
+        refreshBack();
+        askFirst(keep);
+        return;
+      }
+      const wasHeld = held.current !== null;
+      held.current = null;
+      if (wasHeld && sameView(next, viewRef.current)) {
+        // Back where the screen is: nothing to do, and an answer still on its way changes nothing.
+        moves.current++;
+        refreshBack();
+        return;
+      }
 
       // Nothing changes on this entry: carry on the same way, so a press of Back always does something.
       if (sameView(next, viewRef.current) && landed && dir !== 0) {
         skips.current = ourJump ? skips.current + 1 : 0;
         if (skips.current >= 20) return;
+        // On a dialog's leftover entry its own code steps off it: leave that alone.
+        const list = overlayEntryState() === null ? runOf(landed) : null;
         const to = list ? landingFor(list, landed.pos, dir, next, closedAt.current) : null;
-        jumping.current = window.setTimeout(() => (jumping.current = null), 1500);
+        setMoving(true);
+        jumping.current = window.setTimeout(() => {
+          jumping.current = null;
+          setMoving(false);
+        }, 1500);
         // Straight there in one step (off the board's first entry: the page before it).
         if (to !== null && to !== landed.pos) window.history.go(to - landed.pos);
         else if (dir < 0) window.history.back();
@@ -459,22 +730,11 @@ export function useBoardView(ready: boolean) {
         return;
       }
       skips.current = 0;
-      viewRef.current = next;
-      setViewState(next);
-      if (landed) {
-        const y = readMap(SCROLL_KEY)[landed.id];
-        if (typeof y === "number") pendingScroll.current = y;
-      }
-      // Going back, and the entries below this one show the same: settle on the lowest of
-      // them now, quietly, so the next Back moves on straight away too.
-      if (dir < 0 && landed && list) {
-        const to = lowestShowing(list, landed.pos, next, closedAt.current);
-        if (to < landed.pos) stepQuietly(to - landed.pos);
-      }
+      showLanded(landed, next, dir);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [replaceEntry, stepQuietly]);
+  }, [replaceEntry, stepQuietly, refreshBack, askFirst, landedView, showLanded]);
 
   // Put a remembered scroll position back once its rows are on screen.
   useLayoutEffect(() => {
@@ -484,5 +744,5 @@ export function useBoardView(ready: boolean) {
     window.scrollTo(0, y);
   });
 
-  return { view, setView };
+  return { view, setView, finishBack, keepView };
 }
