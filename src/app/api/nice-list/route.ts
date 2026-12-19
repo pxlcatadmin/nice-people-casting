@@ -7,10 +7,6 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 const EMAIL_FROM = process.env.EMAIL_FROM || "Nice People <hello@nicepeople.au>";
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "info@nicepeople.au";
 
-const TALENT_TYPES = ["model", "creator", "actor", "other"];
-const PREFERRED_DAYS = ["weekday", "weekend", "either"];
-const REPRESENTED = ["yes", "no"];
-
 const FONT = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 
 // The real Nice People signature: the image from the info@ mailbox, then the
@@ -21,10 +17,6 @@ const SIGNATURE = `
 
 function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
-}
-
-function oneOf(value: unknown, allowed: string[]): string {
-  return typeof value === "string" && allowed.includes(value) ? value : "";
 }
 
 function esc(value: string): string {
@@ -72,6 +64,7 @@ function invalid(message: string) {
 
 type Entry = {
   email: string;
+  phone: string;
   first_name: string;
   last_name: string;
   city: string;
@@ -96,12 +89,7 @@ ${BODY(P(note))}
 <tr><td align="left" style="padding:16px 0 0;"><table cellpadding="0" cellspacing="0" border="0">
   ${row("Name", name)}
   ${row("Email", entry.email)}
-  ${row("City", entry.city)}
-  ${row("They are", entry.talent_types.join(", "))}
-  ${row("With an agency", entry.represented)}
-  ${row("Instagram", entry.instagram ? `@${entry.instagram}` : "")}
-  ${row("TikTok", entry.tiktok ? `@${entry.tiktok}` : "")}
-  ${row("Suits them", entry.preferred_days)}
+  ${row("Phone", entry.phone)}
   ${row("Came from", entry.source)}
 </table></td></tr>`),
   };
@@ -134,41 +122,47 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true });
     }
 
+    // The form asks for one name; the table keeps first and last apart.
+    const fullName = text(body.name, 160) || `${text(body.first_name, 80)} ${text(body.last_name, 80)}`.trim();
+    const [first, ...rest] = fullName.split(/\s+/);
+
     const entry: Entry = {
       email: text(body.email, 200).toLowerCase(),
-      first_name: text(body.first_name, 80),
-      last_name: text(body.last_name, 80),
-      city: text(body.city, 120),
-      talent_types: Array.isArray(body.talent_types)
-        ? TALENT_TYPES.filter((t) => body.talent_types.includes(t))
-        : [],
-      represented: oneOf(body.represented, REPRESENTED),
-      instagram: text(body.instagram, 80).replace(/^@+/, ""),
-      tiktok: text(body.tiktok, 80).replace(/^@+/, ""),
-      preferred_days: oneOf(body.preferred_days, PREFERRED_DAYS),
-      is_adult: body.is_adult === true,
+      phone: text(body.phone, 40),
+      first_name: first || "",
+      last_name: rest.join(" "),
+      city: "",
+      talent_types: [],
+      represented: "",
+      instagram: "",
+      tiktok: "",
+      preferred_days: "",
+      is_adult: false,
       source: text(body.source, 40),
     };
 
-    if (!entry.first_name) return invalid("Please add your first name.");
+    if (!entry.first_name) return invalid("Please add your name.");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(entry.email)) {
       return invalid("Please enter a valid email address.");
     }
-    if (!entry.city) return invalid("Please tell us your city or suburb.");
-    if (entry.talent_types.length === 0) {
-      return invalid("Please pick at least one that describes you.");
-    }
-    if (!entry.is_adult) {
-      return invalid("This one is for people 18 and over.");
+    if (entry.phone.replace(/\D/g, "").length < 8) {
+      return invalid("Please enter your phone number.");
     }
 
     // One row per email: putting your name down twice updates the first entry.
-    const { error: saveError } = await supabase
+    const row = { ...entry, updated_at: new Date().toISOString() };
+    let { error: saveError } = await supabase
       .from("nice_list")
-      .upsert(
-        { ...entry, updated_at: new Date().toISOString() },
-        { onConflict: "email" }
-      );
+      .upsert(row, { onConflict: "email" });
+    // Until the phone column is added, save without it. The phone still
+    // reaches the team in the email below, so nobody's number is lost.
+    if (saveError && /phone/i.test(saveError.message || "")) {
+      const { phone: _phone, ...withoutPhone } = row;
+      void _phone;
+      ({ error: saveError } = await supabase
+        .from("nice_list")
+        .upsert(withoutPhone, { onConflict: "email" }));
+    }
     const saved = !saveError;
     if (saveError) console.error("[nice-list] Save failed:", JSON.stringify(saveError));
 
