@@ -232,7 +232,16 @@ export class CastingStore {
    */
   showListCopy() {
     const list = listCopy(this.jobId);
-    if (!list) return;
+    if (!list) {
+      // The list had this casting when these applicants loaded, and its copy no
+      // longer does (deleted from the list): show loading, not the deleted casting,
+      // while the fresh copy checks.
+      if (this.data.loaded && this.dataList !== null && listRaw !== null) {
+        this.dataList = null;
+        this.set({ job: null, submissions: [], loaded: false, listCount: null });
+      }
+      return;
+    }
     if (this.data.job && this.data.loaded && list.text === this.dataList) return;
     // Opened or closed here since: the list may not know yet.
     const own = this.data.job && this.keepsOwn("job", this.appliedSince) ? this.data.job.status : null;
