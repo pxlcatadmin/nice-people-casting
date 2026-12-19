@@ -146,7 +146,7 @@ export function PhotoViewer({
             onClick={() => onIndex(index - 1)}
             disabled={index === 0}
             aria-label="Previous photo"
-            className="absolute left-2 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60 disabled:invisible"
+            className="absolute left-2 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60 disabled:cursor-default disabled:opacity-0"
           >
             <ChevronLeftIcon className="size-5" />
           </button>
@@ -155,7 +155,7 @@ export function PhotoViewer({
             onClick={() => onIndex(index + 1)}
             disabled={index === count - 1}
             aria-label="Next photo"
-            className="absolute right-2 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60 disabled:invisible"
+            className="absolute right-2 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60 disabled:cursor-default disabled:opacity-0"
           >
             <ChevronRightIcon className="size-5" />
           </button>
