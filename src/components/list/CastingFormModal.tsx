@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
-import { useConfirm } from "@/components/ui/UIProvider";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { AssetConfigEditor } from "./AssetConfigEditor";
 import { DEFAULT_ASSET_CONFIG, assetConfigError, mergeConfig, type AssetConfig } from "./assetConfig";
 import { slugProblem, slugify } from "./slug";
@@ -128,6 +128,7 @@ export function NewCastingModal({
 }) {
   const formId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [titleError, setTitleError] = useState("");
@@ -236,12 +237,14 @@ export function NewCastingModal({
               className="btn btn-ghost mr-auto -ml-3"
               disabled={creating}
               onClick={() => {
+                const cleared = draft;
                 onDraftChange(emptyDraft());
                 setError("");
                 setTitleError("");
                 setSlugError("");
                 setConfigChecked(false);
                 titleRef.current?.focus();
+                toast("Form cleared", { key: "casting-form-cleared", action: { label: "Undo", onClick: () => onDraftChange(cleared) } });
               }}
             >
               Clear form
