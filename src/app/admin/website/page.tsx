@@ -2378,6 +2378,9 @@ export default function WebsitePage() {
                       src={urls[`models/${slug}/${first}`]}
                       alt=""
                       draggable={false}
+                      // a long board fetches only the faces near the screen
+                      loading="lazy"
+                      decoding="async"
                       className="w-6 h-8 shrink-0 object-cover rounded-[3px] bg-neutral-100"
                     />
                   ) : (

@@ -68,6 +68,8 @@ export function PhotoTile({
       <img
         src={src}
         alt={`${personName}, photo ${n} of ${count}`}
+        loading="lazy"
+        decoding="async"
         className={`h-[100px] w-[72px] rounded-[4px] bg-neutral-100 object-cover pointer-fine:cursor-grab ${
           first ? "ring-2 ring-nice-black ring-offset-1" : ""
         }`}
