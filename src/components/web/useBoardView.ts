@@ -158,7 +158,8 @@ export function useBoardView(ready: boolean) {
       flushSearch();
       if (search === here) return;
       const cur = readEntry();
-      if (cur?.prev !== undefined && cur.prev === search) {
+      // Switching tab always makes a new entry, even back to the tab below, so Back retraces it.
+      if (!push && cur?.prev !== undefined && cur.prev === search) {
         // Back to exactly what the entry below shows: step off this one, like a dialog's X.
         stepping.current = window.setTimeout(() => {
           // It never landed (the browser ignored it): just write the address.
