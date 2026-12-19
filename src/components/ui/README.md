@@ -129,6 +129,14 @@ back where it was. Screen readers hear each toast once.
 
 `toast()` returns an id, so a page can take a toast back: `toast.dismiss(id)`.
 
+A message that can come again while it's still showing ("Saved", "Removed from your picks")
+takes a `key`: the new one replaces the old one, with a fresh timer, instead of stacking a
+second copy. Without a key every toast is its own.
+
+```tsx
+toast("Saved", { key: "saved" });
+```
+
 A bar fixed along the bottom of the screen lifts the toasts above it while it shows,
 so they never cover its buttons:
 
@@ -164,9 +172,19 @@ const ok = await confirm({
 if (!ok) return;
 ```
 
-Escape cancels. For `danger` the focus starts on Cancel and Enter never confirms:
-only a press of the red button does. Otherwise focus starts on the confirm button and
-Enter confirms. Screen readers read the body with the title.
+Escape, Back and (on phones) pulling it down all cancel. For `danger` the focus starts
+on Cancel and Enter never confirms: only a press of the red button does. Otherwise focus
+starts on the confirm button and Enter confirms. Screen readers read the body with the title.
+
+It answers once it has closed and its history entry (see Back, below) is gone, so the
+next line can go to another page, change the address or open another dialog:
+
+```tsx
+if (!(await confirm({ title: "Leave this page?", confirmLabel: "Leave" }))) return;
+router.push(href);   // safe: nothing steps back over it any more
+```
+
+Going to another page while it's open (a link, a long press on Back) answers it "no".
 
 ### Modal
 
@@ -193,6 +211,22 @@ height changes as you fill it in), a bottom sheet on phones. The body scrolls, t
 Focus goes to `data-autofocus` (or `autoFocus`), else the first field. Tab stays
 inside, and focus returns to the button that opened it.
 
+All of these close it the same way, through `onClose`, so a form that asks "Discard your
+changes?" first, or `dismissible={false}` while saving, holds for every one of them:
+
+- the X, Escape, a tap on the backdrop;
+- **Back**, swiping back on a phone, or Android's Back button (see Back, below);
+- on phones, **pulling the sheet down** by its top part (grab bar, title and X). Only a clear
+  downward pull from there counts: the body still scrolls, a short pull springs back, and if
+  it doesn't close (it asked first) it springs back too.
+
+Escape closes only the newest dialog or menu, and nothing on the page reacts to that
+Escape too. Something inside the dialog that wants Escape for itself (a note field that
+blurs first) calls `e.preventDefault()` in its own `onKeyDown`.
+
+`history={false}` turns Back off for a dialog whose page gives it a history entry itself
+(the client's picks sheet). Don't use it otherwise.
+
 ### Menu
 
 ```tsx
@@ -211,7 +245,9 @@ inside, and focus returns to the button that opened it.
 ```
 
 Never clipped by a card, flips up near the bottom of the screen, arrow keys move
-between items, Escape and outside clicks close it. A `hint` (grey text on the right) is
+between items. Escape, an outside click, Back and going to another page close it (Back in a
+dialog closes just the menu). A tap or click outside only closes it: the button or link
+under the finger isn't pressed as well. A `hint` (grey text on the right) is
 hidden from screen readers; for a real shortcut also pass `keyshortcuts: "E"`.
 
 A menu of choices (Open / Closed, a sort order) gives every item a `checked`: the chosen
@@ -223,6 +259,38 @@ items={[
   { label: "Closed", checked: !open, hint: "Not taking any", onSelect: () => setStatus("closed") },
 ]}
 ```
+
+### Back closes what's open: `useOverlayHistory()`
+
+From `overlayHistory.ts`. While a dialog or sheet is open it has a history entry of its own
+(same address), so Back, swiping back or Android's Back closes it instead of leaving the
+page, then the next Back leaves as normal. Closing it any other way steps back off its
+entry quietly. The page underneath never hears any of this: the job page's `?p=`, the
+application form's steps and Next's router only see real moves. A reload with one open
+lands on the page; Forward never reopens one or gets stuck on its entry.
+
+`Modal` does this itself. Something laid over the page that isn't a `Modal` (a full-screen
+viewer, a custom sheet) does it with:
+
+```tsx
+useOverlayHistory(open, () => setOpen(false));            // requestClose: may decline
+useOverlayHistory(open, close, { enabled: !pageHasItsOwn }); // off when the page manages it
+```
+
+and, for Escape in the same order as the dialogs and menus, `useEscapeLayer(open, close,
+() => ref.current)` from `overlays.ts`.
+
+Rules for pages:
+
+- **Changing the address straight after closing one** (`router.push`, `history.replaceState`)
+  waits until its entry is gone, or the step back lands on top of it:
+  `setOpen(false); afterOverlaysClosed(() => router.push(url));` (or `await overlaysClosed()`).
+  `useConfirm()` already does this.
+- **Replacing the address while one may be open** keeps its mark:
+  `history.replaceState(overlayEntryState(), "", url)`. Closing it then keeps that address.
+  A page's own `pushState` (a new person, a new step) stays as it is: that entry is the
+  page's, not the dialog's.
+- A page's own `popstate` listener needs no changes; it only hears real Back and Forward.
 
 ### Loading and errors
 
@@ -280,3 +348,6 @@ function onKeyDown(e: KeyboardEvent) {
   ...
 }
 ```
+
+A page's own Escape (closing its open rows, clearing ticks) never sees the Escape that
+closes a dialog or menu: that one stops before it reaches `document` or `window`.
