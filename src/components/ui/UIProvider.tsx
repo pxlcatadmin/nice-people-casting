@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { Modal } from "./Modal";
+import { afterOverlaysClosed } from "./overlayHistory";
 import { currentDialogSession, useDialogSession, useMenuOpen, useModalOnScreen } from "./overlays";
 
 /* ------------------------------------------------------------------ */
@@ -92,9 +93,12 @@ export function UIProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const settle = useCallback((ok: boolean) => {
-    resolver.current?.(ok);
+    const resolve = resolver.current;
     resolver.current = null;
     setPending(null);
+    // Answer once the dialog's history entry is gone, so whatever happens next (going to
+    // another page, changing the address, opening another dialog) isn't undone by its step back.
+    if (resolve) afterOverlaysClosed(() => resolve(ok));
   }, []);
 
   const value = useMemo(() => ({ toast, confirm }), [toast, confirm]);
@@ -132,6 +136,9 @@ export function useToast(): ToastFn {
  *   const confirm = useConfirm();
  *   if (!(await confirm({ title: "Delete this submission?", body: "This can't be undone.",
  *                         confirmLabel: "Delete", danger: true }))) return;
+ *
+ * It answers once the dialog has closed and its history entry is gone, so it's safe
+ * to go to another page or change the address straight after.
  */
 export function useConfirm(): ConfirmFn {
   return useUI("useConfirm").confirm;

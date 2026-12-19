@@ -51,6 +51,8 @@ export function PicksSheet({
     <Modal
       open={open}
       onClose={onClose}
+      // The page gives the sheet its own history entry (see openPicks in s/[token]/page.tsx).
+      history={false}
       title={`Your picks (${pickedCount})`}
       description="Your picks save automatically and we can see them."
       footer={

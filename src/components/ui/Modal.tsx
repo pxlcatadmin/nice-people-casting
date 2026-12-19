@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
+import { useOverlayHistory } from "./overlayHistory";
 import { useOverlay } from "./overlays";
 
 type ModalProps = {
@@ -25,6 +26,9 @@ type ModalProps = {
   "aria-describedby"?: string;
   /** "alertdialog" for confirmations. */
   role?: "dialog" | "alertdialog";
+  /** false for a page that gives this dialog a history entry itself (the client's picks sheet).
+   *  Otherwise Back or swiping back closes it, the same as its X. */
+  history?: boolean;
   className?: string;
   children?: ReactNode;
 };
@@ -80,7 +84,7 @@ const subscribeNothing = () => () => {};
  *
  * Focus goes to the first element with data-autofocus (or React autoFocus), else the
  * first field, else the dialog. Tab stays inside, and focus goes back to whatever
- * opened it when it closes.
+ * opened it when it closes. Back or swiping back closes it, like its X.
  */
 export function Modal({
   open,
@@ -94,6 +98,7 @@ export function Modal({
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
   role = "dialog",
+  history = true,
   className = "",
   children,
 }: ModalProps) {
@@ -110,6 +115,12 @@ export function Modal({
   useEffect(() => {
     latest.current = { onClose, dismissible };
   });
+
+  // Back or swiping back closes it, the same as its X (so a form with changes still asks
+  // first, and it stays open while saving). Closed any other way, it steps back off its entry.
+  useOverlayHistory(open && isClient, () => {
+    if (latest.current.dismissible) latest.current.onClose();
+  }, { enabled: history });
 
   useEffect(() => {
     if (!open) return;

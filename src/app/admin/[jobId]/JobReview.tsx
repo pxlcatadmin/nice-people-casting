@@ -6,6 +6,7 @@ import { AdminLink } from "@/components/AdminNav";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
+import { overlayEntryState } from "@/components/ui/overlayHistory";
 import {
   STATUSES,
   fullName,
@@ -447,7 +448,8 @@ function JobReview() {
     pushNextUrl.current = false;
     if (url === window.location.pathname + window.location.search) return;
     if (push) window.history.pushState(null, "", url);
-    else window.history.replaceState(null, "", url);
+    // Keeps an open dialog's history entry marked, so closing it still steps back off it.
+    else window.history.replaceState(overlayEntryState(), "", url);
   }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort]);
   // Back and Forward between this page's own entries.
   useEffect(() => {
