@@ -299,7 +299,7 @@ export function CastingCard({
           label={`Actions for ${job.title}`}
           items={menuItems}
           trigger={(props) => (
-            <IconButton {...props} aria-label={`More actions for ${job.title}`}>
+            <IconButton {...props} aria-label={`More actions for ${job.title}`} title="More actions">
               <DotsIcon />
             </IconButton>
           )}
