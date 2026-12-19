@@ -1422,23 +1422,30 @@ export default function WebsitePage() {
   const retryPending = (id: string) => {
     const entry = pendingPhotos.find((x) => x.id === id);
     if (!entry) return;
-    setUploadNotes((n) => {
-      const next = { ...n };
-      delete next[entry.slug];
-      return next;
-    });
+    clearUploadNote(entry.slug);
     setPendingPhotos((p) => p.map((x) => (x.id === id ? { ...x, failed: false } : x)));
     enqueue([entry]);
   };
 
   /** Give up on a failed tile. */
   const discardPending = (id: string) => {
+    const gone = pendingPhotos.find((x) => x.id === id);
+    // the last failed one gone: its note has nothing left to explain
+    if (gone && !pendingPhotos.some((x) => x.id !== id && x.slug === gone.slug && x.failed)) clearUploadNote(gone.slug);
     setPendingPhotos((p) => {
-      const gone = p.find((x) => x.id === id);
-      if (gone) URL.revokeObjectURL(gone.preview);
+      const g = p.find((x) => x.id === id);
+      if (g) URL.revokeObjectURL(g.preview);
       return p.filter((x) => x.id !== id);
     });
   };
+
+  const clearUploadNote = (slug: string) =>
+    setUploadNotes((n) => {
+      if (!(slug in n)) return n;
+      const next = { ...n };
+      delete next[slug];
+      return next;
+    });
 
   /**
    * Watch a build through to the end.
@@ -2731,9 +2738,14 @@ export default function WebsitePage() {
                       </label>
                     </div>
                     {uploadNotes[slug] && (
-                      <p role="alert" className="mt-2 max-w-xl text-xs text-red-600">
-                        {uploadNotes[slug]}
-                      </p>
+                      <div className="mt-1 flex max-w-xl items-center gap-1">
+                        <p role="alert" className="text-xs text-red-600">
+                          {uploadNotes[slug]}
+                        </p>
+                        <IconButton aria-label="Hide this note" title="Hide" onClick={() => clearUploadNote(slug)} className="shrink-0">
+                          <CrossIcon className="size-3.5" />
+                        </IconButton>
+                      </div>
                     )}
                   </div>
                 )}
