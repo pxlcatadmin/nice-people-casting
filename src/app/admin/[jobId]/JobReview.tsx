@@ -63,6 +63,17 @@ const VIEWS: ViewMode[] = ["slideshow", "grid", "table"];
 const parseView = (v: string | null): ViewMode => (VIEWS.includes(v as ViewMode) ? (v as ViewMode) : "slideshow");
 /** In a history entry's state: the view this page was on when the entry was added. */
 const FROM_KEY = "npJobFrom";
+/** In a history entry's state: which of this page's entries it is. */
+const ENTRY_KEY = "npJobEntry";
+const newEntryId = () => Math.random().toString(36).slice(2, 10);
+/**
+ * The address each of this page's entries is waiting for (see "Address bar"
+ * below), until it's written. Back or Forward within a moment of moving to
+ * someone leaves it unwritten; coming back to that entry then opens the person
+ * you were on, not the one its address still has. Outside the page, so it also
+ * works after Back to another page and Forward again.
+ */
+const unwritten = new Map<string, string>();
 
 /**
  * Remembered per casting for this tab (sessionStorage).
@@ -494,24 +505,36 @@ function JobReview() {
   // (and Next adds one of its own to each), so writing on every person while
   // skimming broke the page after about 50 faces. A change still waiting is
   // written before a new entry, before a link is followed and when the tab is
-  // hidden or closed; Back drops it, so it never lands on the entry you went to.
+  // hidden or closed. Back leaves it for its own entry (in `unwritten`), so it
+  // never lands on the entry you went to.
   const pushNextUrl = useRef<ViewMode | null>(null);
   const pendingUrl = useRef<string | null>(null);
   const urlTimer = useRef<number | undefined>(undefined);
+  // The entry this page is on (ENTRY_KEY), so a change Back left unwritten finds it again.
+  const entryId = useRef<string | null>(null);
   const flushUrl = useCallback(() => {
     window.clearTimeout(urlTimer.current);
     urlTimer.current = undefined;
     const url = pendingUrl.current;
     pendingUrl.current = null;
-    if (!url || url === window.location.pathname + window.location.search) return;
-    // Keeps an open dialog's history entry marked, so closing it still steps
-    // back off it, and keeps which view this entry was opened from.
-    const from = window.history.state?.[FROM_KEY];
-    try {
-      window.history.replaceState({ ...overlayEntryState(), ...(from ? { [FROM_KEY]: from } : {}) }, "", url);
-    } catch {
-      /* Safari's limit: the address just keeps the last person it had */
+    if (!url) return;
+    const entry = entryId.current ?? window.history.state?.[ENTRY_KEY];
+    if (url !== window.location.pathname + window.location.search) {
+      // Keeps an open dialog's history entry marked, so closing it still steps
+      // back off it, and keeps which view this entry was opened from.
+      const from = window.history.state?.[FROM_KEY];
+      try {
+        window.history.replaceState(
+          { ...overlayEntryState(), ...(from ? { [FROM_KEY]: from } : {}), ...(entry ? { [ENTRY_KEY]: entry } : {}) },
+          "",
+          url
+        );
+      } catch {
+        /* Safari's limit: the address just keeps the last person it had */
+        return;
+      }
     }
+    if (entry) unwritten.delete(entry);
   }, []);
   const changeView = (mode: ViewMode) => {
     if (mode === viewMode) return;
@@ -568,8 +591,10 @@ function JobReview() {
       // The entry you're leaving keeps the person you were on.
       flushUrl();
       if (url === window.location.pathname + window.location.search) return;
+      const entry = newEntryId();
       try {
-        window.history.pushState({ [FROM_KEY]: from }, "", url);
+        window.history.pushState({ [FROM_KEY]: from, [ENTRY_KEY]: entry }, "", url);
+        entryId.current = entry;
       } catch {
         /* Safari's limit: the view still changes, without its own Back step */
       }
@@ -578,6 +603,7 @@ function JobReview() {
     const bar = window.location.pathname + window.location.search;
     if (url === (pendingUrl.current ?? bar)) return;
     pendingUrl.current = url;
+    if (entryId.current) unwritten.set(entryId.current, url);
     window.clearTimeout(urlTimer.current);
     urlTimer.current = window.setTimeout(flushUrl, 400);
     writeMemory(jobId, { url, bar, at: Date.now() });
@@ -594,6 +620,35 @@ function JobReview() {
     const how = arrival();
     const memory = readMemory(jobId);
     const bar = window.location.pathname + window.location.search;
+    // Mark this entry as one of this page's (once; it keeps the mark).
+    const state = window.history.state;
+    let entry: string | undefined = state?.[ENTRY_KEY];
+    if (!entry) {
+      entry = newEntryId();
+      try {
+        window.history.replaceState({ ...state, [ENTRY_KEY]: entry }, "", window.location.href);
+      } catch {
+        /* Safari's limit: Back within a moment of moving may show the person before */
+      }
+    }
+    entryId.current = entry;
+    // Back to another page within a moment of moving to someone, then Forward:
+    // open that person, and put them in the address.
+    const missed = unwritten.get(entry);
+    if (missed) {
+      pendingUrl.current = missed;
+      flushUrl();
+    }
+    if (missed && missed !== bar) {
+      const p = new URL(missed, window.location.origin).searchParams;
+      setViewMode(parseView(p.get("view")));
+      setFilterStatus(p.get("status") || "all");
+      setFilterRole(p.get("role") || "all");
+      setQuery(p.get("q") || "");
+      setSort(parseSort(p.get("sort")));
+      setCursor({ id: p.get("p"), index: 0 });
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const view = parseView(params.get("view"));
     if (view !== "slideshow" && memory.viewed) {
@@ -614,7 +669,7 @@ function JobReview() {
     setQuery(p.get("q") || "");
     setSort(parseSort(p.get("sort")));
     setCursor({ id: p.get("p"), index: 0 });
-  }, [jobId]);
+  }, [jobId, flushUrl]);
   useEffect(() => {
     const path = window.location.pathname;
     const onHide = () => {
@@ -641,10 +696,22 @@ function JobReview() {
   }, [flushUrl]);
   // Back and Forward between this page's own entries.
   useEffect(() => {
+    const path = window.location.pathname;
     const onPop = () => {
-      // A change still waiting belonged to the entry you just left.
+      // A change still waiting belonged to the entry you just left; it stays
+      // in `unwritten` for when you come back to it.
       window.clearTimeout(urlTimer.current);
       pendingUrl.current = null;
+      if (window.location.pathname !== path) return;
+      const entry: string | undefined = window.history.state?.[ENTRY_KEY];
+      entryId.current = entry ?? newEntryId();
+      // Back here within a moment of leaving it: the person you were on, not the
+      // one its address still has.
+      const missed = entry ? unwritten.get(entry) : undefined;
+      if (missed) {
+        pendingUrl.current = missed;
+        flushUrl();
+      }
       const p = new URLSearchParams(window.location.search);
       const view = parseView(p.get("view"));
       setViewMode(view);
@@ -661,7 +728,7 @@ function JobReview() {
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [flushUrl]);
   // Which person and view you were last on, and how far down Grid or Table.
   useEffect(() => {
     if (loadState !== "ready") return;
