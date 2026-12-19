@@ -88,6 +88,8 @@ const VIEW_KEY = "np_castings_view";
  * in that same view).
  */
 const SCROLL_KEY = "np_castings_scroll";
+/** Search typed just before the list was left (Back straight away, a reload), before the address caught up. */
+const PENDING_KEY = "np_castings_pending";
 
 type Scrolls = { last?: { view: string; y: number }; entries?: Record<string, number> };
 
@@ -125,6 +127,15 @@ function writeScroll(view: string, entry: string | null, y: number) {
   }
   writeStored("session", SCROLL_KEY, JSON.stringify(saved));
 }
+
+function readPending(): { entry: string; view: string } | null {
+  try {
+    const p = JSON.parse(readStored<string>("session", PENDING_KEY, null, "null"));
+    return p && typeof p.entry === "string" && typeof p.view === "string" ? p : null;
+  } catch {
+    return null;
+  }
+}
 const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
 const SORT_LABELS: Record<SortKey, string> = {
   newest: "Newest first",
@@ -159,8 +170,8 @@ function viewQuery(v: View) {
 /**
  * Put on a list entry's own history state once its address holds its view: an id for the
  * entry. A clean /admin there (Back, Forward or a reload onto it) then means the view it was
- * left on, all castings newest first, not the last view used in this tab. Its scroll is kept
- * under the id.
+ * left on, all castings newest first, not the last view used in this tab. Its scroll, and a
+ * search typed just before leaving it, are kept under the id.
  */
 const VIEW_MARK = "npCastingsView";
 
@@ -178,11 +189,17 @@ function newMark() {
 /**
  * The view to open with: the address's (?show=open&sort=title&q=swim, so Back, a reload
  * and a shared link all keep it), or with a clean /admin opened fresh the last one used in this tab.
+ * Coming back to an entry left straight after typing a search: that search too.
  */
 function initialView(): View {
   if (typeof window === "undefined") return viewFrom(new URLSearchParams());
   const params = new URLSearchParams(window.location.search);
-  if (VIEW_PARAMS.some((k) => params.has(k)) || window.history.state?.[VIEW_MARK]) return viewFrom(params);
+  if (VIEW_PARAMS.some((k) => params.has(k)) || window.history.state?.[VIEW_MARK]) {
+    const pending = readPending();
+    const mark = entryMark();
+    if (pending && mark && pending.entry === mark) return viewFrom(new URLSearchParams(pending.view));
+    return viewFrom(params);
+  }
   return viewFrom(new URLSearchParams(readStored<string>("session", VIEW_KEY, null, "")));
 }
 
@@ -319,6 +336,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   /** Typing in the search box: the address catches up once you pause (or leave the box). */
   const typed = useRef(false);
   const addressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The view has changed and the address hasn't caught up yet. */
+  const behind = useRef(false);
+  /** This list entry's id (see VIEW_MARK). */
+  const entry = useRef<string | null>(null);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
   const fetchJobs = useCallback(() => {
@@ -440,15 +461,21 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       const url = `/admin${search ? `?${search}` : ""}${window.location.hash}`;
       const here = window.location.pathname + window.location.search + window.location.hash;
       const had = entryMark();
-      if (url === here && had) return;
-      try {
-        // The entry's own state, whole: an open dialog's mark stays (so closing it keeps this
-        // address), and Next's router isn't told. Telling it would cancel a page change already
-        // under way (a casting clicked just as the address catches up after typing).
-        window.history.replaceState({ ...window.history.state, [VIEW_MARK]: had ?? newMark() }, "", url);
-      } catch {
-        /* Safari refuses a burst of history calls; the next change catches up. */
+      const mark = had ?? newMark();
+      entry.current = mark;
+      if (url !== here || !had) {
+        try {
+          // The entry's own state, whole: an open dialog's mark stays (so closing it keeps this
+          // address), and Next's router isn't told. Telling it would cancel a page change already
+          // under way (a casting clicked just as the address catches up after typing).
+          window.history.replaceState({ ...window.history.state, [VIEW_MARK]: mark }, "", url);
+        } catch {
+          /* Safari refuses a burst of history calls; the next change catches up. */
+          return;
+        }
       }
+      behind.current = false;
+      if (readPending()?.entry === mark) writeStored("session", PENDING_KEY, null);
     });
   }, []);
   useLayoutEffect(() => {
@@ -458,11 +485,26 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     writeStored("session", VIEW_KEY, viewQuery(view.current) || null);
     if (phase !== "ready") return;
     clearTimeout(addressTimer.current);
+    behind.current = true;
     if (typed.current) addressTimer.current = setTimeout(syncAddress, 400);
     else syncAddress();
     typed.current = false;
   }, [show, sortBy, query, phase, syncAddress]);
-  useEffect(() => () => clearTimeout(addressTimer.current), []);
+  // Left before the address caught up (Back straight after typing, a reload): keep the view
+  // for this entry, so coming back to it shows what you'd typed.
+  useEffect(() => {
+    const keep = () => {
+      if (behind.current && entry.current) {
+        writeStored("session", PENDING_KEY, JSON.stringify({ entry: entry.current, view: viewQuery(view.current) }));
+      }
+    };
+    window.addEventListener("pagehide", keep);
+    return () => {
+      window.removeEventListener("pagehide", keep);
+      keep();
+      clearTimeout(addressTimer.current);
+    };
+  }, []);
   // Back or Forward to another /admin address (same page): show what it holds.
   useEffect(() => {
     function onPop() {
