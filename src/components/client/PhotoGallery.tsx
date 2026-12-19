@@ -9,21 +9,44 @@ import { PhotoViewer } from "./PhotoViewer";
  * One person's photos: the current one big, thumbnails under it. Swipe, the arrows or Shift + ← → change
  * photo; tapping the photo opens it full screen.
  *
- * Key it by person, so a new person starts on their first photo.
+ * A new person starts on their first photo. The big photo is the same image
+ * from one person to the next, so the face on screen stays until the next one
+ * has loaded and then swaps straight in: no blank frame, no fade each time.
  */
 export function PhotoGallery({
+  personId,
   photos,
   name,
   initials,
 }: {
+  personId: string;
   photos: string[];
   name: string;
   initials: string;
 }) {
-  const [index, setIndex] = useState(0);
+  // Which photo, for whom: another person starts again at their first.
+  const [at, setAt] = useState({ personId, index: 0 });
+  const index = at.personId === personId ? at.index : 0;
+  const setIndex = (next: number | ((i: number) => number)) =>
+    setAt((prev) => {
+      const current = prev.personId === personId ? prev.index : 0;
+      return { personId, index: typeof next === "function" ? next(current) : next };
+    });
   const [viewerOpen, setViewerOpen] = useState(false);
   const touch = useRef<{ x: number; y: number; multi: boolean } | null>(null);
   const count = photos.length;
+
+  // One photo back or on (for the key listener, which outlives a person).
+  const latest = useRef({ personId, count });
+  useEffect(() => {
+    latest.current = { personId, count };
+  });
+  const step = (by: number) =>
+    setAt((prev) => {
+      const { personId: id, count: n } = latest.current;
+      const current = prev.personId === id ? prev.index : 0;
+      return { personId: id, index: Math.min(n - 1, Math.max(0, current + by)) };
+    });
 
   // Shift + ← → for photos (plain arrows move between people).
   useEffect(() => {
@@ -32,10 +55,10 @@ export function PhotoGallery({
       if (!e.shiftKey || shouldIgnoreHotkey(e)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setIndex((i) => Math.max(0, i - 1));
+        step(-1);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setIndex((i) => Math.min(count - 1, i + 1));
+        step(1);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -72,10 +95,7 @@ export function PhotoGallery({
           if (!t || t.multi || e.touches.length > 0) return;
           const dx = e.changedTouches[0].clientX - t.x;
           const dy = e.changedTouches[0].clientY - t.y;
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
-            if (dx < 0) setIndex((i) => Math.min(count - 1, i + 1));
-            else setIndex((i) => Math.max(0, i - 1));
-          }
+          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
         }}
       >
         {/* The same photo, blurred, fills the space around a photo that isn't 3:4. */}
@@ -88,10 +108,9 @@ export function PhotoGallery({
         />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          key={photo}
           src={photo}
           alt={`${name}, photo ${index + 1} of ${count}`}
-          className="relative h-full w-full object-contain animate-fade-image"
+          className="relative h-full w-full object-contain"
         />
 
         {/* Tap the photo to see it full screen. */}
@@ -106,7 +125,7 @@ export function PhotoGallery({
           <>
             <button
               type="button"
-              onClick={() => setIndex((i) => Math.max(0, i - 1))}
+              onClick={() => step(-1)}
               disabled={index === 0}
               aria-label="Previous photo"
               title="Previous photo (Shift + ←)"
@@ -118,7 +137,7 @@ export function PhotoGallery({
             </button>
             <button
               type="button"
-              onClick={() => setIndex((i) => Math.min(count - 1, i + 1))}
+              onClick={() => step(1)}
               disabled={index === count - 1}
               aria-label="Next photo"
               title="Next photo (Shift + →)"

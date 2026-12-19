@@ -191,7 +191,7 @@ export function PersonView({
           {/* Photo column: 3:4, never taller than the window (minus header, padding and thumbnails). */}
           <div className="md:w-[min(55%,calc((100dvh-12rem)*0.75))] md:shrink-0">
             <PhotoGallery
-              key={person.id}
+              personId={person.id}
               photos={person.photos}
               name={name}
               initials={`${person.first_name[0] ?? ""}${person.last_name[0] ?? ""}`}
