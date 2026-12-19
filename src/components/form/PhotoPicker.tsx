@@ -241,7 +241,6 @@ export function PhotoPicker({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 4v16m8-8H4" />
             </svg>
             <span className="text-xs">{count === 0 ? `Add ${noun}s` : `Add more`}</span>
-            <span className="hidden sm:block text-[11px] leading-tight text-neutral-500">or drop them here</span>
           </button>
         )}
       </div>
