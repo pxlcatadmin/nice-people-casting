@@ -402,10 +402,11 @@ function ClientLookbook() {
   // The page puts the grid's scroll back itself (after a person, after a
   // reload), so the browser's own restoring can't undo that a moment later.
   useEffect(() => {
-    const before = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
     return () => {
-      window.history.scrollRestoration = before;
+      // The browser's own handling again (not the value read on arrival, which
+      // after Back or a reload is this page's own "manual").
+      window.history.scrollRestoration = "auto";
     };
   }, []);
 
