@@ -386,7 +386,10 @@ export function useBoardView(
         setMoving(false);
         replaceEntry(viewSearch(viewRef.current));
         refreshBack();
-      }, 1000);
+        // Chrome only starts the step once it has written the entries just put back (a
+        // question's answer puts up to ten back), each taking it a moment: a long step back
+        // over them gets longer to land, or its landing would count as another Back.
+      }, 1000 + 400 * Math.abs(delta));
       window.history.go(delta);
     },
     [replaceEntry, refreshBack]
