@@ -118,10 +118,10 @@ export default function NiceListForm() {
           unoptimized
         />
         <h1 className="text-2xl font-semibold text-center mb-3">
-          {"You're on the list."}
+          {"Your name's down."}
         </h1>
         <p className="text-gray-500 text-sm text-center max-w-sm">
-          {"We'll email you first when the date and line-up are announced, and you'll get first go at a place."}
+          {"We'll reach out personally in the new year with more details and next steps."}
         </p>
         <a
           href="https://instagram.com/nicepeopleau"
@@ -160,12 +160,12 @@ export default function NiceListForm() {
       </header>
 
       <main className="max-w-lg mx-auto px-6 pt-8 pb-16">
-        <h1 className="text-2xl font-semibold">The Nice List</h1>
+        <h1 className="text-2xl font-semibold">Model + creator workshop</h1>
         <p className="text-gray-500 text-sm mt-3">
-          {"We're hosting a day in Melbourne for models and on-camera creators. Put your name down and you'll hear the date and line-up first, and get first go at a place."}
+          {"Our first workshop for developing models, creators and actors, in Melbourne in March 2027. Put your name down for a spot and we'll reach out personally in the new year with more details and next steps."}
         </p>
         <p className="text-gray-400 text-xs mt-2">
-          {"Takes a minute. Doesn't lock you in."}
+          {"It's a paid event with limited numbers. No payment needed to put your name down."}
         </p>
 
         <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-6">
@@ -364,10 +364,10 @@ export default function NiceListForm() {
               disabled={submitting}
               className="w-full py-3 rounded-full bg-nice-black text-white text-sm font-medium disabled:opacity-50 hover:bg-black transition-colors"
             >
-              {submitting ? "Adding you..." : "Put me on the list"}
+              {submitting ? "Adding you..." : "Put my name down"}
             </button>
             <p className="text-gray-400 text-xs mt-3">
-              {"We'll only use this to tell you about the day. We may share totals with brand partners, never your details."}
+              {"We'll only use this to contact you about the workshop. We may share totals with brand partners, never your details."}
             </p>
           </div>
         </form>
