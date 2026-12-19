@@ -28,6 +28,7 @@ export function PhotoTile({
   onMoveLater,
   onMakeFirst,
   onRemove,
+  onView,
   onDragStart,
   onDragOver,
   onDrop,
@@ -44,6 +45,8 @@ export function PhotoTile({
   onMoveLater: () => void;
   onMakeFirst: () => void;
   onRemove: () => void;
+  /** See it full size. */
+  onView: () => void;
   onDragStart: (e: DragEvent) => void;
   onDragOver: (e: DragEvent) => void;
   onDrop: (e: DragEvent) => void;
@@ -70,7 +73,17 @@ export function PhotoTile({
         alt={`${personName}, photo ${n} of ${count}`}
         loading="lazy"
         decoding="async"
-        className={`h-[100px] w-[72px] rounded-[4px] bg-neutral-100 object-cover pointer-fine:cursor-grab ${
+        // a click (or tap) shows it full size; dragging still reorders
+        role="button"
+        tabIndex={0}
+        aria-label={`View photo ${n} of ${personName}`}
+        onClick={onView}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          onView();
+        }}
+        className={`h-[100px] w-[72px] rounded-[4px] bg-neutral-100 object-cover pointer-fine:cursor-zoom-in ${
           first ? "ring-2 ring-nice-black ring-offset-1" : ""
         }`}
       />

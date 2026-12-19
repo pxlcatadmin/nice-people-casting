@@ -10,6 +10,7 @@ import { DateMenu } from "@/components/web/DateMenu";
 import { MenuBack } from "@/components/web/MenuBack";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
+import { PhotoView } from "@/components/web/PhotoView";
 import { useRowDrag } from "@/components/web/useRowDrag";
 import { useBoardView } from "@/components/web/useBoardView";
 import { overlaysClosed, useOverlayHistory } from "@/components/ui/overlayHistory";
@@ -318,6 +319,8 @@ export default function WebsitePage() {
   const [savingDetails, setSavingDetails] = useState<string | null>(null);
   /** Photos currently uploading, shown straight away so the wait is visible. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** Whose photo is showing full size, and which one. */
+  const [viewing, setViewing] = useState<{ slug: string; index: number } | null>(null);
   const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
   // Every upload on the page goes through one chain. Uploads used to be
   // serialised per press, which was enough when only one person could be open;
@@ -2755,6 +2758,7 @@ export default function WebsitePage() {
                           onMoveLater={() => movePhoto(slug, file, 1)}
                           onMakeFirst={() => makeFirst(slug, file)}
                           onRemove={() => removePhoto(slug, file)}
+                          onView={() => setViewing({ slug, index: pi })}
                           onDragStart={(e) => {
                             dragPhoto.current = { slug, file };
                             e.dataTransfer.effectAllowed = "move";
@@ -2877,6 +2881,16 @@ export default function WebsitePage() {
             <kbd className="font-sans">T</kbd> test shoot today
             {reorderable && <> · <kbd className="font-sans">Alt ↑↓</kbd> move</>} · <kbd className="font-sans">Esc</kbd> close all
           </p>
+        )}
+
+        {viewing && manifest.models[viewing.slug] && (
+          <PhotoView
+            name={manifest.models[viewing.slug].full_name || viewing.slug}
+            photos={manifest.models[viewing.slug].photos.map((f) => urls[`models/${viewing.slug}/${f}`] ?? "")}
+            index={Math.min(viewing.index, manifest.models[viewing.slug].photos.length - 1)}
+            onIndex={(index) => setViewing({ slug: viewing.slug, index })}
+            onClose={() => setViewing(null)}
+          />
         )}
 
         <datalist id="hair-colours">
