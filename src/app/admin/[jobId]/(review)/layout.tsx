@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { supabaseAdmin } from "@/lib/supabase-server";
 
@@ -20,8 +20,22 @@ async function castingIsMissing(jobId: string) {
   return !data;
 }
 
+/**
+ * Opening a casting from inside the site (a casting in the list, the Castings
+ * tab): Next fetches the page from the page you're on, and shows it only once
+ * everything the server sends has arrived. A 404 means nothing to that request,
+ * and the page shows the same not-found itself when the casting isn't in the
+ * list, so it doesn't wait on the database for it. Browsers mark their own page
+ * loads "document" and a page's fetches "empty"; without the header (older
+ * browsers) the check runs as before.
+ */
+async function openedInsideTheSite() {
+  return (await headers()).get("sec-fetch-dest") === "empty";
+}
+
 /** Shows nothing. If the casting certainly isn't there, it turns the page into the 404 (../not-found.tsx). */
 async function MissingCastingCheck({ params }: { params: Promise<{ jobId: string }> }) {
+  if (await openedInsideTheSite()) return null;
   const { jobId } = await params;
   if (await castingIsMissing(jobId)) notFound();
   return null;
