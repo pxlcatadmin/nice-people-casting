@@ -602,6 +602,18 @@ export default function WebsitePage() {
     if (box.bottom <= top || box.top >= window.innerHeight) return;
     placeHold.current = { slug: el.dataset.model!, top: Math.max(box.top, top), at: performance.now() };
   };
+  /** For a row about to leave the list: the row after it takes its place on screen. */
+  const holdPlaceOf = (slug: string) => {
+    placeHold.current = null;
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-model]")];
+    const i = rows.findIndex((r) => r.dataset.model === slug);
+    const next = rows[i + 1];
+    if (i < 0 || !next) return;
+    const top = coveredTop();
+    const box = rows[i].getBoundingClientRect();
+    if (box.bottom <= top || box.top >= window.innerHeight) return;
+    placeHold.current = { slug: next.dataset.model!, top: Math.max(box.top, top), at: performance.now() };
+  };
   useLayoutEffect(() => {
     const hold = placeHold.current;
     if (!hold) return;
@@ -895,6 +907,9 @@ export default function WebsitePage() {
       rememberPosition(slug, wasAt);
     }
     markBusy(slug, true);
+    // Their row leaves this tab: the one under it takes its place on screen, so you
+    // carry on from where you were.
+    holdPlaceOf(slug);
     applyLocal((m) => ({
       ...m,
       board: live ? board! : m.board.filter((x) => x !== slug),
@@ -913,10 +928,25 @@ export default function WebsitePage() {
     if (opts.quiet) return;
     const pos = board ? board.indexOf(slug) + 1 : 0;
     toast(
-      live
-        ? `${nameOf(slug)} is live, at number ${pos} of ${board!.length}`
-        : `${nameOf(slug)} moved to Pending`,
+      <span className="flex items-center gap-2">
+        <span className="min-w-0">
+          {live ? `${nameOf(slug)} is live, at number ${pos} of ${board!.length}` : `${nameOf(slug)} moved to Pending`}
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            // the toast (and its Undo) stays
+            e.stopPropagation();
+            showPerson(slug);
+          }}
+          className="-my-1 h-7 shrink-0 rounded-full px-3 font-medium text-white hover:bg-white/15 focus-visible:outline-white"
+        >
+          Show
+        </button>
+      </span>,
       {
+        // the same person again replaces this, rather than stacking up
+        key: `status-${slug}`,
         action: {
           label: "Undo",
           onClick: () => void (live ? setLive(slug, false, { quiet: true }) : setLive(slug, true, { at: wasAt, quiet: true })),
@@ -924,6 +954,35 @@ export default function WebsitePage() {
       }
     );
   };
+
+  /**
+   * Take you to someone where they are now (after Make live or Move to Pending), open.
+   * A new history entry: Back returns you to where you were.
+   */
+  const showPerson = (slug: string) => {
+    const m = latestManifest.current;
+    const where = m?.board.includes(slug) ? "live" : m?.waiting?.includes(slug) ? "waiting" : null;
+    if (!where) return;
+    const v = latestView.current;
+    setView(
+      { tab: where, q: "", attention: false, open: v.open.includes(slug) ? v.open : [...v.open, slug] },
+      { push: true }
+    );
+    revealRow.current = slug;
+    flashRow(slug, "note");
+  };
+  /** A row to bring on screen (under the bars at the top) once it's there. */
+  const revealRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const slug = revealRow.current;
+    if (!slug) return;
+    const el = document.querySelector<HTMLElement>(`[data-model="${CSS.escape(slug)}"]`);
+    if (!el) return;
+    revealRow.current = null;
+    const top = el.getBoundingClientRect().top - coveredTop() - 8;
+    window.scrollBy(0, top);
+    document.querySelector<HTMLElement>(`[aria-controls="panel-${CSS.escape(slug)}"]`)?.focus({ preventScroll: true });
+  });
 
   /**
    * Bring a signed registration across into Pending. It can take a few seconds
