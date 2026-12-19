@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AdminLink } from "@/components/AdminNav";
 import { AdminHeader } from "@/components/ui/AdminHeader";
@@ -16,11 +16,10 @@ import {
   roleTheme,
   shownPhotos,
   statusMessage,
-  type Job,
-  type ShareLink,
   type Status,
   type Submission,
 } from "@/components/job/model";
+import { castingStore } from "@/components/job/castingStore";
 import { BookRejectButtons, ShortlistButton, StatusBadge } from "@/components/job/StatusControls";
 import { NotesField } from "@/components/job/NotesField";
 import { JobStatusMenu, MoreMenu, ShareIcon } from "@/components/job/HeaderControls";
@@ -101,6 +100,19 @@ function writeMemory(jobId: string, patch: Memory) {
     /* private mode: nothing to remember */
   }
 }
+/**
+ * Keeps where the page has just been scrolled to. A casting opened from a link
+ * inside the site can show everything in its first paint (from this tab's copy),
+ * and Next then puts the top of the page in view, after this page's own scroll:
+ * scroll back once it has.
+ */
+function holdScroll() {
+  const y = window.scrollY;
+  if (y <= 0) return;
+  requestAnimationFrame(() => {
+    if (window.scrollY === 0) window.scrollTo(0, y);
+  });
+}
 /** How this page got here: "reload", "back_forward" or "navigate" when the tab loaded it, "app" when the site moved to it. */
 let documentArrival: string | null = null;
 function arrival() {
@@ -159,7 +171,7 @@ function JobReview() {
   // ordinary AdminLink, like the tabs: the browser asks before leaving.
   const backToCastings = (e: React.MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-    if (unsavedNotes.current.size > 0) return;
+    if (store.unsavedNotes.size > 0) return;
     try {
       // The Navigation API knows the previous page even after in-app navigation;
       // document.referrer only knows the page this tab first loaded from.
@@ -180,8 +192,13 @@ function JobReview() {
       /* fall through to the link */
     }
   };
-  const [job, setJob] = useState<Job | null>(null);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  // The casting and its applicants live in this tab's copy of the casting
+  // (castingStore), so opening it again shows them at once, and every change
+  // here keeps that copy right, even one that finishes saving after you've left.
+  const store = useMemo(() => castingStore(jobId), [jobId]);
+  const data = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const { job, submissions, savedNotes, notesSending, shareLinks } = data;
+  const { setJob, setSubmissions, setSavedNotes, setNotesSending } = store;
   // Who is on screen in the slideshow. Tracked by id so the same person stays up
   // when the list around them changes; the index is the fallback for when they
   // drop out of the list (un-shortlisted under the Shortlisted filter, deleted):
@@ -221,13 +238,25 @@ function JobReview() {
   }, [submissions]);
   // Share links: shown in the Share modal, and their client picks in every view.
   const [showShareModal, setShowShareModal] = useState(false);
-  const [shareLinks, setShareLinks] = useState<ShareLink[]>([]);
-  const [linksState, setLinksState] = useState<"loading" | "ready" | "error">("loading");
+  const [linksState, setLinksState] = useState<"loading" | "ready" | "error">(() =>
+    store.get().linksLoaded ? "ready" : "loading"
+  );
 
   // ---- Loading ------------------------------------------------------------
+  // A casting opened before in this tab shows what it had straight away, and a
+  // fresh copy loads behind it and updates it in place. Opened for the first
+  // time, the header comes from the castings list's copy (if you came from the
+  // list) while the applicants load.
   // "notfound" only when the castings list loaded and this id isn't in it, so a
   // mistyped or deleted casting never looks like one nobody applied to.
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error" | "notfound">("loading");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadState: "loading" | "ready" | "error" | "notfound" = data.missing
+    ? "notfound"
+    : data.loaded
+      ? "ready"
+      : loadFailed
+        ? "error"
+        : "loading";
   // When you last opened this casting (before now). People who applied after it
   // get a dot. Read once per visit, then moved on to now.
   const lastVisit = useRef<string | null | undefined>(undefined);
@@ -238,51 +267,45 @@ function JobReview() {
     router.replace(`/admin?next=${encodeURIComponent(here)}`);
   }, [router]);
 
-  const load = useCallback(async () => {
-    try {
-      const [jobsRes, subsRes] = await Promise.all([
-        fetch("/api/admin/jobs"),
-        fetch(`/api/admin/submissions?job_id=${jobId}`),
-      ]);
-      if (jobsRes.status === 401 || subsRes.status === 401) {
-        signIn();
-        return;
-      }
-      if (!jobsRes.ok) throw new Error("jobs");
-      const jobs: Job[] = await jobsRes.json();
-      const found = jobs.find((j) => j.id === jobId);
-      if (!found) {
-        setLoadState("notfound");
-        return;
-      }
-      setJob(found);
-      if (!subsRes.ok) throw new Error("submissions");
-      const data: Submission[] = await subsRes.json();
-      setSubmissions(data);
-      setSavedNotes(Object.fromEntries(data.map((s) => [s.id, s.admin_notes ?? ""])));
-
-      if (lastVisit.current === undefined) {
-        const key = `np_seen_job_${jobId}`;
-        try {
-          lastVisit.current = window.localStorage.getItem(key);
-          window.localStorage.setItem(key, new Date().toISOString());
-        } catch {
-          lastVisit.current = null;
-        }
-        setSinceLastVisit(lastVisit.current);
-      }
-      setLoadState("ready");
-    } catch {
-      setLoadState("error");
-    }
-  }, [jobId, signIn]);
-
+  // Loads keep going after you leave (they keep the copy right), but only the
+  // page on screen acts on how they went.
+  const mounted = useRef(false);
   useEffect(() => {
-    load();
-  }, [load]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const load = useCallback(() => {
+    store.refresh().then((result) => {
+      if (!mounted.current) return;
+      if (result === "signedout") signIn();
+      else setLoadFailed(result === "error");
+    });
+  }, [store, signIn]);
+
+  // The castings list's copy of this casting, before the first paint.
+  useLayoutEffect(() => {
+    store.showListCopy();
+  }, [store]);
+  useEffect(() => {
+    if (!store.fresh()) load();
+  }, [store, load]);
+
+  useLayoutEffect(() => {
+    if (loadState !== "ready" || lastVisit.current !== undefined) return;
+    const key = `np_seen_job_${jobId}`;
+    try {
+      lastVisit.current = window.localStorage.getItem(key);
+      window.localStorage.setItem(key, new Date().toISOString());
+    } catch {
+      lastVisit.current = null;
+    }
+    setSinceLastVisit(lastVisit.current);
+  }, [loadState, jobId]);
 
   const retryLoad = () => {
-    setLoadState("loading");
+    setLoadFailed(false);
     load();
   };
 
@@ -453,6 +476,7 @@ function JobReview() {
     const el = slideshowRef.current;
     if (!el || window.matchMedia("(min-width: 1024px)").matches) return;
     window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 56) });
+    holdScroll();
   }, [viewMode, loadState, current]);
 
   const goToIndex = useCallback(
@@ -759,6 +783,35 @@ function JobReview() {
   useEffect(() => {
     latestList.current = { view: viewMode, key: listKey, ready: loadState === "ready" };
   });
+  // A fresh copy of the applicants landing while you're in Grid or Table (someone
+  // new applied, at the top): the card or row you're looking at stays where it is
+  // on screen, instead of everything sliding down under you. The slideshow keeps
+  // its person by id already.
+  const freshAnchor = useRef<{ id: string; top: number } | null>(null);
+  useEffect(
+    () =>
+      store.onBeforeFresh(() => {
+        freshAnchor.current = null;
+        if (!mounted.current || latestList.current.view === "slideshow") return;
+        for (const el of document.querySelectorAll<HTMLElement>("[data-card]")) {
+          const r = el.getBoundingClientRect();
+          if (r.bottom > 0 && r.height > 0) {
+            freshAnchor.current = { id: el.dataset.card ?? "", top: r.top };
+            return;
+          }
+        }
+      }),
+    [store]
+  );
+  useLayoutEffect(() => {
+    const anchor = freshAnchor.current;
+    freshAnchor.current = null;
+    if (!anchor) return;
+    const el = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(anchor.id)}"]`);
+    if (!el) return;
+    const moved = el.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+  }, [submissions]);
   useEffect(() => {
     let timer: number | undefined;
     const onScroll = () => {
@@ -815,6 +868,7 @@ function JobReview() {
       const y = memory.list === listKey ? memory.y : undefined;
       if (y !== undefined) window.scrollTo(0, y);
       if (fromSlideshow || linked || y === undefined) showCard();
+      holdScroll();
       if (fromSlideshow && card && currentId) {
         setFlash({ id: currentId, phase: "on" });
         card.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
@@ -852,16 +906,12 @@ function JobReview() {
 
   // Status changes show straight away and roll back if the save fails. A change
   // made while an earlier one for the same person is still saving wins: only the
-  // newest request's answer is acted on.
-  const statusSeq = useRef(new Map<string, number>());
+  // newest request's answer is acted on (store.statusSeq, so that holds for a
+  // save from before you left and came back too).
   const [savingStatus, setSavingStatus] = useState<Set<string>>(() => new Set());
-  // An Undo runs later, so it reads everyone as they are then. Each person has at
-  // most one status toast up: a newer change to them closes the older toast, so
-  // an old Undo can never wipe out a later change.
-  const submissionsRef = useRef(submissions);
-  useEffect(() => {
-    submissionsRef.current = submissions;
-  });
+  // An Undo runs later, so it reads everyone as they are then (store.get()). Each
+  // person has at most one status toast up: a newer change to them closes the
+  // older toast, so an old Undo can never wipe out a later change.
   const statusToasts = useRef(new Map<string, number>());
   const closeStatusToast = (id: string) => {
     const earlier = statusToasts.current.get(id);
@@ -872,11 +922,12 @@ function JobReview() {
   const changeStatus = async (s: Submission, status: Status, { undoable = true } = {}) => {
     const prev = s.status;
     if (prev === status) return;
-    const seq = (statusSeq.current.get(s.id) ?? 0) + 1;
-    statusSeq.current.set(s.id, seq);
+    const seq = (store.statusSeq.get(s.id) ?? 0) + 1;
+    store.statusSeq.set(s.id, seq);
     const apply = (value: Status) =>
       setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, status: value } : x)));
     apply(status);
+    const done = store.edit([s.id]);
     setSavingStatus((set) => new Set(set).add(s.id));
 
     let ok = false;
@@ -890,7 +941,8 @@ function JobReview() {
     } catch {
       ok = false;
     }
-    if (statusSeq.current.get(s.id) !== seq) return; // a newer change took over
+    done();
+    if (store.statusSeq.get(s.id) !== seq) return; // a newer change took over
     setSavingStatus((set) => {
       const next = new Set(set);
       next.delete(s.id);
@@ -914,7 +966,7 @@ function JobReview() {
           onClick: () => {
             if (statusToasts.current.get(s.id) === toastId) statusToasts.current.delete(s.id);
             // Only if they're still what this toast set.
-            const now = submissionsRef.current.find((x) => x.id === s.id);
+            const now = store.get().submissions.find((x) => x.id === s.id);
             if (now && now.status === status) changeStatus(now, prev, { undoable: false });
           },
         },
@@ -959,9 +1011,11 @@ function JobReview() {
     }
     const before = new Map(targets.map((s) => [s.id, s.status]));
     setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status } : x)));
+    const saved = store.edit([...before.keys()]);
     clearSelection();
     setBulkSaving(true);
     const ok = await patchStatuses([...before.keys()], status);
+    saved();
     setBulkSaving(false);
     const n = targets.length;
     const who = `${n} ${n === 1 ? "person" : "people"}`;
@@ -982,7 +1036,7 @@ function JobReview() {
   // since keeps that later change.
   const undoBulk = async (all: Map<string, Status>, status: Status) => {
     const before = new Map(
-      [...all].filter(([id]) => submissionsRef.current.find((x) => x.id === id)?.status === status)
+      [...all].filter(([id]) => store.get().submissions.find((x) => x.id === id)?.status === status)
     );
     const changedSince = all.size - before.size;
     if (changedSince > 0) {
@@ -994,9 +1048,11 @@ function JobReview() {
     }
     if (before.size === 0) return;
     setSubmissions((list) => list.map((x) => (before.has(x.id) ? { ...x, status: before.get(x.id)! } : x)));
+    const done = store.edit([...before.keys()]);
     const groups = new Map<Status, string[]>();
     before.forEach((st, id) => groups.set(st, [...(groups.get(st) ?? []), id]));
     const results = await Promise.all([...groups].map(([st, ids]) => patchStatuses(ids, st)));
+    done();
     if (results.every(Boolean)) return;
     // Put back what the server actually has.
     toast("Couldn't undo all of that. Reloading the list.", { tone: "error" });
@@ -1004,16 +1060,16 @@ function JobReview() {
   };
 
   // ---- Notes ------------------------------------------------------------
-  // What the server has for each note, and whose notes are being sent right
-  // now. The notes box reads these when it opens, so coming back to someone
-  // whose note didn't save shows "Not saved" instead of looking fine.
-  const [savedNotes, setSavedNotes] = useState<Record<string, string>>({});
-  const [notesSending, setNotesSending] = useState<Record<string, number>>({});
-  const notesSeq = useRef(new Map<string, number>());
+  // What the server has for each note (savedNotes), and whose notes are being
+  // sent right now (notesSending), both in the store so a send from before you
+  // left still counts when you come back. The notes box reads these when it
+  // opens, so coming back to someone whose note didn't save shows "Not saved"
+  // instead of looking fine.
   const saveNotes = useCallback(
     async (id: string, admin_notes: string, { keepalive = false }: { keepalive?: boolean } = {}) => {
-      const seq = (notesSeq.current.get(id) ?? 0) + 1;
-      notesSeq.current.set(id, seq);
+      const seq = (store.notesSeq.get(id) ?? 0) + 1;
+      store.notesSeq.set(id, seq);
+      const done = store.edit([id]);
       setNotesSending((m) => ({ ...m, [id]: (m[id] ?? 0) + 1 }));
       let ok = false;
       try {
@@ -1027,36 +1083,40 @@ function JobReview() {
       } catch {
         ok = false;
       }
+      done();
       setNotesSending((m) => {
         const next = { ...m, [id]: (m[id] ?? 1) - 1 };
         if (next[id] <= 0) delete next[id];
         return next;
       });
       // Only the newest send for a person says what the server has.
-      if (ok && notesSeq.current.get(id) === seq) setSavedNotes((m) => ({ ...m, [id]: admin_notes }));
+      if (ok && store.notesSeq.get(id) === seq) setSavedNotes((m) => ({ ...m, [id]: admin_notes }));
       return ok;
     },
-    []
+    [store, setNotesSending, setSavedNotes]
   );
   const setNotesLocally = (id: string, admin_notes: string) =>
     setSubmissions((prev) => prev.map((s) => (s.id === id ? { ...s, admin_notes } : s)));
 
-  // Notes with changes the server doesn't have yet. While there are any, leaving
-  // or reloading the page asks first.
-  const unsavedNotes = useRef(new Set<string>());
-  const onNotesDirty = useCallback((id: string, dirty: boolean) => {
-    if (dirty) unsavedNotes.current.add(id);
-    else unsavedNotes.current.delete(id);
-  }, []);
+  // Notes with changes the server doesn't have yet (store.unsavedNotes). While
+  // there are any, leaving or reloading the page asks first, and a fresh copy
+  // of the applicants keeps what you typed.
+  const onNotesDirty = useCallback(
+    (id: string, dirty: boolean) => {
+      if (dirty) store.unsavedNotes.add(id);
+      else store.unsavedNotes.delete(id);
+    },
+    [store]
+  );
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (unsavedNotes.current.size === 0) return;
+      if (store.unsavedNotes.size === 0) return;
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, []);
+  }, [store]);
   const onNotesBackgroundFail = useCallback(
     (id: string, name: string, notes: string) => {
       const report = () =>
@@ -1087,6 +1147,7 @@ function JobReview() {
       danger: true,
     });
     if (!ok) return;
+    const done = store.edit([s.id]);
     try {
       const res = await fetch(`/api/admin/submissions?id=${s.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error(String(res.status));
@@ -1094,6 +1155,8 @@ function JobReview() {
       toast(`Deleted ${fullName(s)}`);
     } catch {
       toast(`Couldn't delete ${fullName(s)}. Try again.`, { tone: "error" });
+    } finally {
+      done();
     }
   };
 
@@ -1101,15 +1164,12 @@ function JobReview() {
   // back with a message if the save fails.
   const [savingJobStatus, setSavingJobStatus] = useState(false);
   // The toast's Undo runs later, so read the job as it is then, not as it was.
-  const jobRef = useRef(job);
-  useEffect(() => {
-    jobRef.current = job;
-  });
   const setJobStatus = async (status: "open" | "closed", { undoable = true } = {}) => {
-    const job = jobRef.current;
+    const job = store.get().job;
     if (!job || job.status === status) return;
     const prev = job.status;
     setJob((j) => (j ? { ...j, status } : j));
+    const done = store.edit(["job"]);
     setSavingJobStatus(true);
     let ok = false;
     try {
@@ -1122,6 +1182,7 @@ function JobReview() {
     } catch {
       ok = false;
     }
+    done();
     setSavingJobStatus(false);
     if (!ok) {
       setJob((j) => (j ? { ...j, status: prev } : j));
@@ -1138,24 +1199,23 @@ function JobReview() {
   };
 
   const loadShareLinks = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/admin/share-links?job_id=${jobId}`);
-      if (!res.ok) throw new Error(String(res.status));
-      setShareLinks(await res.json());
-      setLinksState("ready");
-    } catch {
-      setLinksState("error");
-    }
-  }, [jobId]);
+    const result = await store.loadLinks();
+    if (result !== "stale" && mounted.current) setLinksState(result === "ok" ? "ready" : "error");
+  }, [store]);
 
+  // Opening the page: the links shown last time stay up if a fresh copy can't be had.
   useEffect(() => {
-    loadShareLinks();
-  }, [loadShareLinks]);
+    store.loadLinks({ share: true }).then((result) => {
+      if (result === "stale" || !mounted.current) return;
+      if (result === "ok" || !store.get().linksLoaded) setLinksState(result === "ok" ? "ready" : "error");
+    });
+  }, [store]);
 
   // Optimistic: the strip responds at once; a failed save puts it back.
   const savePhotoOrder = async (s: Submission, next: string[], onFail?: () => void) => {
     const prev = s.display_photos;
     setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: next } : x)));
+    const done = store.edit([s.id]);
     try {
       const res = await fetch("/api/admin/submissions", {
         method: "PATCH",
@@ -1163,7 +1223,9 @@ function JobReview() {
         body: JSON.stringify({ id: s.id, display_photos: next }),
       });
       if (!res.ok) throw new Error(String(res.status));
+      done();
     } catch {
+      done();
       setSubmissions((list) => list.map((x) => (x.id === s.id ? { ...x, display_photos: prev } : x)));
       onFail?.();
       toast(`Couldn't save ${fullName(s)}'s photos. Try again.`, {
@@ -1202,12 +1264,14 @@ function JobReview() {
     fd.append("submission_id", s.id);
     Array.from(files).forEach((f) => fd.append("photos", f));
 
+    const done = store.edit([s.id]);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/admin/submissions/photos");
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) setUpload({ id: s.id, count, progress: e.loaded / e.total });
     };
     xhr.onload = () => {
+      done();
       setUpload(null);
       let data: { error?: string; failed?: { name: string; reason: string }[]; display_photos?: string[]; portfolio?: string[] } = {};
       try {
@@ -1238,6 +1302,7 @@ function JobReview() {
       if (added > 0) toast(`Added ${added} photo${added === 1 ? "" : "s"} for ${fullName(s)}`);
     };
     xhr.onerror = () => {
+      done();
       setUpload(null);
       setPhotoNote({ id: s.id, text: "Couldn't upload. Check your connection and try again." });
     };
@@ -1565,12 +1630,14 @@ function JobReview() {
                     {job && (
                       <JobStatusMenu status={job.status} slug={job.slug} saving={savingJobStatus} onSetStatus={setJobStatus} />
                     )}
-                    {loadState === "ready" ? (
+                    {loadState === "ready" || (loadState === "loading" && data.listCount !== null) ? (
                       <>
                         <span aria-live="polite">
-                          {filtered.length !== submissions.length
-                            ? `Showing ${filtered.length} of ${submissions.length}`
-                            : `${submissions.length} applicant${submissions.length === 1 ? "" : "s"}`}
+                          {loadState !== "ready"
+                            ? `${data.listCount} applicant${data.listCount === 1 ? "" : "s"}`
+                            : filtered.length !== submissions.length
+                              ? `Showing ${filtered.length} of ${submissions.length}`
+                              : `${submissions.length} applicant${submissions.length === 1 ? "" : "s"}`}
                         </span>
                         {newSinceVisitCount > 0 && (
                           <span className="inline-flex items-center gap-1.5">
