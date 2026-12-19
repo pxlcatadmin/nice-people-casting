@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { usePathname } from "next/navigation";
+import { onHistoryTraverse } from "./overlayHistory";
 import { useOverlay } from "./overlays";
 
 export type MenuItem =
@@ -55,6 +57,46 @@ type MenuProps = {
 const GAP = 4;
 const EDGE = 8;
 
+/*
+ * A tap or click outside an open menu only closes it: the button or link under the
+ * finger doesn't also go off. The press closes the menu; the click that follows it is
+ * stopped before anything sees it. A new press, a scroll (pointercancel) or a moment
+ * after letting go without a click forgets about it.
+ */
+let unarmClick: (() => void) | null = null;
+
+function swallowNextClick(pressed: PointerEvent) {
+  unarmClick?.();
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const onClick = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    unarm();
+  };
+  const onNextPress = (e: PointerEvent) => {
+    if (e !== pressed) unarm();
+  };
+  const onUp = () => {
+    // The click comes straight after letting go. Without one (a drag, a long press) let go of it.
+    timers.push(setTimeout(unarm, 500));
+  };
+  function unarm() {
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("pointerdown", onNextPress, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", unarm, true);
+    timers.forEach(clearTimeout);
+    if (unarmClick === unarm) unarmClick = null;
+  }
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("pointerdown", onNextPress, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", unarm, true);
+  timers.push(setTimeout(unarm, 5000));
+  unarmClick = unarm;
+}
+
 function CheckIcon() {
   return (
     <svg className="size-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
@@ -65,7 +107,8 @@ function CheckIcon() {
 
 /**
  * A dropdown of actions. Opens on click, closes on Escape, a click outside,
- * choosing an item, or scrolling. Arrow keys move between items.
+ * choosing an item, scrolling, Back, or going to another page. Arrow keys move
+ * between items. A tap outside only closes it (what's underneath isn't pressed too).
  * It is fixed to the screen, so a card with overflow-hidden never clips it,
  * and it opens upwards when there is no room below.
  */
@@ -73,7 +116,11 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
   const menuId = `${baseId}-menu`;
-  const [open, setOpen] = useState(false);
+  // The page it was opened on: going to another page closes it.
+  const pathname = usePathname();
+  const [openOn, setOpenOn] = useState<string | null>(null);
+  if (openOn !== null && openOn !== pathname) setOpenOn(null);
+  const open = openOn !== null;
   const [triggerEl, setTriggerEl] = useState<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // Sits over any toast, and holds its timer until the menu closes.
@@ -81,7 +128,7 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
 
   const close = useCallback(
     (focusTrigger: boolean) => {
-      setOpen(false);
+      setOpenOn(null);
       if (focusTrigger) triggerEl?.focus({ preventScroll: true });
     },
     [triggerEl],
@@ -122,31 +169,35 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
     function onPointerDown(e: PointerEvent) {
       const t = e.target as Node;
       if (menuRef.current?.contains(t) || triggerEl?.contains(t)) return;
-      setOpen(false);
+      setOpenOn(null);
+      swallowNextClick(e);
     }
     function onScroll(e: Event) {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
       const now = triggerEl?.getBoundingClientRect();
       if (start && now && Math.abs(now.top - start.top) < 2 && Math.abs(now.left - start.left) < 2) return;
-      setOpen(false);
+      setOpenOn(null);
     }
     function onResize() {
-      setOpen(false);
+      setOpenOn(null);
     }
     document.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
+    // Back or Forward closes it (in a dialog, Back closes just the menu).
+    const stopTraverse = onHistoryTraverse(() => setOpenOn(null));
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
+      stopTraverse();
     };
   }, [open, triggerEl]);
 
   function onTriggerKeyDown(e: ReactKeyboardEvent) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      setOpen(true);
+      setOpenOn(pathname);
     }
   }
 
@@ -196,7 +247,7 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
         ref: setTriggerEl,
         id: triggerId,
         type: "button",
-        onClick: () => setOpen((o) => !o),
+        onClick: () => setOpenOn((on) => (on === null ? pathname : null)),
         onKeyDown: onTriggerKeyDown,
         "aria-haspopup": "menu",
         "aria-expanded": open,
