@@ -210,7 +210,7 @@ export function PhotoStrip({
         <span className="text-xs text-neutral-500">
           {isRegistration
             ? `${photos.length} photo${photos.length === 1 ? "" : "s"}`
-            : `Client sees ${photos.length} photo${photos.length === 1 ? "" : "s"}, in this order`}
+            : `Client sees ${photos.length} photo${photos.length === 1 ? "" : "s"}`}
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {hidden.length > 0 && (
@@ -368,7 +368,7 @@ export function PhotoStrip({
       {hiddenOpen && hidden.length > 0 && (
         <div className="mt-2">
           <p className="mb-1.5 text-xs text-neutral-500">
-            {isRegistration ? "Hidden photos." : "Hidden from the client."} Originals are kept, nothing is deleted.
+            {isRegistration ? "Hidden photos" : "Hidden from the client"}
           </p>
           <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]">
             {hidden.map((photo) => (
