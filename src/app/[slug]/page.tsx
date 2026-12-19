@@ -1252,15 +1252,24 @@ export default function SubmissionForm() {
   // "Register again" gets its own history entry, so Back (and "← Back" on the
   // welcome step) returns to "You're already registered", and Forward reopens the form.
   const openRegisterAgain = () => {
-    window.history.pushState({ ...carriedState(), npRegisterAgain: true }, "");
+    // Only one entry for it, even from a double click.
+    if (!window.history.state?.npRegisterAgain) window.history.pushState({ ...carriedState(), npRegisterAgain: true }, "");
     setRegisterAgain(true);
   };
+  // Set while that Back is on its way: a second tap (a double click) would leave the page.
+  const closingAgainRef = useRef(false);
   const closeRegisterAgain = () => {
-    if (window.history.state?.npRegisterAgain) window.history.back();
-    else setRegisterAgain(false);
+    if (!window.history.state?.npRegisterAgain) {
+      setRegisterAgain(false);
+      return;
+    }
+    if (closingAgainRef.current) return;
+    closingAgainRef.current = true;
+    window.history.back();
   };
   useEffect(() => {
     const onPopState = () => {
+      closingAgainRef.current = false;
       if (leavingRef.current) return;
       const again = !!window.history.state?.npRegisterAgain;
       const live = liveRef.current;
