@@ -85,7 +85,6 @@ export function CastingCard({
   onEdit,
   onDuplicate,
   onDelete,
-  onOpen,
 }: {
   job: ListJob;
   /** Submissions have come in since this casting was last opened. */
@@ -99,8 +98,6 @@ export function CastingCard({
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-  /** Called as the casting is opened (to remember where the list was scrolled to). */
-  onOpen: () => void;
 }) {
   const isReg = job.type === "registration";
   const count = submissionCount(job);
@@ -165,7 +162,6 @@ export function CastingCard({
       >
         <Link
           href={`/admin/${job.id}`}
-          onClick={onOpen}
           className="min-w-0 break-words outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-nice-black"
         >
           {job.title}

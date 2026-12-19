@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { AdminHeader } from "@/components/ui/AdminHeader";
@@ -61,7 +61,17 @@ function fetchJobList(): Promise<Job[]> {
 const OLD_KEYS = { local: ["np_castings_sort", "np_castings_show"], session: ["np_castings_query"] };
 /** The last view in this tab (show, sort, search), for when /admin opens with a clean address. */
 const VIEW_KEY = "np_castings_view";
+/** Where the list was scrolled to when you last left it in this tab, and in which view. */
 const SCROLL_KEY = "np_castings_scroll";
+
+function readScroll(view: string): number {
+  try {
+    const saved = JSON.parse(readStored<string>("session", SCROLL_KEY, null, "null"));
+    return saved && saved.view === view && typeof saved.y === "number" ? saved.y : 0;
+  } catch {
+    return 0;
+  }
+}
 const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
 const SORT_LABELS: Record<SortKey, string> = {
   newest: "Newest first",
@@ -288,14 +298,44 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     };
   }, [signedIn, next, router, fetchJobs]);
 
-  // Back from a casting: put the list where it was.
-  useEffect(() => {
-    if (phase !== "ready" || restoredScroll.current) return;
-    restoredScroll.current = true;
-    const y = Number(readStored<string>("session", SCROLL_KEY, null, ""));
-    writeStored("session", SCROLL_KEY, null);
-    if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
-  }, [phase]);
+  // Coming back to the list (Back, Forward, a reload, the Castings tab): put it where you
+  // left it, whatever the browser's own scroll restoring is set to. Then keep track of
+  // where that is, only while the address is the list's: once it has moved on, scrolling
+  // is the next page's (or the browser restoring it), not the list's.
+  const listShown = phase === "ready";
+  useLayoutEffect(() => {
+    if (!listShown) return;
+    if (!restoredScroll.current) {
+      restoredScroll.current = true;
+      const y = readScroll(viewQuery(view.current));
+      if (y > 0) {
+        window.scrollTo(0, y);
+        // A page Next has just opened gets scrolled to the top after this: put it back again.
+        requestAnimationFrame(() => {
+          if (Math.abs(window.scrollY - y) > 1) window.scrollTo(0, y);
+        });
+      }
+    }
+    let at: number | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const save = () => {
+      clearTimeout(timer);
+      if (at !== null) writeStored("session", SCROLL_KEY, JSON.stringify({ view: viewQuery(view.current), y: at }));
+    };
+    const onScroll = () => {
+      if (window.location.pathname !== "/admin") return;
+      at = Math.round(window.scrollY);
+      clearTimeout(timer);
+      timer = setTimeout(save, 200);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [listShown]);
 
   // The view goes in the address (replaced, never a new entry, so one Back still leaves
   // the list) and is remembered for this tab. Not while signed out or still loading.
@@ -321,8 +361,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       }
     });
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     view.current = { show, sort: sortBy, q: query };
+  }, [show, sortBy, query]);
+  useEffect(() => {
     writeStored("session", VIEW_KEY, viewQuery(view.current) || null);
     if (phase !== "ready") return;
     clearTimeout(addressTimer.current);
@@ -795,7 +837,6 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                   onEdit={() => setEditingJob(job)}
                   onDuplicate={() => duplicate(job)}
                   onDelete={() => setDeletingJob(job)}
-                  onOpen={() => writeStored("session", SCROLL_KEY, String(Math.round(window.scrollY)))}
                 />
               ))}
             </div>
