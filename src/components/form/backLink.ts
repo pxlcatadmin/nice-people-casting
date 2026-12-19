@@ -104,7 +104,7 @@ export function resolveBackLink(slug: string, visibility: string | undefined): B
  */
 
 const EXIT_KEY = "np_board_exit";
-/** On the casting's history entry (and the form's own step entry above it): the board right behind it. */
+/** On the casting's history entry (and the form's own step entries above it): the board right behind it. */
 export const FROM_BOARD = "npFromBoard";
 
 type NavEntry = { url: string | null; index: number };
@@ -164,7 +164,9 @@ export function stepsBackTo(href: string): number {
   }
   const state = window.history.state;
   if (state?.[FROM_BOARD] !== href) return 0;
-  return state.npFormStep ? 2 : 1;
+  // Past the form's own entries (one for each step it has moved on to) and the casting's.
+  const depth = typeof state.npFormDepth === "number" ? state.npFormDepth : state.npFormStep ? 1 : 0;
+  return depth + 1;
 }
 
 function sameAddress(url: string | null | undefined) {

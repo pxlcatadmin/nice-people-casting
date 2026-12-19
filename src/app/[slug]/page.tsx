@@ -139,18 +139,41 @@ const PROFILE_SESSION_KEY = "np_profile_session";
 // Most digitals kept on a saved profile.
 const PROFILE_DIGI_MAX = 30;
 
-/**
- * The form's own extra history entry (see "Browser Back" below). It carries the
- * marks of the entry under it, so they still hold while it's on top.
+/*
+ * The form's own history entries (see "Back and Forward" in the form).
+ *
+ * Every step after the casting's own entry has one, at the same address:
+ *   npFormStep: the step it shows
+ *   npFormDepth: how many of the form's entries are under it, itself included
+ *   npEdit: on a step opened with Edit from "Check your details" (and the steps
+ *     Continue goes on to from there): which section, where the page was, and
+ *     n, how many of these entries there are, so "Back to signing" can step off them all.
+ * Each also carries the marks of the casting's entry (see carriedState).
  */
-/**
- * Whether the tab has a page before this one (the form's own extra entry, when
- * it's the current one, doesn't count).
- */
-function pageBehind(onFormEntry: boolean) {
+type EditMark = { step: number; section: string; y: number; n: number };
+type FormEntry = { step: number | null; depth: number; edit: EditMark | null };
+
+function readEntry(): FormEntry {
+  const state = window.history.state;
+  const step = state?.npFormStep;
+  const depth = state?.npFormDepth;
+  const edit = state?.npEdit;
+  return {
+    step: typeof step === "number" ? step : null,
+    // The single entry the form kept before ({ npFormStep: true }) is one deep.
+    depth: typeof depth === "number" ? depth : step ? 1 : 0,
+    edit:
+      edit && typeof edit === "object" && typeof edit.step === "number" && typeof edit.n === "number"
+        ? (edit as EditMark)
+        : null,
+  };
+}
+
+/** Whether the tab has a page before the form: `depth` of the form's entries are under (and including) this one. */
+function pageBehind(depth: number) {
   const nav = (window as { navigation?: { currentEntry?: { index: number } | null } }).navigation;
   const before = nav?.currentEntry ? nav.currentEntry.index : window.history.length - 1;
-  return before > (onFormEntry ? 1 : 0);
+  return before > depth;
 }
 
 /** What the page's own history entries carry over from the one they're added on. */
@@ -160,10 +183,6 @@ function carriedState(): Record<string, unknown> {
     ...(state?.[FROM_BOARD] ? { [FROM_BOARD]: state[FROM_BOARD] } : {}),
     ...(state?.npRegisterAgain ? { npRegisterAgain: true } : {}),
   };
-}
-
-function formStepState() {
-  return { ...carriedState(), npFormStep: true };
 }
 
 function forgetProfileSession() {
@@ -385,6 +404,9 @@ export default function SubmissionForm() {
       nextReg = { ...nextReg, ...draft.reg };
       if (draft.step && draft.step > 1) target = draft.step;
       hasDraftRef.current = true;
+      // A reload, Back or Forward onto one of the form's entries shows that entry's step.
+      const onEntry = readEntry().step;
+      if (onEntry !== null) target = onEntry;
     }
     if (autofill) {
       const p = autofill;
@@ -956,7 +978,7 @@ export default function SubmissionForm() {
       if (res.status === 400 && data.step && steps.includes(data.step)) {
         // The server found something the form missed: take them to it.
         stopSubmitting();
-        changeStep(steps.indexOf(data.step) + 1);
+        goToEarlierStep(steps.indexOf(data.step) + 1);
         if (data.field) setFieldErrors({ [data.field]: format(data.error) });
         else setError(data.error);
         setFocusInvalid((n) => n + 1);
@@ -1104,15 +1126,15 @@ export default function SubmissionForm() {
   // "Sign in with Google" are the words the welcome email tells people to look for.
   const googleLabel = `${isRegistration ? "Been here before?" : "Applied before?"} Sign in with Google`;
 
-  /**
-   * Goes to `href`: a step back when it's the board right behind this page (the same
-   * board, at the same scroll), else as a new page.
-   */
   const LEAVE_WITH_PHOTOS = {
     title: "Leave this page?",
     body: "Your answers are saved on this device, but you'll need to add your photos again.",
     confirmLabel: "Leave",
   };
+  /**
+   * Goes to `href`: a step back when it's the board right behind this page (the same
+   * board, at the same scroll), else as a new page.
+   */
   const leaveTo = (href: string) => {
     if (steppingBackRef.current) return;
     leavingRef.current = true;
@@ -1222,14 +1244,48 @@ export default function SubmissionForm() {
     }
   }, [focusInvalid]);
 
-  // Browser Back and the phone's swipe-back go to the previous step instead of
-  // leaving the form. While past step 1 we keep one extra history entry (same URL);
-  // Back pops it, we step back one, and put it back if there's still a step to go back to.
-  const historyGuardRef = useRef(false);
-  const ignorePopRef = useRef(false);
-  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false, open: false, loading: true, again: false });
-  // The latest "Back to signing", for the browser's Back.
-  const backToSigningRef = useRef<() => boolean>(() => false);
+  // ---------- Back and Forward ----------
+  //
+  // Every step has a history entry of its own, at this same address (see readEntry).
+  // Continue and Edit add the next one as they move on, and the first step gets one too,
+  // above the casting's own entry, when the person moves on from it. So Back, swiping
+  // back and Android's Back step between entries that are already there: one step per
+  // press however quickly the presses come (after Edit, back to signing), and Forward
+  // goes to the step after. The form never adds an entry in answer to Back or Forward:
+  // Chrome treats an entry added without a tap since then as unwanted, and its Back
+  // button would skip every page of the site.
+  //
+  // Back from the first step onto the casting's own entry is leaving the form: it carries
+  // straight on to the page before, or with photos added asks "Leave this page?" first.
+  const pathRef = useRef("");
+  useEffect(() => {
+    pathRef.current = window.location.pathname;
+  }, []);
+  /** How many of the form's entries are under (and including) the one it's on. */
+  const depthRef = useRef(0);
+  /** The Edit mark of the entry it's on (see readEntry). */
+  const markRef = useRef<EditMark | null>(null);
+  /** Steps through history the form takes itself, oldest first: where each lands, then what. */
+  const quietRef = useRef<{ depth: number; then?: (landed: boolean) => void }[]>([]);
+  const quietTimerRef = useRef<number | undefined>(undefined);
+  /** When the page's own Back was last pressed: a double tap is one step. */
+  const backAtRef = useRef(-Infinity);
+  const liveRef = useRef({
+    step,
+    total: TOTAL_STEPS,
+    submitting,
+    submitted,
+    editedStep: 0,
+    photos: false,
+    open: false,
+    loading: true,
+    again: false,
+  });
+  // The latest "Back to signing" and step check, for Back and Forward.
+  const backToSigningRef = useRef<(popped: number, poppedMark: EditMark) => boolean>(() => false);
+  const firstProblemRef = useRef<
+    (from: number, to: number) => { at: number; problem: { issues: Issues; message: string } } | null
+  >(() => null);
 
   // A used registration link shows "You're already registered" first. The form
   // behind it isn't open yet, even if a saved draft put it on a later step, so
@@ -1239,6 +1295,7 @@ export default function SubmissionForm() {
   useEffect(() => {
     liveRef.current = {
       step,
+      total: TOTAL_STEPS,
       submitting,
       submitted,
       editedStep: editing?.step ?? 0,
@@ -1247,13 +1304,246 @@ export default function SubmissionForm() {
       loading: jobLoading,
       again: registerAgain,
     };
-  }, [step, submitting, submitted, editing, photosAdded, formIsOpen, jobLoading, registerAgain]);
+  }, [step, TOTAL_STEPS, submitting, submitted, editing, photosAdded, formIsOpen, jobLoading, registerAgain]);
+
+  const showProblems = useCallback((p: { issues: Issues; message: string }) => {
+    setFieldErrors(p.issues);
+    setError(p.message);
+    setFocusInvalid((n) => n + 1);
+  }, []);
+
+  /** Moves on to step `next` on an entry of its own. */
+  const pushEntry = useCallback((next: number, edit: EditMark | null = null) => {
+    const depth = depthRef.current + 1;
+    try {
+      window.history.pushState(
+        { ...carriedState(), npFormStep: next, npFormDepth: depth, ...(edit ? { npEdit: edit } : {}) },
+        ""
+      );
+      depthRef.current = depth;
+      markRef.current = edit;
+    } catch {
+      // Safari refuses a burst of history calls: the step still changes, without an entry.
+    }
+  }, []);
+
+  /** An entry for each step up to `upTo`, as if Continue had got there. */
+  const buildEntries = useCallback(
+    (upTo: number) => {
+      for (let s = 1; s <= upTo; s++) pushEntry(s);
+    },
+    [pushEntry]
+  );
+
+  /** The entry it's on becomes step `shown`'s. */
+  const replaceEntry = useCallback((shown: number, edit: EditMark | null) => {
+    const depth = depthRef.current;
+    if (!depth) return;
+    try {
+      const state: Record<string, unknown> = { ...window.history.state, npFormStep: shown, npFormDepth: depth };
+      if (edit) state.npEdit = edit;
+      else delete state.npEdit;
+      window.history.replaceState(state, "");
+      markRef.current = edit;
+    } catch {
+      // Back then shows the step the entry had.
+    }
+  }, []);
+
+  /** Steps `delta` entries without the form reacting when it lands there, then `then`. */
+  const quietGo = useCallback((delta: number, then?: (landed: boolean) => void) => {
+    if (!delta) {
+      then?.(true);
+      return;
+    }
+    depthRef.current += delta;
+    quietRef.current.push({ depth: depthRef.current, then });
+    window.clearTimeout(quietTimerRef.current);
+    // A step the browser never takes mustn't hold up the next real one.
+    quietTimerRef.current = window.setTimeout(() => {
+      const waiting = quietRef.current.splice(0);
+      depthRef.current = readEntry().depth;
+      for (const q of waiting) q.then?.(false);
+    }, 1000);
+    window.history.go(delta);
+  }, []);
+
+  /** Shows the step an entry has (Back or Forward landed on it). */
+  const showEntry = useCallback(
+    (shown: number, edit: EditMark | null) => {
+      changeStep(shown);
+      setEditing(edit && { step: edit.step, section: edit.section, y: edit.y });
+      markRef.current = edit;
+      // Straight away, for a Back that comes before the page has caught up.
+      liveRef.current = { ...liveRef.current, step: shown, editedStep: edit?.step ?? 0 };
+    },
+    [changeStep]
+  );
+
+  // Back from the first step with photos added: the same question as the links on the
+  // page. It's asked on the first step's own entry, so staying needs no new entry and
+  // the next Back asks again. `to`: the page Back was headed for, when that's known.
+  const askingRef = useRef(false);
+  const askBeforeLeavingRef = useRef<(to?: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    askBeforeLeavingRef.current = async (to) => {
+      if (askingRef.current) return;
+      askingRef.current = true;
+      const ok = await confirm(LEAVE_WITH_PHOTOS);
+      askingRef.current = false;
+      if (!ok) return;
+      leavingRef.current = true;
+      const from = window.location.href;
+      const nav = (window as { navigation?: { traverseTo?: (key: string) => unknown } }).navigation;
+      if (to && nav?.traverseTo) {
+        try {
+          nav.traverseTo(to);
+        } catch {
+          window.history.go(-(depthRef.current + 1));
+        }
+      } else {
+        // Past the casting's own entry too: the page before.
+        window.history.go(-(depthRef.current + 1));
+      }
+      // Nothing behind after all (an old browser counted wrong): go where the link at the top goes.
+      window.setTimeout(() => {
+        if (window.location.href === from) leaveTo(backLink?.href ?? "/castings");
+      }, 600);
+    };
+  });
+
+  /** Back from the first step onto the casting's own entry. */
+  const leaveFirstStep = useCallback(() => {
+    const live = liveRef.current;
+    if (live.step !== 1) showEntry(1, null);
+    if (live.photos && !live.again && pageBehind(0)) {
+      // (Should the browser drop that step, the question comes up here instead.)
+      quietGo(1, () => {
+        if (window.location.pathname === pathRef.current) void askBeforeLeavingRef.current();
+      });
+      return;
+    }
+    // Nothing to lose: on to the page before in the same press (after "Register again",
+    // to "You're already registered"). With nothing before it (a new tab) the first step stays.
+    if (live.again || pageBehind(0)) window.history.back();
+  }, [quietGo, showEntry]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      // Leaving, or on another page already (Next.js takes it from here).
+      if (leavingRef.current || window.location.pathname !== pathRef.current) return;
+      const entry = readEntry();
+      const fromMark = markRef.current;
+      markRef.current = entry.edit;
+      const waiting = quietRef.current[0];
+      if (waiting && waiting.depth === entry.depth) {
+        quietRef.current.shift();
+        if (!quietRef.current.length) window.clearTimeout(quietTimerRef.current);
+        waiting.then?.(true);
+        return;
+      }
+      if (waiting) {
+        // A Back or Forward of their own got there first: ours won't land as planned.
+        quietRef.current = [];
+        window.clearTimeout(quietTimerRef.current);
+      }
+      const from = depthRef.current;
+      depthRef.current = entry.depth;
+      const live = liveRef.current;
+      // From "Register again" back to "You're already registered": that page's own listener.
+      if (live.again && !window.history.state?.npRegisterAgain) return;
+      if (!live.open) {
+        // No form showing (the thank-you page): Forward onto its old entries steps straight back off them.
+        if (entry.depth > 0 && !live.loading) quietGo(-entry.depth);
+        return;
+      }
+      if (live.submitting) {
+        // Not while it's sending: back onto the step's entry.
+        quietGo(from - entry.depth);
+        return;
+      }
+      const back = entry.depth < from;
+      if (back && fromMark && !entry.edit && live.editedStep) {
+        // Back from a step opened with Edit: signing again, unless something needs fixing first.
+        backToSigningRef.current(from - entry.depth, fromMark);
+        return;
+      }
+      if (entry.step === null) {
+        if (back) leaveFirstStep();
+        return;
+      }
+      const shown = Math.max(1, Math.min(entry.step, live.total));
+      if (!back && shown === live.step && !entry.edit) {
+        // Forward onto the first step's own entry: on to the step after it.
+        window.history.forward();
+        return;
+      }
+      if (!back && shown > live.step) {
+        // Forward only past steps that are done; otherwise back to the one that isn't.
+        const found = firstProblemRef.current(live.step, shown);
+        if (found) {
+          quietGo(from + (found.at - live.step) - entry.depth);
+          if (found.at !== live.step) showEntry(found.at, null);
+          showProblems(found.problem);
+          return;
+        }
+      }
+      if (back && shown === 1 && !entry.edit && !pageBehind(entry.depth)) {
+        // Nothing before the form (it opened in a new tab): the first step goes back onto the
+        // casting's own entry, so the next Back leaves rather than doing nothing.
+        quietGo(-entry.depth);
+      }
+      showEntry(shown, entry.edit);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [quietGo, showEntry, leaveFirstStep, showProblems]);
+
+  // With photos added, a Back that would leave the form in one go (pressed again before the
+  // page caught up, or picked further back from the Back button's list) stops to ask first,
+  // in browsers that let the page hold it (the Navigation API). Only Chrome and the like:
+  // Safari's (26.2) sends the next Back somewhere else after one is held.
+  useEffect(() => {
+    type Traverse = Event & { navigationType?: string; cancelable: boolean; destination?: { url?: string; key?: string } };
+    const nav = (window as { navigation?: EventTarget }).navigation;
+    if (!nav?.addEventListener || !("userAgentData" in navigator)) return;
+    const onNavigate = (event: Event) => {
+      const e = event as Traverse;
+      if (e.navigationType !== "traverse" || !e.cancelable || leavingRef.current) return;
+      const live = liveRef.current;
+      if (!live.open || !live.photos || live.again || live.submitting) return;
+      let to: URL;
+      try {
+        to = new URL(e.destination?.url || "");
+      } catch {
+        return;
+      }
+      // Between the form's own steps (and its questions): not leaving.
+      if (to.origin === window.location.origin && to.pathname === pathRef.current) return;
+      e.preventDefault();
+      // Already on its way to asking (the first step's entry is still to come back to).
+      if (quietRef.current.length) return;
+      void askBeforeLeavingRef.current(e.destination?.key);
+    };
+    nav.addEventListener("navigate", onNavigate);
+    return () => nav.removeEventListener("navigate", onNavigate);
+  }, []);
+
+  // Steps the form was taking itself end with it.
+  useEffect(
+    () => () => {
+      window.clearTimeout(quietTimerRef.current);
+      quietRef.current = [];
+    },
+    []
+  );
 
   // "Register again" gets its own history entry, so Back (and "← Back" on the
   // welcome step) returns to "You're already registered", and Forward reopens the form.
   const openRegisterAgain = () => {
     // Only one entry for it, even from a double click.
     if (!window.history.state?.npRegisterAgain) window.history.pushState({ ...carriedState(), npRegisterAgain: true }, "");
+    depthRef.current = 0;
     setRegisterAgain(true);
   };
   // Set while that Back is on its way: a second tap (a double click) would leave the page.
@@ -1265,7 +1555,8 @@ export default function SubmissionForm() {
     }
     if (closingAgainRef.current) return;
     closingAgainRef.current = true;
-    window.history.back();
+    // Off the form's entries and the one "Register again" added.
+    window.history.go(-(readEntry().depth + 1));
   };
   useEffect(() => {
     const onPopState = () => {
@@ -1300,105 +1591,67 @@ export default function SubmissionForm() {
     };
   }, [formIsOpen]);
 
-  /** Drops the extra history entry (if there is one) without stepping back. */
-  const dropHistoryGuard = useCallback(() => {
-    if (!historyGuardRef.current) return;
-    historyGuardRef.current = false;
-    ignorePopRef.current = true;
-    window.history.back();
-  }, []);
-
-  // With photos added, the entry stays on the first step too (when there's a page
-  // to go back to), so the browser's Back asks before leaving and losing them.
-  // (After "Register again", Back from the first step goes to "You're already registered",
-  // which keeps the form and its photos as they are.)
-  const keepEntryOnFirstStep = (onFormEntry: boolean) => photosAdded && !registerAgain && pageBehind(onFormEntry);
-
+  // When the form opens (or opens again, after "Register again"), its entries match the
+  // step it opens on: one for each step up to it, as if Continue had got it there.
+  // Opening further on than the first step (the step saved on this device), those wait
+  // for the first tap or key on the page: the browser keeps entries added before then
+  // out of its Back button's way, and until then Back can only mean leaving anyway.
+  const formOpenedRef = useRef(false);
+  const entriesWaitRef = useRef(false);
   useEffect(() => {
-    if (!formIsOpen) return;
-    if ((step > 1 || (photosAdded && !registerAgain && pageBehind(false))) && !historyGuardRef.current) {
-      // After a reload (or Forward) we're already on the entry added last time:
-      // use that one, or Back would need an extra press that does nothing.
-      if (!window.history.state?.npFormStep) window.history.pushState(formStepState(), "");
-      historyGuardRef.current = true;
-    } else if (step === 1 && !historyGuardRef.current && !ignorePopRef.current && window.history.state?.npFormStep) {
-      // Opened on that entry with nothing to keep it for (a reload loses added photos):
-      // step off it, or the first Back would do nothing.
-      historyGuardRef.current = true;
-      dropHistoryGuard();
+    if (!formIsOpen) {
+      formOpenedRef.current = false;
+      entriesWaitRef.current = false;
+      return;
     }
-  }, [step, formIsOpen, photosAdded, registerAgain, dropHistoryGuard]);
+    if (formOpenedRef.current) return;
+    formOpenedRef.current = true;
+    const here = readEntry();
+    depthRef.current = here.depth;
+    markRef.current = null;
+    if (here.step === null) {
+      if (here.depth === 0) {
+        entriesWaitRef.current = step > 1;
+      } else if (step === 1) {
+        // The single entry the form used to keep, with nothing to keep it for now.
+        quietGo(-here.depth);
+      } else {
+        replaceEntry(step, null);
+      }
+      return;
+    }
+    if (here.edit && here.step === step) {
+      // Reloaded on a step opened with Edit: still a way straight back to signing.
+      markRef.current = here.edit;
+      setEditing({ step: here.edit.step, section: here.edit.section, y: here.edit.y });
+      return;
+    }
+    if (here.step === step && !here.edit) return;
+    if (!here.edit && here.depth === here.step && step < here.step) {
+      // An earlier step after a reload (photos aren't kept): onto its own entry.
+      quietGo(step - here.step);
+      return;
+    }
+    replaceEntry(step, null);
+  }, [formIsOpen, step, replaceEntry, quietGo]);
 
-  // Browser Back on the first step with photos added: the same question as the
-  // links on the page. Staying puts the entry back, so the next Back asks again.
-  const askBeforeBackRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
-    askBeforeBackRef.current = async () => {
-      const ok = await confirm(LEAVE_WITH_PHOTOS);
-      if (!ok) {
-        if (!historyGuardRef.current) {
-          window.history.pushState(formStepState(), "");
-          historyGuardRef.current = true;
-        }
-        return;
-      }
-      leavingRef.current = true;
-      const from = window.location.href;
-      window.history.back();
-      // Nothing behind after all (an old browser counted wrong): go where the link at the top goes.
-      window.setTimeout(() => {
-        if (window.location.href === from) leaveTo(backLink?.href ?? "/castings");
-      }, 600);
-    };
-  });
-
-  useEffect(() => {
-    const onPopState = () => {
-      if (leavingRef.current) return;
-      if (ignorePopRef.current) {
-        ignorePopRef.current = false;
-        return;
-      }
-      if (!historyGuardRef.current) {
-        // Forward onto the entry the form added before Back took it off the steps.
-        if (!window.history.state?.npFormStep) return;
-        const live = liveRef.current;
-        if (live.open && live.step === 1) {
-          // On to the step it was added for, the one after the welcome.
-          historyGuardRef.current = true;
-          changeStep(2);
-        } else if (!live.open && !live.loading) {
-          // No step to show (the thank-you page): straight back off it, so the
-          // next Back isn't spent on a page that doesn't change.
-          ignorePopRef.current = true;
-          window.history.back();
-        }
-        return;
-      }
-      historyGuardRef.current = false;
+    const onFirstUse = () => {
+      if (!entriesWaitRef.current) return;
+      entriesWaitRef.current = false;
       const live = liveRef.current;
-      if (live.submitted) return;
-      if (live.submitting) {
-        // Don't leave the step mid-upload: put the entry straight back.
-        window.history.pushState(formStepState(), "");
-        historyGuardRef.current = true;
-        return;
+      if (live.open && !live.submitting && live.step > 1 && depthRef.current === 0 && !quietRef.current.length) {
+        buildEntries(live.step);
       }
-      if (live.editedStep && live.step === live.editedStep) {
-        // Opened with Edit from "Check your details": Back returns to signing. If
-        // something needs fixing first, it stays here (and shows what) with Back still to come.
-        if (!backToSigningRef.current()) {
-          window.history.pushState(formStepState(), "");
-          historyGuardRef.current = true;
-        }
-        return;
-      }
-      if (live.step > 1) changeStep(live.step - 1);
-      else if (live.photos) void askBeforeBackRef.current();
     };
-    window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
-  }, [changeStep]);
+    // Capture: before the tap itself does anything (Back, Continue) with them.
+    window.addEventListener("click", onFirstUse, true);
+    window.addEventListener("keydown", onFirstUse, true);
+    return () => {
+      window.removeEventListener("click", onFirstUse, true);
+      window.removeEventListener("keydown", onFirstUse, true);
+    };
+  }, [buildEntries]);
 
   // Once the application is sent, start the thank-you page at the top.
   useEffect(() => {
@@ -1409,25 +1662,51 @@ export default function SubmissionForm() {
   }, [submitted]);
 
   // On any page other than the form (thank-you, closed, already registered, not
-  // found, couldn't load), drop the extra history entry so Back leaves normally.
-  // A reload mid-form that lands on one of these pages is still on the entry the
-  // form added last time: drop that one too, or the first Back would do nothing.
+  // found, couldn't load), step back off the form's entries so Back leaves normally.
+  // A reload mid-form that lands on one of these pages is still on the entries the
+  // form added last time: off those too, or the first Backs would do nothing.
   useEffect(() => {
-    if (jobLoading || formIsOpen) return;
-    if (!historyGuardRef.current && !ignorePopRef.current && window.history.state?.npFormStep) {
-      historyGuardRef.current = true;
+    if (jobLoading || formIsOpen || quietRef.current.length) return;
+    const depth = readEntry().depth;
+    if (!depth) return;
+    depthRef.current = depth;
+    quietGo(-depth);
+  }, [jobLoading, formIsOpen, quietGo]);
+
+  /** Back onto the casting's own entry from further on (Start over, Not you?), so Back leaves. */
+  const backToCastingEntry = () => {
+    const depth = readEntry().depth;
+    if (!depth || quietRef.current.length) return;
+    depthRef.current = depth;
+    quietGo(-depth);
+  };
+
+  /** An earlier step without Back (Submit found something to fix there): onto that step's own entry. */
+  const goToEarlierStep = (to: number) => {
+    const here = readEntry();
+    changeStep(to);
+    // On a plain run of the form's entries, the one for `to` is a few under this one.
+    if (!here.edit && here.step === step && here.depth === here.step && !quietRef.current.length) {
+      quietGo(to - step);
     }
-    dropHistoryGuard();
-  }, [jobLoading, formIsOpen, dropHistoryGuard]);
+  };
 
   const goBack = () => {
+    const now = performance.now();
+    if (now - backAtRef.current < 300) return;
+    backAtRef.current = now;
     if (backIsToSigning) {
       backToSigning();
       return;
     }
-    const prev = step - 1;
-    changeStep(prev);
-    if (prev === 1 && !keepEntryOnFirstStep(true)) dropHistoryGuard();
+    const here = readEntry();
+    const previousIsUnder = here.edit ? here.edit.n > 1 : here.depth === here.step && here.depth > 1;
+    if (here.step === step && previousIsUnder && !quietRef.current.length) {
+      // The step before has its own entry right under this one: the same as the browser's Back.
+      window.history.back();
+      return;
+    }
+    changeStep(step - 1);
   };
 
   // "Start over" from the welcome-back note: clear what's saved on this device.
@@ -1446,7 +1725,7 @@ export default function SubmissionForm() {
     setDigiFiles([]);
     setPortfolioFiles([]);
     changeStep(1);
-    dropHistoryGuard();
+    backToCastingEntry();
   };
 
   // "Not you?": sign out of Google on this device and clear the form, so
@@ -1472,14 +1751,8 @@ export default function SubmissionForm() {
     setPortfolioFiles([]);
     changeStep(1);
     // Back to the welcome step: Back should now leave the form, not do nothing.
-    dropHistoryGuard();
+    backToCastingEntry();
     toast("Signed out. The form is empty again.");
-  };
-
-  const showProblems = (p: { issues: Issues; message: string }) => {
-    setFieldErrors(p.issues);
-    setError(p.message);
-    setFocusInvalid((n) => n + 1);
   };
 
   // Edit from "Check your details" on the agreement step: open that step, and
@@ -1490,27 +1763,54 @@ export default function SubmissionForm() {
   const editFromReview = (name: string) => {
     const i = steps.indexOf(name);
     if (i < 0) return;
-    setEditing({ step: i + 1, section: name, y: window.scrollY });
-    changeStep(i + 1);
+    const mark: EditMark = { step: i + 1, section: name, y: window.scrollY, n: 1 };
+    setEditing({ step: mark.step, section: name, y: mark.y });
+    pushEntry(mark.step, mark);
+    changeStep(mark.step);
   };
-  /** Returns false when something needs fixing first (it's shown on its step). */
-  const backToSigning = () => {
+  /**
+   * Returns false when something needs fixing first (it's shown on its step).
+   * popped: how many entries the browser's Back has already gone, from the step opened
+   * with Edit (whose mark is poppedMark).
+   */
+  const backToSigning = (popped = 0, poppedMark: EditMark | null = null) => {
     const ctx = tidySizes();
+    const mark = popped ? poppedMark : markRef.current;
     for (let i = step - 1; i < steps.length - 1; i++) {
       const p = stepProblemsWith(steps[i], ctx);
-      if (p) {
-        if (i + 1 !== step) changeStep(i + 1);
-        showProblems(p);
-        return false;
+      if (!p) continue;
+      const at = i + 1;
+      if (popped) {
+        // Back onto the step's own entry, still there to come back to.
+        quietGo(popped, (landed) => {
+          if (landed && at !== step && mark) replaceEntry(at, mark);
+        });
+      } else if (at !== step && mark) {
+        pushEntry(at, { ...mark, n: mark.n + 1 });
       }
+      if (at !== step) changeStep(at);
+      showProblems(p);
+      return false;
     }
     reviewReturnRef.current = editing && { section: editing.section, y: editing.y };
     setEditing(null);
     changeStep(TOTAL_STEPS);
+    markRef.current = null;
+    liveRef.current = { ...liveRef.current, step: TOTAL_STEPS, editedStep: 0 };
+    // Off the entries Edit added, onto signing's own.
+    if (!popped && mark && readEntry().edit) quietGo(-mark.n);
     return true;
   };
   useEffect(() => {
     backToSigningRef.current = backToSigning;
+    firstProblemRef.current = (from, to) => {
+      const ctx = tidySizes();
+      for (let i = from - 1; i < to - 1; i++) {
+        const problem = stepProblemsWith(steps[i], ctx);
+        if (problem) return { at: i + 1, problem };
+      }
+      return null;
+    };
   });
 
   // Continue (button or Enter) checks the step and either moves on or shows
@@ -1523,14 +1823,26 @@ export default function SubmissionForm() {
     if (step < TOTAL_STEPS) {
       const p = stepProblemsWith(currentStepName, ctx);
       if (p) return showProblems(p);
-      if (step + 1 === TOTAL_STEPS) setEditing(null);
-      changeStep(step + 1);
+      const next = step + 1;
+      const mark = markRef.current;
+      if (next === TOTAL_STEPS && editing) {
+        // On to signing from a step opened with Edit: off the entries Edit added, onto signing's own.
+        setEditing(null);
+        changeStep(next);
+        if (mark && readEntry().edit) quietGo(-mark.n);
+        return;
+      }
+      // Moving on from the first step: it gets an entry of its own first, for Back to stop at
+      // (and so does each step before this one, when the form opened further on).
+      if (depthRef.current === 0) buildEntries(step);
+      pushEntry(next, editing && mark ? { ...mark, n: mark.n + 1 } : null);
+      changeStep(next);
       return;
     }
     for (let i = 0; i < steps.length; i++) {
       const p = stepProblemsWith(steps[i], ctx);
       if (p) {
-        if (i + 1 !== step) changeStep(i + 1);
+        if (i + 1 !== step) goToEarlierStep(i + 1);
         return showProblems(p);
       }
     }
@@ -3053,7 +3365,7 @@ export default function SubmissionForm() {
           )}
         </div>
         {returnToSigning && !backIsToSigning && isRegistration && currentStepName !== "agreement" && (
-          <button type="button" onClick={backToSigning} className="btn btn-ghost btn-lg mt-3 w-full">
+          <button type="button" onClick={() => backToSigning()} className="btn btn-ghost btn-lg mt-3 w-full">
             Back to signing
           </button>
         )}
