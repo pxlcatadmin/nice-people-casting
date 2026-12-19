@@ -15,6 +15,7 @@ export function PersonCard({
   onTogglePick,
   onBounceEnd,
   index,
+  intro,
 }: {
   person: ShortlistPerson;
   canPick: boolean;
@@ -25,6 +26,8 @@ export function PersonCard({
   onBounceEnd: () => void;
   /** Position in the grid, for the staggered fade-in. */
   index: number;
+  /** Fade in, one after another: only when the grid first shows, not on coming back to it. */
+  intro: boolean;
 }) {
   const name = fullName(person);
   const meta = [person.height_cm ? `${person.height_cm}cm` : "", instagramHandle(person.instagram || "")]
@@ -32,8 +35,13 @@ export function PersonCard({
     .join(" · ");
 
   return (
-    <li className="group relative" style={{ animationDelay: `${Math.min(index, 12) * 50}ms` }}>
-      <div className="relative aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray animate-stagger-in sm:rounded-2xl">
+    <li className="group relative">
+      <div
+        className={`relative aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray sm:rounded-2xl ${
+          intro ? "motion-safe:animate-[staggerIn_0.4s_ease-out_both]" : ""
+        }`}
+        style={intro ? { animationDelay: `${Math.min(index, 12) * 50}ms` } : undefined}
+      >
         {person.photos[0] ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img

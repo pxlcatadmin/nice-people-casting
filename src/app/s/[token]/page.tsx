@@ -322,6 +322,15 @@ function ClientLookbook() {
     setLoadKey((k) => k + 1);
   }, []);
 
+  // The grid's cards fade in one after another when it first shows, and only
+  // then: coming back from a person, the faces are simply there.
+  const [introDone, setIntroDone] = useState(false);
+  useEffect(() => {
+    if (status !== "ready" || introDone) return;
+    const timer = setTimeout(() => setIntroDone(true), 1100);
+    return () => clearTimeout(timer);
+  }, [status, introDone]);
+
   const groups = useMemo(() => (data ? groupByRole(data.submissions) : []), [data]);
   const everyone = useMemo(() => groups.flatMap((g) => g.people), [groups]);
   // Who next/previous steps through: the grid as shown. With "Your picks" on,
@@ -421,6 +430,7 @@ function ClientLookbook() {
   // A tap straight after closing the picks sheet waits for its step back, or
   // that step would land on the new entry and undo the tap.
   const openPerson = useCallback((id: string) => afterPicksStep(() => {
+    setIntroDone(true);
     saveGridScroll(window.scrollY);
     window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
   }), [pathname, afterPicksStep, saveGridScroll]);
@@ -888,6 +898,7 @@ function ClientLookbook() {
                   key={s.id}
                   person={s}
                   index={i}
+                  intro={!introDone}
                   canPick={data.allow_selections}
                   bounce={bounceId === s.id}
                   onOpen={() => openPerson(s.id)}
