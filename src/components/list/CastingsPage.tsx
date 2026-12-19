@@ -125,13 +125,20 @@ function viewQuery(v: View) {
 }
 
 /**
+ * Put on a list entry's own history state once its address holds its view. A clean /admin
+ * there (Back, Forward or a reload onto it) then means the view it was left on, all castings
+ * newest first, not the last view used in this tab.
+ */
+const VIEW_MARK = "npCastingsView";
+
+/**
  * The view to open with: the address's (?show=open&sort=title&q=swim, so Back, a reload
- * and a shared link all keep it), or with a clean /admin the last one used in this tab.
+ * and a shared link all keep it), or with a clean /admin opened fresh the last one used in this tab.
  */
 function initialView(): View {
   if (typeof window === "undefined") return viewFrom(new URLSearchParams());
   const params = new URLSearchParams(window.location.search);
-  if (VIEW_PARAMS.some((k) => params.has(k))) return viewFrom(params);
+  if (VIEW_PARAMS.some((k) => params.has(k)) || window.history.state?.[VIEW_MARK]) return viewFrom(params);
   return viewFrom(new URLSearchParams(readStored<string>("session", VIEW_KEY, null, "")));
 }
 
@@ -385,12 +392,13 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       for (const [k, v] of new URLSearchParams(viewQuery(view.current))) params.set(k, v);
       const search = params.toString();
       const url = `/admin${search ? `?${search}` : ""}${window.location.hash}`;
-      if (url === window.location.pathname + window.location.search + window.location.hash) return;
+      const here = window.location.pathname + window.location.search + window.location.hash;
+      if (url === here && window.history.state?.[VIEW_MARK]) return;
       try {
         // The entry's own state, whole: an open dialog's mark stays (so closing it keeps this
         // address), and Next's router isn't told. Telling it would cancel a page change already
         // under way (a casting clicked just as the address catches up after typing).
-        window.history.replaceState({ ...window.history.state }, "", url);
+        window.history.replaceState({ ...window.history.state, [VIEW_MARK]: true }, "", url);
       } catch {
         /* Safari refuses a burst of history calls; the next change catches up. */
       }
