@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 
 /*
  * Which dialogs and menus are open right now, so toasts can keep out of their way.
@@ -71,4 +71,63 @@ function subscribeBody(listener: () => void) {
 
 export function useModalOnScreen() {
   return useSyncExternalStore(subscribeBody, () => document.querySelector('[aria-modal="true"]') !== null, () => false);
+}
+
+/*
+ * Escape closes the newest open dialog or menu, and only that: a page's own Escape
+ * (the website board's "Esc closes everyone", the job page clearing its ticks) doesn't
+ * also run. One listener on <html>: that's after anything inside the dialog or menu has
+ * had its turn (they're drawn into <body>, where React handles their keys, so a note
+ * field can still take Escape to blur by calling preventDefault), and before anything
+ * the page listens for on document or window.
+ *
+ * It stays out of the way of a focused toast (data-own-escape: it closes itself) and of
+ * anything else laid over the dialog that handles its own keys (a full-screen photo).
+ */
+type EscapeLayer = { onEscape: () => void; element: () => Element | null };
+const escapeLayers: EscapeLayer[] = [];
+
+function onEscapeKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+  const top = escapeLayers[escapeLayers.length - 1];
+  if (!top) return;
+  const target = e.target instanceof Element ? e.target : null;
+  if (target?.closest("[data-own-escape]")) return;
+  // Focus in a dialog or menu that isn't one of these (a full-screen photo): it has its own Escape.
+  const over = target?.closest('[aria-modal="true"], [role="menu"]');
+  if (
+    over &&
+    !escapeLayers.some((layer) => {
+      const el = layer.element();
+      return !el || el.contains(over) || over.contains(el);
+    })
+  )
+    return;
+  e.preventDefault();
+  e.stopPropagation();
+  top.onEscape();
+}
+
+/**
+ * While `active`, Escape calls `onEscape` (newest first: a menu opened in a dialog
+ * closes before the dialog), and the page's own Escape shortcuts don't run.
+ * `element` is the open thing itself, so Escape pressed in something else laid
+ * over it (that isn't using this) is left to that.
+ */
+export function useEscapeLayer(active: boolean, onEscape: () => void, element?: () => Element | null) {
+  const latest = useRef({ onEscape, element });
+  useEffect(() => {
+    latest.current = { onEscape, element };
+  });
+  useLayoutEffect(() => {
+    if (!active) return;
+    const layer: EscapeLayer = { onEscape: () => latest.current.onEscape(), element: () => latest.current.element?.() ?? null };
+    if (escapeLayers.length === 0) document.documentElement.addEventListener("keydown", onEscapeKey);
+    escapeLayers.push(layer);
+    return () => {
+      const i = escapeLayers.indexOf(layer);
+      if (i !== -1) escapeLayers.splice(i, 1);
+      if (escapeLayers.length === 0) document.documentElement.removeEventListener("keydown", onEscapeKey);
+    };
+  }, [active]);
 }

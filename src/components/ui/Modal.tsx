@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
 import { useOverlayHistory } from "./overlayHistory";
-import { useOverlay } from "./overlays";
+import { useEscapeLayer, useOverlay } from "./overlays";
 
 type ModalProps = {
   open: boolean;
@@ -118,9 +118,12 @@ export function Modal({
 
   // Back or swiping back closes it, the same as its X (so a form with changes still asks
   // first, and it stays open while saving). Closed any other way, it steps back off its entry.
-  useOverlayHistory(open && isClient, () => {
+  const close = () => {
     if (latest.current.dismissible) latest.current.onClose();
-  }, { enabled: history });
+  };
+  useOverlayHistory(open && isClient, close, { enabled: history });
+  // Escape closes it (only the newest one, and nothing on the page underneath reacts too).
+  useEscapeLayer(open && isClient, close, () => panelRef.current);
 
   useEffect(() => {
     if (!open) return;
@@ -140,15 +143,9 @@ export function Modal({
       target.focus({ preventScroll: true });
     }
 
+    // Tab stays inside the newest dialog. (Escape: useEscapeLayer above.)
     function onKeyDown(e: KeyboardEvent) {
       if (stack[stack.length - 1] !== id || e.defaultPrevented) return;
-      if (e.key === "Escape") {
-        if (latest.current.dismissible) {
-          e.preventDefault();
-          latest.current.onClose();
-        }
-        return;
-      }
       if (e.key !== "Tab" || !panel) return;
       const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(visible);
       if (items.length === 0) {

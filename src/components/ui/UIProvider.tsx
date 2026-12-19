@@ -320,6 +320,8 @@ function Toast({ item, held, onDismiss }: { item: ToastItem; held: boolean; onDi
   return (
     <div
       ref={ref}
+      // Escape on a focused toast closes the toast, not the dialog or menu under it.
+      data-own-escape=""
       onClick={onDismiss}
       // Hovering with a mouse, or keyboard focus on Undo, holds it open. Taps on phones don't.
       onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(true)}

@@ -13,7 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { onHistoryTraverse } from "./overlayHistory";
-import { useOverlay } from "./overlays";
+import { useEscapeLayer, useOverlay } from "./overlays";
 
 export type MenuItem =
   | {
@@ -133,6 +133,9 @@ export function Menu({ trigger, items, align = "end", label, className = "" }: M
     },
     [triggerEl],
   );
+
+  // Escape closes it even when focus isn't in it, before any dialog it's in and before the page.
+  useEscapeLayer(open, () => close(true), () => menuRef.current);
 
   const enabledItems = () =>
     menuRef.current
