@@ -898,9 +898,10 @@ export default function WebsitePage() {
     applyLocal((m) => ({
       ...m,
       board: live ? board! : m.board.filter((x) => x !== slug),
+      // in the order the server keeps Pending (by name), so the list doesn't shuffle when it reloads
       waiting: live
         ? (m.waiting || []).filter((x) => x !== slug)
-        : [...(m.waiting || []).filter((x) => x !== slug), slug],
+        : [...(m.waiting || []).filter((x) => x !== slug), slug].sort(),
     }));
     const r = await save(
       live ? { slug, live, board } : { slug, live },
