@@ -1069,10 +1069,15 @@ export default function SubmissionForm() {
   // Set once the person has chosen to leave (or there was nothing to lose), so
   // nothing on the way out asks again or steps the form back.
   const leavingRef = useRef(false);
+  // Set once a step back to the board has started: a second tap (a double click)
+  // before it lands would step back again, past the board.
+  const steppingBackRef = useRef(false);
   useEffect(() => {
     // Back to this page from the browser's memory: it's open again.
     const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted) leavingRef.current = false;
+      if (!e.persisted) return;
+      leavingRef.current = false;
+      steppingBackRef.current = false;
     };
     window.addEventListener("pageshow", onShow);
     return () => window.removeEventListener("pageshow", onShow);
@@ -1109,9 +1114,11 @@ export default function SubmissionForm() {
     confirmLabel: "Leave",
   };
   const leaveTo = (href: string) => {
+    if (steppingBackRef.current) return;
     leavingRef.current = true;
     const steps = stepsBackTo(href);
     if (steps) {
+      steppingBackRef.current = true;
       const from = window.location.href;
       window.history.go(-steps);
       // Should the browser not move (an out-of-date mark), open it instead.
