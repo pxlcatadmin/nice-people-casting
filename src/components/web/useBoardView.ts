@@ -230,7 +230,9 @@ export function useBoardView(ready: boolean) {
     } else {
       e = { id: newId(), pos: 0, seq: nextSeq() };
       try {
-        window.history.replaceState({ ...overlayEntryState(), [KEY]: e }, "");
+        // Spread what's there: on a fresh load this runs before Next has wrapped the history
+        // calls, and without its marks a later Back onto this entry reloads the whole page.
+        window.history.replaceState({ ...window.history.state, ...overlayEntryState(), [KEY]: e }, "");
       } catch {}
     }
     entryRef.current = e;
