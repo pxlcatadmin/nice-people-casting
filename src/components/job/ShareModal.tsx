@@ -178,7 +178,7 @@ export function ShareModal({
   const nobody = onLinkCount === 0;
 
   return (
-    <Modal open={open} onClose={onClose} title="Share shortlist" description="A private page with everyone you've shortlisted or booked. No login needed." size="md">
+    <Modal open={open} onClose={onClose} title="Share shortlist" description="Everyone you've shortlisted or booked. No login needed." size="md">
       <form onSubmit={create} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
           <div>
@@ -229,7 +229,7 @@ export function ShareModal({
           {creating && <Spinner />}
           Create link
         </button>
-        {nobody && <p className="hint">Shortlist someone first. The client page shows shortlisted and booked people.</p>}
+        {nobody && <p className="hint">Shortlist someone first.</p>}
       </form>
 
       <div className="mt-6 border-t border-nice-border pt-5">
