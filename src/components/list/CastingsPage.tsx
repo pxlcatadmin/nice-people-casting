@@ -192,6 +192,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  /** After a delete: the casting to move keyboard focus to ("" for the page title). */
+  const focusAfterDelete = useRef<string | null>(null);
   const showScrollerRef = useRef<HTMLDivElement>(null);
   const restoredScroll = useRef(false);
 
@@ -253,6 +256,16 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     writeStored("session", SCROLL_KEY, null);
     if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
   }, [phase]);
+
+  // A casting just deleted: focus was on its dialog and its ⋮, both gone now, so move
+  // it to the casting that took its place (or the one before, or the page title).
+  useEffect(() => {
+    const target = focusAfterDelete.current;
+    if (target === null) return;
+    focusAfterDelete.current = null;
+    const el = target ? document.querySelector<HTMLElement>(`#casting-${CSS.escape(target)} h2 a`) : headingRef.current;
+    el?.focus({ preventScroll: true });
+  });
 
   // A casting just created: bring it into view.
   useEffect(() => {
@@ -400,6 +413,15 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     setNewOpen(true);
   }
 
+  /** Take a deleted casting off the list, and move focus to its neighbour. */
+  function removeDeleted(job: Job) {
+    const i = visibleJobs.findIndex((j) => j.id === job.id);
+    const neighbour = i === -1 ? undefined : (visibleJobs[i + 1] ?? visibleJobs[i - 1]);
+    focusAfterDelete.current = neighbour?.id ?? "";
+    setDeletingJob(null);
+    updateJobs((prev) => prev.filter((j) => j.id !== job.id));
+  }
+
   function onCreated(job: Job) {
     setNewOpen(false);
     setDraft(emptyDraft());
@@ -486,7 +508,9 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
 
       <main id="main" className="mx-auto max-w-5xl px-5 py-8 sm:px-6">
         <div className="mb-5 flex items-center justify-between gap-4">
-          <h1 className="text-2xl font-semibold">Castings</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
+            Castings
+          </h1>
           {/* On phones the header has no room for it, so it sits next to the title. */}
           <button type="button" onClick={openNew} className="btn btn-primary btn-sm sm:hidden">
             + New casting
@@ -610,14 +634,12 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
             }}
             onDeleted={() => {
               const job = deletingJob;
-              setDeletingJob(null);
-              updateJobs((prev) => prev.filter((j) => j.id !== job.id));
+              removeDeleted(job);
               toast(`Deleted “${job.title}”`);
             }}
             onGone={() => {
               const job = deletingJob;
-              setDeletingJob(null);
-              updateJobs((prev) => prev.filter((j) => j.id !== job.id));
+              removeDeleted(job);
               toast(`“${job.title}” was already deleted.`);
             }}
           />
