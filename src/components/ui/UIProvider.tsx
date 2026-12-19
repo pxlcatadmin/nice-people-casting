@@ -29,6 +29,9 @@ export type ToastOptions = {
   action?: { label: string; onClick: () => void };
   /** How long it stays, in ms. Default 3500, or 6000 when there is an action. */
   duration?: number;
+  /** A new toast with the same key replaces the one showing (with a fresh timer) instead
+   *  of stacking under it, e.g. key: "saved" for repeated "Saved" messages. */
+  key?: string;
 };
 
 /** session: the dialog that was open when it was raised (0 for none). */
@@ -75,7 +78,12 @@ export function UIProvider({ children }: { children: ReactNode }) {
     const show = (message: ReactNode, options: ToastOptions = {}) => {
       const id = nextToastId++;
       const session = currentDialogSession();
-      setToasts((list) => [...list, { ...options, id, message, session }].slice(-MAX_TOASTS));
+      setToasts((list) =>
+        [
+          ...(options.key === undefined ? list : list.filter((t) => t.key !== options.key)),
+          { ...options, id, message, session },
+        ].slice(-MAX_TOASTS),
+      );
       return id;
     };
     return Object.assign(show, { dismiss });
