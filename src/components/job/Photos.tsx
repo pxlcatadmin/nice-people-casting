@@ -129,8 +129,11 @@ export function PhotoViewer({
 
   const arrow =
     "absolute top-1/2 -translate-y-1/2 flex size-10 items-center justify-center rounded-full bg-black/40 text-white transition-opacity hover:bg-black/60 disabled:pointer-events-none disabled:opacity-0";
+  // On a phone it's the same round arrow as between photos, so it doesn't sit
+  // across the face (the counter says who you've moved to); on a computer it
+  // says where it goes.
   const personArrow =
-    "absolute top-1/2 -translate-y-1/2 flex h-10 items-center gap-1 rounded-full bg-black/40 text-sm font-medium whitespace-nowrap text-white hover:bg-black/60 max-lg:h-8 max-lg:text-xs";
+    "absolute top-1/2 -translate-y-1/2 flex size-10 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/60 lg:w-auto lg:gap-1 lg:text-sm lg:font-medium lg:whitespace-nowrap";
   return (
     <div
       data-viewer=""
@@ -161,9 +164,9 @@ export function PhotoViewer({
       )}
       {/* Past the first or last photo, the arrow moves to the person before or after. */}
       {index === 0 && onPrevPerson ? (
-        <button type="button" onClick={onPrevPerson} className={`${personArrow} left-3 pl-2 pr-3`}>
-          <Chevron dir="left" className="size-4" />
-          Previous person
+        <button type="button" onClick={onPrevPerson} aria-label="Previous person" className={`${personArrow} left-3 lg:pl-2 lg:pr-3`}>
+          <Chevron dir="left" className="size-5 lg:size-4" />
+          <span className="max-lg:hidden">Previous person</span>
         </button>
       ) : (
         photos.length > 1 && (
@@ -173,9 +176,9 @@ export function PhotoViewer({
         )
       )}
       {index === photos.length - 1 && onNextPerson ? (
-        <button type="button" onClick={onNextPerson} className={`${personArrow} right-3 pl-3 pr-2`}>
-          Next person
-          <Chevron dir="right" className="size-4" />
+        <button type="button" onClick={onNextPerson} aria-label="Next person" className={`${personArrow} right-3 lg:pl-3 lg:pr-2`}>
+          <span className="max-lg:hidden">Next person</span>
+          <Chevron dir="right" className="size-5 lg:size-4" />
         </button>
       ) : (
         photos.length > 1 && (
