@@ -33,25 +33,44 @@ type PickSource = "grid" | "person" | "sheet";
 const PERSON_ENTRY = "npPersonFromGrid";
 /** Marks the history entry the open picks sheet adds (see openPicks). */
 const PICKS_ENTRY = "npPicksSheet";
+// "Your picks" on the grid is ?show=picks in the address. Choosing it adds a
+// history entry with this mark, so Back (or Everyone) goes back to everyone.
+const PICKS_FILTER = "npPicksFilter";
+
+// Every history entry of this page is marked, so a page load onto one can
+// tell coming back (a reload, Back or Forward, including when Next.js loads
+// the page afresh for Back after a reload) from a new visit.
+const SEEN = "npShortlist";
+function cameBack() {
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  return nav?.type === "reload" || nav?.type === "back_forward" || Boolean(window.history.state?.[SEEN]);
+}
+
+/** Is "Your picks" (only the client's picks) in the address right now? */
+const picksInUrl = () => new URLSearchParams(window.location.search).get("show") === "picks";
 
 type RoleGroup = { key: string; role: string | null; people: PublicSubmission[] };
 
 /** The grid shows everyone, or only the client's picks. */
 type GridView = "all" | "picks";
 
-/** Where the grid was scrolled to, per view, for this tab (sessionStorage survives a reload). */
-const scrollKey = (token: string) => `np-shortlist-scroll:${token}`;
-function readGridScroll(token: string): Partial<Record<GridView, number>> {
+/**
+ * For this tab (sessionStorage survives a reload): where the grid was
+ * scrolled to, per view, and the person open when the page was left.
+ */
+type TabMemory = Partial<Record<GridView, number>> & { last?: string };
+const memoryKey = (token: string) => `np-shortlist-place:${token}`;
+function readTabMemory(token: string): TabMemory {
   try {
-    const saved = JSON.parse(window.sessionStorage.getItem(scrollKey(token)) ?? "{}");
+    const saved = JSON.parse(window.sessionStorage.getItem(memoryKey(token)) ?? "{}");
     return saved && typeof saved === "object" ? saved : {};
   } catch {
     return {};
   }
 }
-function storeGridScroll(token: string, scroll: Partial<Record<GridView, number>>) {
+function storeTabMemory(token: string, memory: TabMemory) {
   try {
-    window.sessionStorage.setItem(scrollKey(token), JSON.stringify(scroll));
+    window.sessionStorage.setItem(memoryKey(token), JSON.stringify(memory));
   } catch {
     /* private mode or full: a reload just starts at the top */
   }
@@ -134,7 +153,15 @@ function ClientLookbook() {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const activeParam = searchParams.get("p");
-
+  const picksParam = searchParams.get("show") === "picks";
+  /** The grid's address, or a person's on it, keeping Everyone / Your picks as it is. */
+  const urlFor = useCallback((personId: string | null, picks = picksInUrl()) => {
+    const query = new URLSearchParams();
+    if (picks) query.set("show", "picks");
+    if (personId) query.set("p", personId);
+    const search = query.toString();
+    return search ? `${pathname}?${search}` : pathname;
+  }, [pathname]);
 
   const toast = useToast();
   // Set once a save says the agency switched picks off: view only from then on.
@@ -143,8 +170,9 @@ function ClientLookbook() {
   const [picksButton, setPicksButton] = useState<HTMLButtonElement | null>(null);
   useToastOffset(picksButton);
 
-  // "Your picks" filter on the grid, and the picks review sheet.
-  const [onlyPicks, setOnlyPicks] = useState(false);
+  // "Your picks" filter on the grid (in the address, so Back and a reload keep
+  // it; it goes when picks are switched off), and the picks review sheet.
+  const onlyPicks = picksParam && Boolean(data?.allow_selections);
   const [picksOpen, setPicksOpen] = useState(false);
   // Who the sheet lists: the picks when it opened (un-hearting in it keeps the row).
   const [sheetIds, setSheetIds] = useState<string[]>([]);
@@ -215,7 +243,6 @@ function ClientLookbook() {
       // hearts), close the picks sheet and drop any pick or note messages
       // (their Undo or Try again can't work any more).
       setData((prev) => (prev ? { ...prev, allow_selections: false } : prev));
-      setOnlyPicks(false);
       setPicksOpen(false);
       leavePicksEntry();
       setPickErrors({});
@@ -378,15 +405,13 @@ function ClientLookbook() {
   useLayoutEffect(() => {
     gridViewRef.current = gridView;
   });
-  const gridScroll = useRef<Partial<Record<GridView, number>> | null>(null);
-  const savedGridScroll = useCallback((view: GridView) => {
-    gridScroll.current ??= readGridScroll(token);
-    return gridScroll.current[view] ?? 0;
+  const tabMemory = useRef<TabMemory | null>(null);
+  const remember = useCallback((change: TabMemory) => {
+    tabMemory.current = { ...(tabMemory.current ?? readTabMemory(token)), ...change };
+    storeTabMemory(token, tabMemory.current);
   }, [token]);
-  const saveGridScroll = useCallback((y: number) => {
-    gridScroll.current = { ...(gridScroll.current ?? readGridScroll(token)), [gridViewRef.current]: Math.round(y) };
-    storeGridScroll(token, gridScroll.current);
-  }, [token]);
+  const recall = useCallback(() => (tabMemory.current ??= readTabMemory(token)), [token]);
+  const saveGridScroll = useCallback((y: number) => remember({ [gridViewRef.current]: Math.round(y) }), [remember]);
   useEffect(() => {
     if (activeId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -412,16 +437,56 @@ function ClientLookbook() {
     };
   }, [activeId, saveGridScroll]);
 
-  // After a reload on the grid, back to where it was (once it has loaded).
+  /**
+   * Back on the grid: where it was, with keyboard focus on the card of the
+   * person you were last on. If you moved on to people further down (or up),
+   * that card comes back in the middle of the screen instead, so you carry on
+   * from there.
+   */
+  const backToGrid = useCallback((lastId: string | null, view: GridView) => {
+    window.scrollTo(0, recall()[view] ?? 0);
+    if (!lastId) return;
+    const card = document.querySelector<HTMLElement>(`[data-open-id="${CSS.escape(lastId)}"]`);
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    // Clear of the sticky header and of the Review picks button along the bottom.
+    // Mostly in view already (it's the one you opened from here): at most a
+    // nudge to bring it out from under either.
+    const top = 64;
+    const bottom = window.innerHeight - 88;
+    const room = bottom - top;
+    const inView = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
+    let offset = 0;
+    if (inView < rect.height / 2) {
+      offset = rect.height > room ? rect.top - top : rect.top + rect.height / 2 - (top + room / 2);
+    } else if (rect.top < top) {
+      offset = rect.top - top - 8;
+    } else if (rect.bottom > bottom && rect.height <= room) {
+      offset = rect.bottom - bottom + 8;
+    }
+    if (offset) window.scrollTo(0, Math.max(0, window.scrollY + offset));
+    card.focus({ preventScroll: true });
+  }, [recall]);
+
+  // After a reload on the grid, or Back to it after the page was reloaded on
+  // a person (the page starts again then), the same as above once it has loaded.
+  const [returned] = useState(() => typeof window !== "undefined" && cameBack());
+  useEffect(() => {
+    if (!window.history.state?.[SEEN]) window.history.replaceState({ ...window.history.state, [SEEN]: true }, "");
+  }, [activeParam, picksParam]);
   const loadScrollDone = useRef(false);
   useLayoutEffect(() => {
     if (status !== "ready" || loadScrollDone.current) return;
     loadScrollDone.current = true;
-    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-    if (!activeId && (nav?.type === "reload" || nav?.type === "back_forward")) {
-      window.scrollTo(0, savedGridScroll(gridView));
-    }
-  }, [status, activeId, gridView, savedGridScroll]);
+    if (!activeId && returned) backToGrid(recall().last ?? null, gridView);
+  }, [status, activeId, gridView, returned, backToGrid, recall]);
+  // Once back on the grid for a moment, the grid is where you are: a later
+  // reload keeps its scroll and leaves the last person's card be.
+  useEffect(() => {
+    if (status !== "ready" || activeId) return;
+    const timer = setTimeout(() => remember({ last: undefined }), 1000);
+    return () => clearTimeout(timer);
+  }, [status, activeId, remember]);
 
   // A person opened from the grid gets its own history entry, marked so that
   // closing it (from wherever: a click, Back then Forward, a reload) steps
@@ -432,8 +497,8 @@ function ClientLookbook() {
   const openPerson = useCallback((id: string) => afterPicksStep(() => {
     setIntroDone(true);
     saveGridScroll(window.scrollY);
-    window.history.pushState({ [PERSON_ENTRY]: true }, "", `${pathname}?p=${encodeURIComponent(id)}`);
-  }), [pathname, afterPicksStep, saveGridScroll]);
+    window.history.pushState({ [PERSON_ENTRY]: true }, "", urlFor(id));
+  }), [urlFor, afterPicksStep, saveGridScroll]);
 
   /**
    * Previous / next person: replaces the entry, so one Back returns to the grid.
@@ -441,44 +506,59 @@ function ClientLookbook() {
    * closed to step back off its history entry, or that step would undo it.
    */
   const showPerson = useCallback((id: string) => afterOverlaysClosed(() => {
-    const fromGrid = Boolean(window.history.state?.[PERSON_ENTRY]);
-    window.history.replaceState({ [PERSON_ENTRY]: fromGrid }, "", `${pathname}?p=${encodeURIComponent(id)}`);
-  }), [pathname]);
+    const state = window.history.state;
+    window.history.replaceState(
+      { [PERSON_ENTRY]: Boolean(state?.[PERSON_ENTRY]), [PICKS_FILTER]: Boolean(state?.[PICKS_FILTER]) },
+      "",
+      urlFor(id),
+    );
+  }), [urlFor]);
 
   const closePerson = useCallback(() => afterOverlaysClosed(() => {
-    if (window.history.state?.[PERSON_ENTRY]) window.history.back();
-    else window.history.replaceState(null, "", pathname);
-  }), [pathname]);
+    const state = window.history.state;
+    if (state?.[PERSON_ENTRY]) window.history.back();
+    else window.history.replaceState(state?.[PICKS_FILTER] ? { [PICKS_FILTER]: true } : null, "", urlFor(null));
+  }), [urlFor]);
 
-  // A person opens at the top; closing goes back to where the grid was, with
-  // keyboard focus on the card of the person you were last on. If you moved
-  // on to people further down (or up), the grid comes back with that card in
-  // the middle of the screen instead, so you carry on from there.
+  /**
+   * Everyone / Your picks. Your picks adds a history entry, so Back (or
+   * Everyone) returns to everyone, where you were on it.
+   */
+  const filterTapped = useRef(false);
+  const showOnlyPicks = useCallback((picks: boolean) => afterPicksStep(() => {
+    if (picks === picksInUrl()) return;
+    saveGridScroll(window.scrollY);
+    filterTapped.current = true;
+    if (picks) window.history.pushState({ [PICKS_FILTER]: true }, "", urlFor(null, true));
+    else if (window.history.state?.[PICKS_FILTER]) window.history.back();
+    else window.history.replaceState(null, "", urlFor(null, false));
+  }), [urlFor, afterPicksStep, saveGridScroll]);
+
+  // Back or Forward between everyone and your picks: each comes back where it
+  // was. (A tap on the filter leaves the page where it is: the filter's in view.)
+  const shownView = useRef<GridView | null>(null);
+  useLayoutEffect(() => {
+    if (status !== "ready") return;
+    const changed = shownView.current !== null && shownView.current !== gridView;
+    shownView.current = gridView;
+    const tapped = filterTapped.current;
+    filterTapped.current = false;
+    if (changed && !tapped && !activeId) window.scrollTo(0, recall()[gridView] ?? 0);
+  }, [status, gridView, activeId, recall]);
+
+  // A person opens at the top; closing goes back to the grid (see backToGrid).
   const lastOpenId = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (activeId) {
       window.scrollTo(0, 0);
       lastOpenId.current = activeId;
+      remember({ last: activeId });
     } else if (lastOpenId.current) {
       const id = lastOpenId.current;
       lastOpenId.current = null;
-      window.scrollTo(0, savedGridScroll(gridView));
-      const card = document.querySelector<HTMLElement>(`[data-open-id="${CSS.escape(id)}"]`);
-      if (!card) return;
-      const rect = card.getBoundingClientRect();
-      // Clear of the sticky header and of the Review picks button along the bottom.
-      // Mostly in view already (it's the one you opened from here): leave the grid be.
-      const top = 64;
-      const bottom = window.innerHeight - 88;
-      const inView = Math.min(rect.bottom, bottom) - Math.max(rect.top, top);
-      if (inView < rect.height / 2) {
-        const room = bottom - top;
-        const offset = rect.height > room ? rect.top - top : rect.top + rect.height / 2 - (top + room / 2);
-        window.scrollTo(0, Math.max(0, window.scrollY + offset));
-      }
-      card.focus({ preventScroll: true });
+      backToGrid(id, gridView);
     }
-  }, [activeId, gridView, savedGridScroll]);
+  }, [activeId, gridView, backToGrid, remember]);
 
   // Where keyboard focus goes once the grid has changed under it (see
   // setPick): a person's heart, or the "Your picks" filter button.
@@ -505,9 +585,9 @@ function ClientLookbook() {
   // A ?p= for someone who isn't on this shortlist: just show the grid.
   useEffect(() => {
     if (data && activeParam && !everyone.some((s) => s.id === activeParam)) {
-      window.history.replaceState(null, "", pathname);
+      window.history.replaceState(null, "", urlFor(null));
     }
-  }, [data, activeParam, everyone, pathname]);
+  }, [data, activeParam, everyone, urlFor]);
 
   const commitAllNotes = notes.commitAll;
   const showPicks = useCallback(() => {
@@ -789,9 +869,18 @@ function ClientLookbook() {
       }}
       onlyPicks={onlyPicks}
       onShowOnlyPicks={() => {
-        setOnlyPicks(true);
-        // The grid gets shorter: start it from the top, filter in view.
-        closePicks(active ? undefined : () => setPicksFilterShown((n) => n + 1));
+        closePicks(() => {
+          if (active) {
+            // Next / previous go through your picks from here, and closing
+            // this person shows the grid with only your picks.
+            const fromGrid = Boolean(window.history.state?.[PERSON_ENTRY]);
+            window.history.replaceState(fromGrid ? { [PICKS_FILTER]: true } : null, "", urlFor(active.id, true));
+          } else {
+            showOnlyPicks(true);
+            // The grid gets shorter: start it from the top, filter in view.
+            setPicksFilterShown((n) => n + 1);
+          }
+        });
       }}
     />
   );
@@ -877,10 +966,10 @@ function ClientLookbook() {
 
         {data.allow_selections && (selectedCount > 0 || onlyPicks) && (
           <div className="segmented mb-6" role="group" aria-label="Show">
-            <button type="button" aria-pressed={!onlyPicks} onClick={() => setOnlyPicks(false)}>
+            <button type="button" aria-pressed={!onlyPicks} onClick={() => showOnlyPicks(false)}>
               Everyone <span className="ml-1 tabular-nums opacity-70">{peopleCount}</span>
             </button>
-            <button ref={picksFilterButton} type="button" aria-pressed={onlyPicks} onClick={() => setOnlyPicks(true)}>
+            <button ref={picksFilterButton} type="button" aria-pressed={onlyPicks} onClick={() => showOnlyPicks(true)}>
               Your picks <span className="ml-1 tabular-nums opacity-70">{selectedCount}</span>
             </button>
           </div>
@@ -889,7 +978,7 @@ function ClientLookbook() {
         {onlyPicks && visibleGroups.length === 0 && (
           <div className="rounded-xl border border-nice-border px-6 py-10 text-center">
             <p className="text-sm text-neutral-600">No picks yet.</p>
-            <button type="button" className="btn btn-secondary btn-sm mt-3" onClick={() => setOnlyPicks(false)}>
+            <button type="button" className="btn btn-secondary btn-sm mt-3" onClick={() => showOnlyPicks(false)}>
               Show everyone
             </button>
           </div>
