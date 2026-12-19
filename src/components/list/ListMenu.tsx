@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type ComponentProps } from "react";
 import { Menu } from "@/components/ui/Menu";
-import { afterOverlaysClosed, overlayEntryState, useOverlayHistory } from "@/components/ui/overlayHistory";
+import { afterOverlaysClosed, onHistoryTraverse, overlayEntryState, useOverlayHistory } from "@/components/ui/overlayHistory";
 
 /**
  * A Menu for the castings list (a card's ⋮, its Open and Public buttons, Sort). While it's
@@ -16,7 +16,7 @@ export function ListMenu({ trigger, ...props }: ComponentProps<typeof Menu>) {
       {...props}
       trigger={(p) => (
         <>
-          <BackClosesMenu open={p["aria-expanded"]} toggle={p.onClick} />
+          <BackClosesMenu open={p["aria-expanded"]} toggle={p.onClick} triggerId={p.id} />
           {trigger(p)}
         </>
       )}
@@ -24,11 +24,30 @@ export function ListMenu({ trigger, ...props }: ComponentProps<typeof Menu>) {
   );
 }
 
-function BackClosesMenu({ open, toggle }: { open: boolean; toggle: () => void }) {
+function BackClosesMenu({ open, toggle, triggerId }: { open: boolean; toggle: () => void; triggerId: string }) {
   const latest = useRef({ open, toggle });
   useEffect(() => {
     latest.current = { open, toggle };
   });
+  /*
+   * Closed by Back while using the keyboard: focus goes back to its button, as with Escape,
+   * so the next Tab carries on from there. (Opened with a tap or click, focus is left alone,
+   * so no focus ring shows up after swiping back.)
+   */
+  const refocus = useRef(false);
+  const noteBack = () => {
+    refocus.current = !!document.activeElement?.matches(":focus-visible");
+  };
+  useEffect(() => {
+    if (!open) return;
+    return onHistoryTraverse(noteBack);
+  }, [open]);
+  useEffect(() => {
+    if (open || !refocus.current) return;
+    refocus.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) document.getElementById(triggerId)?.focus({ preventScroll: true });
+  }, [open, triggerId]);
   // Before the menu's entry is added (the next hook), so the list's own entry is held first.
   useLayoutEffect(() => {
     if (!open) return;
@@ -39,7 +58,9 @@ function BackClosesMenu({ open, toggle }: { open: boolean; toggle: () => void })
   // Back closes an open menu by itself (and this entry then steps off): this only runs
   // if Back reached the entry before the menu was listening, and closes it the same way.
   useOverlayHistory(open, () => {
-    if (latest.current.open) latest.current.toggle();
+    if (!latest.current.open) return;
+    noteBack();
+    latest.current.toggle();
   });
   return null;
 }
