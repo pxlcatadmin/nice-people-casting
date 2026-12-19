@@ -258,6 +258,8 @@ if (typeof window !== "undefined") {
  * `unsaved`: people with details typed but not saved. A Back that would close one of
  * them (or leave the board) calls `ask(them)` instead; the page asks, then calls
  * `finishBack()` (discarded: the Back goes ahead) or `keepView()` (kept: stay put).
+ * After a question of the page's own that leaves you on the board, `restoreForward()`
+ * puts back the entries ahead that its dialog's entry took the place of.
  */
 export function useBoardView(
   ready: boolean,
@@ -572,6 +574,24 @@ export function useBoardView(
   );
 
   /**
+   * The page asked a question of its own (closing someone with unsaved details, Escape in
+   * their editor, a link to another page) and it was answered, with you staying here. The
+   * question's entry took the place of the entries ahead: put them back and step quietly
+   * back down, so Forward still goes where it went, as after the Back question. Only on one
+   * of the board's own entries, with nothing else of ours on its way.
+   */
+  const restoreForward = useCallback(() => {
+    if (window.location.pathname !== PATH || asking.current || held.current !== null) return;
+    if (stepping.current !== null || jumping.current !== null || overlayEntryState() !== null) return;
+    const at = readEntry();
+    const list = at ? runOf(at) : null;
+    if (!at || !list || list.length <= at.pos + 1) return;
+    entryRef.current = at;
+    const top = restoreAhead(at, null);
+    if (top) stepQuietly(at.pos - top.pos);
+  }, [restoreAhead, stepQuietly]);
+
+  /**
    * After "Discard your changes?" (yes): the Back goes ahead. If it had already landed
    * (the screen was kept while asking) that's shown now; otherwise it goes now.
    */
@@ -804,5 +824,5 @@ export function useBoardView(
     window.scrollTo(0, y);
   });
 
-  return { view, setView, finishBack, keepView };
+  return { view, setView, finishBack, keepView, restoreForward };
 }

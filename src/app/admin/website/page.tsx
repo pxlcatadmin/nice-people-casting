@@ -313,7 +313,7 @@ export default function WebsitePage() {
   );
   /** Asks before a Back that would close someone with unsaved details (set further down). */
   const askBackRef = useRef<(slugs: string[]) => void>(() => {});
-  const { view, setView, finishBack, keepView } = useBoardView(!!manifest, {
+  const { view, setView, finishBack, keepView, restoreForward } = useBoardView(!!manifest, {
     unsaved,
     ask: (slugs) => askBackRef.current(slugs),
   });
@@ -583,7 +583,13 @@ export default function WebsitePage() {
       setView({ open: latestView.current.open.filter((s) => !slugs.includes(s)) }, { closed: slugs });
     };
     if (!unsavedAmong(slugs).length) close();
-    else void discardEdits(slugs).then((ok) => ok && close());
+    else
+      void discardEdits(slugs).then((ok) => {
+        if (!ok) return;
+        // As if they'd been closed with nothing to ask: Forward goes on to whoever was opened after.
+        restoreForward();
+        close();
+      });
   };
   const closePeopleRef = useRef(closePeople);
   useEffect(() => {
@@ -764,7 +770,11 @@ export default function WebsitePage() {
       cancelLabel: "Keep editing",
       danger: true,
     });
-    if (!ok) return false;
+    if (!ok) {
+      // Its entry took the place of any entries ahead: put them back, so Forward still works.
+      restoreForward();
+      return false;
+    }
     setDrafts((d) => {
       const next = { ...d };
       for (const s of changed) delete next[s];
@@ -2638,7 +2648,13 @@ export default function WebsitePage() {
                           if (!unsaved) {
                             stopEditing(slug);
                             focusEdit(slug);
-                          } else void discardEdits([slug]).then((ok) => ok && focusEdit(slug));
+                          } else
+                            void discardEdits([slug]).then((ok) => {
+                              if (!ok) return;
+                              // The row stays open: Forward goes where it went before the question.
+                              restoreForward();
+                              focusEdit(slug);
+                            });
                         }}
                         aria-label={`Details for ${name}`}
                         className="mb-4 rounded-lg border border-nice-border bg-neutral-50/70 p-3 sm:p-4"
