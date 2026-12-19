@@ -152,9 +152,17 @@ function pageBehind(onFormEntry: boolean) {
   return before > (onFormEntry ? 1 : 0);
 }
 
+/** What the page's own history entries carry over from the one they're added on. */
+function carriedState(): Record<string, unknown> {
+  const state = window.history.state;
+  return {
+    ...(state?.[FROM_BOARD] ? { [FROM_BOARD]: state[FROM_BOARD] } : {}),
+    ...(state?.npRegisterAgain ? { npRegisterAgain: true } : {}),
+  };
+}
+
 function formStepState() {
-  const mark = window.history.state?.[FROM_BOARD];
-  return mark ? { npFormStep: true, [FROM_BOARD]: mark } : { npFormStep: true };
+  return { ...carriedState(), npFormStep: true };
 }
 
 function forgetProfileSession() {
@@ -487,6 +495,8 @@ export default function SubmissionForm() {
     if (result.job) {
       setJob(result.job);
       setBackLink(resolveBackLink(String(slug), result.job.visibility));
+      // A reload after "Register again": the form, not "You're already registered".
+      if (window.history.state?.npRegisterAgain) setRegisterAgain(true);
       if (!result.error) restoreProgress(result.job);
     }
     setJobLoading(false);
@@ -1191,7 +1201,7 @@ export default function SubmissionForm() {
   // Back pops it, we step back one, and put it back if there's still a step to go back to.
   const historyGuardRef = useRef(false);
   const ignorePopRef = useRef(false);
-  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false, open: false, loading: true });
+  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false, open: false, loading: true, again: false });
   // The latest "Back to signing", for the browser's Back.
   const backToSigningRef = useRef<() => boolean>(() => false);
 
@@ -1209,8 +1219,36 @@ export default function SubmissionForm() {
       photos: photosAdded,
       open: formIsOpen,
       loading: jobLoading,
+      again: registerAgain,
     };
-  }, [step, submitting, submitted, editing, photosAdded, formIsOpen, jobLoading]);
+  }, [step, submitting, submitted, editing, photosAdded, formIsOpen, jobLoading, registerAgain]);
+
+  // "Register again" gets its own history entry, so Back (and "← Back" on the
+  // welcome step) returns to "You're already registered", and Forward reopens the form.
+  const openRegisterAgain = () => {
+    window.history.pushState({ ...carriedState(), npRegisterAgain: true }, "");
+    setRegisterAgain(true);
+  };
+  const closeRegisterAgain = () => {
+    if (window.history.state?.npRegisterAgain) window.history.back();
+    else setRegisterAgain(false);
+  };
+  useEffect(() => {
+    const onPopState = () => {
+      if (leavingRef.current) return;
+      const again = !!window.history.state?.npRegisterAgain;
+      const live = liveRef.current;
+      if (live.submitted) {
+        // Back from the thank-you page onto the entry before "Register again":
+        // the same page, so carry on back rather than spend the press on nothing.
+        if (live.again && !again) window.history.back();
+        return;
+      }
+      if (again !== live.again) setRegisterAgain(again);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // The steps share one address, so when Back moves between them the browser would put
   // back whatever scroll that history entry last had (often partway down another step).
@@ -1235,11 +1273,13 @@ export default function SubmissionForm() {
 
   // With photos added, the entry stays on the first step too (when there's a page
   // to go back to), so the browser's Back asks before leaving and losing them.
-  const keepEntryOnFirstStep = (onFormEntry: boolean) => photosAdded && pageBehind(onFormEntry);
+  // (After "Register again", Back from the first step goes to "You're already registered",
+  // which keeps the form and its photos as they are.)
+  const keepEntryOnFirstStep = (onFormEntry: boolean) => photosAdded && !registerAgain && pageBehind(onFormEntry);
 
   useEffect(() => {
     if (!formIsOpen) return;
-    if ((step > 1 || (photosAdded && pageBehind(false))) && !historyGuardRef.current) {
+    if ((step > 1 || (photosAdded && !registerAgain && pageBehind(false))) && !historyGuardRef.current) {
       // After a reload (or Forward) we're already on the entry added last time:
       // use that one, or Back would need an extra press that does nothing.
       if (!window.history.state?.npFormStep) window.history.pushState(formStepState(), "");
@@ -1250,7 +1290,7 @@ export default function SubmissionForm() {
       historyGuardRef.current = true;
       dropHistoryGuard();
     }
-  }, [step, formIsOpen, photosAdded, dropHistoryGuard]);
+  }, [step, formIsOpen, photosAdded, registerAgain, dropHistoryGuard]);
 
   // Browser Back on the first step with photos added: the same question as the
   // links on the page. Staying puts the entry back, so the next Back asks again.
@@ -1565,7 +1605,7 @@ export default function SubmissionForm() {
         message={`You signed your agreement with us on ${signedOn}. There's nothing more to do.`}
         logoHref="https://nicepeople.au"
         primary={{ label: "Visit nicepeople.au", href: "https://nicepeople.au" }}
-        secondary={{ label: "Register again", onClick: () => setRegisterAgain(true) }}
+        secondary={{ label: "Register again", onClick: openRegisterAgain }}
       >
         <p>
           Need to change your details? Email{" "}
@@ -1754,7 +1794,16 @@ export default function SubmissionForm() {
         {/* Welcome Screen */}
         {currentStepName === "welcome" && (
           <div className="space-y-6">
-            {(backLink || !isRegistration) && (
+            {registerAgain ? (
+              <button
+                type="button"
+                onClick={closeRegisterAgain}
+                className="-mt-[22px] -mb-3.5 inline-flex items-center gap-1.5 py-3.5 text-xs text-neutral-500 hover:text-nice-black transition-colors"
+              >
+                <span aria-hidden="true">←</span>
+                Back
+              </button>
+            ) : (backLink || !isRegistration) && (
               // py-3.5 gives a 44px tap area; the negative margins keep the spacing it had.
               <a
                 href={backLink?.href ?? "/castings"}
