@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 /*
  * Back closes what's open.
@@ -385,6 +385,14 @@ if (typeof window !== "undefined") {
  * keeps its entry. `enabled: false` for an overlay whose page manages its own entry.
  * `menu: true` for one that always closes on Back (Menu): Back then just leaves its
  * entry behind, instead of putting it back and stepping off it again.
+ *
+ * Returns `release()`, for a page that writes an entry of its own over the overlay's
+ * (replaceState on it) and then goes on through history straight away. The overlay is
+ * let go of there and then, instead of when React next updates the page: a step the
+ * page takes can land first (Safari lands one at once), and an overlay still open
+ * then would put a new entry of its own on top, which cuts off everything ahead for
+ * Forward. Nothing steps back off the entry: it's the page's now. The overlay comes
+ * back, with a new entry, the next time `open` turns true.
  */
 export function useOverlayHistory(
   open: boolean,
@@ -395,14 +403,27 @@ export function useOverlayHistory(
   useEffect(() => {
     latest.current = requestClose;
   });
+  /** The entry registered now, for release(). */
+  const current = useRef<{ m: Machine; entry: Entry } | null>(null);
   // A layout effect, so the step back is already asked for when afterOverlaysClosed looks.
   useLayoutEffect(() => {
     const m = machine;
     if (!open || !enabled || !m) return;
     const entry: Entry = { close: () => latest.current(), menu };
     m.register(entry);
-    return () => m.unregister(entry);
+    current.current = { m, entry };
+    return () => {
+      if (current.current?.entry === entry) current.current = null;
+      m.unregister(entry);
+    };
   }, [open, enabled, menu]);
+  return useCallback(() => {
+    const c = current.current;
+    current.current = null;
+    // Its entry no longer carries a mark of ours, so the machine just forgets it (in a
+    // moment, once the page's calls are done) and steps nowhere.
+    c?.m.unregister(c.entry);
+  }, []);
 }
 
 /**

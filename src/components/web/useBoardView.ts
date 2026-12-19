@@ -355,7 +355,7 @@ export function useBoardView(
     nav.addEventListener("navigate", onNavigate);
     return () => nav.removeEventListener("navigate", onNavigate);
   }, []);
-  useOverlayHistory(guarded.length > 0, () => askFirst(guardedRef.current));
+  const releaseGuard = useOverlayHistory(guarded.length > 0, () => askFirst(guardedRef.current));
   // Back on after a moment, so the step goes on top of the entry that took its place.
   useEffect(() => {
     if (!paused) return;
@@ -374,13 +374,21 @@ export function useBoardView(
    * top, this entry takes its place, and the step comes back above it if it's still needed
    * (left under it, the step would throw Back off: it isn't one of the board's entries).
    */
-  const putEntry = useCallback((e: Entry, search: string) => {
-    dropOldTree();
-    if (guardedRef.current.length > 0 && overlayDepth() === 1) {
-      window.history.replaceState({ [KEY]: e }, "", PATH + search);
-      setPaused(true);
-    } else window.history.pushState({ [KEY]: e }, "", PATH + search);
-  }, []);
+  const putEntry = useCallback(
+    (e: Entry, search: string) => {
+      dropOldTree();
+      if (guardedRef.current.length > 0 && overlayDepth() === 1) {
+        window.history.replaceState({ [KEY]: e }, "", PATH + search);
+        // Its entry is the board's now: let go of the step straight away. After a question
+        // the board steps quietly back through the entries it puts back, and Safari lands that
+        // step before React has taken the step off; still on, it would go back on top of where
+        // the step landed, which cuts off every entry ahead (Forward then does nothing).
+        releaseGuard();
+        setPaused(true);
+      } else window.history.pushState({ [KEY]: e }, "", PATH + search);
+    },
+    [releaseGuard]
+  );
 
   const replaceEntry = useCallback((search: string, { keepSeq = false } = {}) => {
     const cur = readEntry() ?? entryRef.current ?? { id: newId(), pos: 0, seq: 0, run: newId() };
