@@ -796,11 +796,7 @@ function VisibilityField({ value, onChange }: { value: "public" | "private"; onC
           Private
         </button>
       </div>
-      <p className="hint mt-1.5">
-        {value === "public"
-          ? "Listed on the castings page for anyone to find."
-          : "Not on the public castings page. Only people you send the link to can apply."}
-      </p>
+      {value === "private" && <p className="hint mt-1.5">Only people with the link can apply.</p>}
     </div>
   );
 }
