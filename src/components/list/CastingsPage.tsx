@@ -693,7 +693,7 @@ function LinkModal({ job, onClose }: { job: Job; onClose: () => void }) {
       open
       onClose={onClose}
       title="Copy the link"
-      description="Your browser didn't let us copy it. Select it below and copy it yourself."
+      description="Your browser blocked copying. Copy it from here."
       size="sm"
       footer={
         <>
