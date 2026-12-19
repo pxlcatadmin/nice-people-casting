@@ -3,6 +3,7 @@
 import { PickBadge, type Pick } from "./ClientPicks";
 import { NewDot } from "./NewDot";
 import { StatusBadge } from "./StatusControls";
+import { useMediaQuery } from "./useMediaQuery";
 import { allPhotos, fullName, instagramHandle, shownPhotos, type Submission } from "./model";
 
 /** Cards for the grid. The card opens the person; the box in the corner selects them. */
@@ -22,6 +23,11 @@ export function ApplicantGrid({
   picksFor: (id: string) => Pick[] | undefined;
 }) {
   const selecting = selected.size > 0;
+  // The top row loads first; every other card loads as it scrolls into view.
+  const sm = useMediaQuery("(min-width: 640px)");
+  const md = useMediaQuery("(min-width: 768px)");
+  const lg = useMediaQuery("(min-width: 1024px)");
+  const firstRow = lg ? 5 : md ? 4 : sm ? 3 : 2;
   return (
     <ul className="grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 sm:gap-x-4 md:grid-cols-4 lg:grid-cols-5">
       {list.map((s, idx) => {
@@ -48,7 +54,9 @@ export function ApplicantGrid({
                   <img
                     src={cover}
                     alt=""
-                    loading="lazy"
+                    loading={idx < firstRow ? "eager" : "lazy"}
+                    fetchPriority={idx < firstRow ? "high" : "auto"}
+                    decoding="async"
                     className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                   />
                 ) : (
