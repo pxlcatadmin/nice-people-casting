@@ -208,7 +208,7 @@ export function PersonView({
                 </h1>
                 {person.booked && <span className="badge badge-neutral">Booked</span>}
               </div>
-              {instagram && (
+              {instagram ? (
                 <a
                   href={instagram.href}
                   target="_blank"
@@ -217,6 +217,9 @@ export function PersonView({
                 >
                   {instagram.label}
                 </a>
+              ) : (
+                // The same room with no Instagram, so Select stays in one place from person to person.
+                <span aria-hidden="true" className="-my-2 hidden min-h-11 md:block" />
               )}
             </div>
 
