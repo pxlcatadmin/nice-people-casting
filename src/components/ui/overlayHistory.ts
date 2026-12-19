@@ -148,7 +148,11 @@ function createMachine(previous: { nonce: string; pushed: number } | null): Mach
         // entry: if the page has moved on (it navigated, or replaced the entry) the
         // step would undo that instead.
         if (onOurs) go(want - pushed, true, want === 0 ? pageRestoration : undefined, window.location.href);
-        else restHref = null;
+        else {
+          restHref = null;
+          // The page moved on to an entry of its own, which took our "manual" from ours.
+          if (want === 0) window.history.scrollRestoration = pageRestoration;
+        }
         pushed = want;
       }
     }
