@@ -69,7 +69,7 @@ const FROM_KEY = "npJobFrom";
  * url / bar / at: the address waiting to be written, what the address bar showed
  * then, and when. A reload straight after moving to someone (before the address
  * caught up) opens them, not the person before.
- * viewed / view: the last person you had open in the slideshow, and the view you
+ * viewed / view: the person you were last on (in any view), and the view you
  * were last on. list / y: how far down Grid or Table you were, and for which list
  * (view, filters, search and sort), so a reload or coming back keeps your place.
  */
@@ -585,7 +585,7 @@ function JobReview() {
   // A reload straight after a move, before the address caught up: open where you were.
   const arrived = useRef(false);
   // Grid or Table opening as a fresh page with someone else in the address than
-  // the person you last had open in the slideshow (Back after a reload loads the
+  // the person you were last on (Back after reloading the slideshow loads the
   // page again, with the address that entry had): show and outline that person.
   const backFromSlideshow = useRef(false);
   useLayoutEffect(() => {
@@ -665,7 +665,10 @@ function JobReview() {
   // Which person and view you were last on, and how far down Grid or Table.
   useEffect(() => {
     if (loadState !== "ready") return;
-    writeMemory(jobId, viewMode === "slideshow" && currentId ? { view: viewMode, viewed: currentId } : { view: viewMode });
+    // In Grid and Table too: a filter or search there can move you to someone
+    // else, and a reload or Back to them keeps that person, not the last one you
+    // opened in the slideshow.
+    writeMemory(jobId, currentId ? { view: viewMode, viewed: currentId } : { view: viewMode });
   }, [loadState, viewMode, currentId, jobId]);
   const latestList = useRef({ view: viewMode, key: listKey, ready: false });
   useEffect(() => {
