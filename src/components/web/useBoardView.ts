@@ -272,6 +272,8 @@ export function useBoardView(
   const entryRef = useRef<Entry | null>(null);
   /** A quiet step through our own entries (the view is already on screen), and its time limit. */
   const stepping = useRef<number | null>(null);
+  /** Where that quiet step is going (null: not known). */
+  const stepGoal = useRef<{ run?: string; pos: number } | null>(null);
   /** A jump over entries with nothing to show, on its way (its landing is shown as usual). */
   const jumping = useRef<number | null>(null);
   /** A step or jump of ours is on its way: nothing else touches history until it lands. */
@@ -410,9 +412,12 @@ export function useBoardView(
   const stepQuietly = useCallback(
     (delta: number) => {
       setMoving(true);
+      const at = overlayEntryState() === null ? readEntry() : null;
+      stepGoal.current = at ? { run: at.run, pos: at.pos + delta } : null;
       stepping.current = window.setTimeout(() => {
         // It never landed (the browser ignored it): just write the address.
         stepping.current = null;
+        stepGoal.current = null;
         setMoving(false);
         replaceEntry(viewSearch(viewRef.current));
         refreshBack();
@@ -716,7 +721,7 @@ export function useBoardView(
   // Back and Forward between the board's own entries.
   useEffect(() => {
     const onPop = () => {
-      const from = entryRef.current;
+      let from = entryRef.current;
       // Where we were on the entry we just left (scroll restoration is ours, so it hasn't moved).
       // Not while a Back is held, or on our own quiet step: the screen isn't showing that entry
       // (after a question, it's the top one of the entries just put back, with its own place).
@@ -730,6 +735,26 @@ export function useBoardView(
       searchTimer.current = undefined;
       const landed = readEntry();
       entryRef.current = landed;
+
+      const goal = stepGoal.current;
+      stepGoal.current = null;
+      // Landed somewhere other than where our quiet step was going: a Back or Forward pressed
+      // just before it (Chrome lines one up behind a dialog's own step and lands only that one).
+      // The screen shows where ours was going, so that's where this Back or Forward came from.
+      const astray =
+        stepping.current !== null &&
+        !!landed &&
+        !!goal &&
+        landed.run === goal.run &&
+        landed.pos !== goal.pos &&
+        overlayEntryState() === null;
+      if (astray) {
+        window.clearTimeout(stepping.current!);
+        stepping.current = null;
+        setMoving(false);
+        const k = runOf(landed)?.[goal.pos];
+        from = { id: k?.i ?? newId(), pos: goal.pos, seq: k?.q ?? 0, run: goal.run };
+      }
 
       if (stepping.current !== null) {
         // Our own quiet step. The view is already on screen; the address may need to catch up.
