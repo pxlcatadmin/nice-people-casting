@@ -164,7 +164,7 @@ export default function NiceListForm() {
     return (
       <StatePage
         title="Your name's down"
-        message="We'll reach out personally in the new year with more details and next steps."
+        message="We've emailed you a copy. We'll reach out personally in the new year with more details and next steps."
         logoHref={SITE_URL}
         secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
       />
