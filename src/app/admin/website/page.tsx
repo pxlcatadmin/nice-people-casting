@@ -771,6 +771,10 @@ export default function WebsitePage() {
     await overlaysClosed();
     return true;
   };
+  const discardEditsRef = useRef(discardEdits);
+  useEffect(() => {
+    discardEditsRef.current = discardEdits;
+  });
   /** After the editor closes, back to its Edit details (unless you've moved on). */
   const focusEdit = (slug: string) =>
     window.setTimeout(() => {
@@ -1821,7 +1825,30 @@ export default function WebsitePage() {
     if (!manifest || !Object.keys(drafts).some((slug) => isDraftChanged(drafts[slug], manifest.models[slug]))) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    // A link to another admin page (the header) asks here, the same question as closing
+    // them, instead of the browser's "Leave site?" and a full page load.
+    const onLink = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
+      const url = new URL(a.href);
+      if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
+      const changed = unsavedAmong(Object.keys(latestDrafts.current));
+      if (!changed.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void discardEditsRef.current(changed).then(async (ok) => {
+        if (!ok) return;
+        // Once the page has caught up, nothing's left unsaved and the link goes on as usual.
+        for (let i = 0; i < 20 && unsavedAmong(changed).length; i++) await new Promise((r) => setTimeout(r, 50));
+        if (a.isConnected) a.click();
+      });
+    };
+    window.addEventListener("click", onLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      window.removeEventListener("click", onLink, true);
+    };
   }, [drafts, manifest]);
 
   useEffect(() => {
