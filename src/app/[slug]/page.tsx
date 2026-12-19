@@ -1274,11 +1274,13 @@ export default function SubmissionForm() {
   // While the form is open each step decides instead: the top, or where the person was.
   useEffect(() => {
     if (!formIsOpen) return;
-    const before = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
     return () => {
-      // Whichever entry is current by now (the board after leaving): as it was.
-      window.history.scrollRestoration = before;
+      // Whichever entry is current by now (the board after leaving): the browser's
+      // own handling again. Not whatever it was when the form opened: on an entry the
+      // form had already marked (after Forward or a reload) that's "manual" too, and the
+      // board would then open at the top on every later Back.
+      window.history.scrollRestoration = "auto";
     };
   }, [formIsOpen]);
 
