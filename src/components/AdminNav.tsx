@@ -28,9 +28,29 @@ function pageWantsToWarn() {
 }
 
 /**
+ * The page before this one in this tab's history, stepping over entries for the page
+ * you're on (its views and dialogs), and how far back it is. Null if the browser
+ * can't tell (no Navigation API).
+ */
+function previousPage(): { url: URL; delta: number } | null {
+  type Nav = { currentEntry?: { index: number } | null; entries?: () => { url: string | null }[] };
+  const nav = (window as unknown as { navigation?: Nav }).navigation;
+  const index = nav?.currentEntry?.index ?? -1;
+  if (index < 0 || !nav?.entries) return null;
+  const entries = nav.entries();
+  let back = index - 1;
+  while (back >= 0 && entries[back]?.url && new URL(entries[back].url!).pathname === window.location.pathname) back -= 1;
+  const url = back >= 0 ? entries[back]?.url : null;
+  return url ? { url: new URL(url), delta: back - index } : null;
+}
+
+/**
  * A link between admin pages. It opens the page inside the app (quicker, and
  * prefetched), but if the page you're on has unsaved work it loads the new page
  * the ordinary way, so the browser still asks "Leave site?" first.
+ * Castings (the tab, the logo) goes back in history when the castings list is the page
+ * you came from, like the casting page's breadcrumb: the list comes back as you left it,
+ * and Back from there doesn't land on this page again.
  * A link to the page you're already on (its tab, or the logo on Castings) scrolls it back
  * to the top, where its own buttons and filters are.
  */
@@ -49,9 +69,21 @@ export function AdminLink({
           window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
           return;
         }
-        if (!pageWantsToWarn()) return;
-        e.preventDefault();
-        window.location.assign(href);
+        if (pageWantsToWarn()) {
+          e.preventDefault();
+          window.location.assign(href);
+          return;
+        }
+        if (href !== "/admin") return;
+        try {
+          const prev = previousPage();
+          if (prev && prev.url.origin === window.location.origin && prev.url.pathname === "/admin") {
+            e.preventDefault();
+            window.history.go(prev.delta);
+          }
+        } catch {
+          /* open it the ordinary way */
+        }
       }}
       {...props}
     />
