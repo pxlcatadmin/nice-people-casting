@@ -220,6 +220,24 @@ function keepNextTree(e: PopStateEvent) {
     window.history.replaceState({ ...window.history.state, [NEXT_TREE]: boardTree }, "");
   } catch {}
 }
+/**
+ * Before writing an entry: Next copies the one we're on's copy of the page into it, and
+ * swaps to that. On an entry last written before this page load (a reload with a question
+ * open steps back onto one without the board hearing it, so keepNextTree can't fix it) that
+ * copy is from before the reload, and the next click loaded the whole page again. Without a
+ * copy, Next keeps the one it has.
+ */
+function dropOldTree() {
+  const st = window.history.state as Record<string, unknown> | null;
+  const e = readEntry();
+  if (!st || !st.__NA || !st[NEXT_TREE] || !e || e.seq >= performance.timeOrigin) return;
+  const rest = { ...st };
+  delete rest[NEXT_TREE];
+  try {
+    // With Next's mark (__NA), so Next writes it as it is.
+    window.history.replaceState(rest, "");
+  } catch {}
+}
 if (typeof window !== "undefined") {
   // One listener per page load: a hot reload of this file swaps it.
   const holder = window as unknown as { __npWebKeepTree?: (e: PopStateEvent) => void };
@@ -357,6 +375,7 @@ export function useBoardView(
    * (left under it, the step would throw Back off: it isn't one of the board's entries).
    */
   const putEntry = useCallback((e: Entry, search: string) => {
+    dropOldTree();
     if (guardedRef.current.length > 0 && overlayDepth() === 1) {
       window.history.replaceState({ [KEY]: e }, "", PATH + search);
       setPaused(true);
@@ -367,6 +386,7 @@ export function useBoardView(
     const cur = readEntry() ?? entryRef.current ?? { id: newId(), pos: 0, seq: 0, run: newId() };
     const e: Entry = { ...cur, seq: keepSeq ? cur.seq : nextSeq() };
     try {
+      dropOldTree();
       // overlayEntryState keeps a dialog's mark if one is open on this entry.
       window.history.replaceState({ ...overlayEntryState(), [KEY]: e }, "", PATH + search);
     } catch {
