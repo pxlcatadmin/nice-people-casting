@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { AdminHeader } from "@/components/ui/AdminHeader";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
@@ -11,6 +11,7 @@ import { MenuBack } from "@/components/web/MenuBack";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
 import { useRowDrag } from "@/components/web/useRowDrag";
+import { useBoardView } from "@/components/web/useBoardView";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { useToast } from "@/components/ui/UIProvider";
 import {
@@ -225,10 +226,20 @@ export default function WebsitePage() {
   const [authed, setAuthed] = useState(false);
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
-  // Several people can be open at once, and each stays open until it is
-  // closed deliberately. Opening one used to close the last, which made
-  // comparing two people or uploading to both impossible.
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  /**
+   * What the board shows: the tab, the search, Needs attention and who is open,
+   * kept in the address and in history (see useBoardView), so Back closes the
+   * person opened last before it goes back a tab or leaves, and a reload or coming
+   * back from another page lands where you were.
+   *
+   * Several people can be open at once, and each stays open until it is
+   * closed deliberately. Opening one used to close the last, which made
+   * comparing two people or uploading to both impossible. Each tab keeps its
+   * own: switching to Pending and back finds the same people open.
+   */
+  const { view, setView } = useBoardView(!!manifest);
+  const open = useMemo(() => new Set(view.open), [view.open]);
+  const { tab, attention: onlyOverdue, q: query } = view;
   /** Signings hidden on this visit, so showing one again can put it straight back. */
   const hiddenHere = useRef(new Map<string, { signing: NewSigning; at: number }>());
   /** People being moved and signings being added, each shown busy on its own row. */
@@ -252,11 +263,8 @@ export default function WebsitePage() {
    */
   const isPhone = useIsPhone();
   const publishNoteSpot = useRef<HTMLDivElement>(null);
-  const [onlyOverdue, setOnlyOverdue] = useState(false);
   /** "Find a person": narrows the current tab by name. */
-  const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
-  const [tab, setTab] = useState<"live" | "waiting">("live");
   const [newSignings, setNewSignings] = useState<NewSigning[]>([]);
   const toast = useToast();
   /** A row marked for a moment: red when its change didn't save. */
@@ -290,8 +298,10 @@ export default function WebsitePage() {
   const removals = useRef(new Map<string, { slug: string; file: string; timer: number; undoToast: number }>());
   /** The board as it is now, for actions that run later (Undo) and must not use an old copy. */
   const latestManifest = useRef<Manifest | null>(null);
+  const latestView = useRef(view);
   useEffect(() => {
     latestManifest.current = manifest;
+    latestView.current = view;
   });
 
   /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
@@ -483,18 +493,24 @@ export default function WebsitePage() {
     };
   }, [authed, load]);
 
-  // Escape closes everything that is open. Nothing else does: clicking another
+  // Escape closes everyone open on this tab. Nothing else does: clicking another
   // person, or anywhere on the page, leaves open panels exactly as they were.
+  // People open on the other tab stay open for when you go back to it.
   useEffect(() => {
     if (open.size === 0) return;
     const onKey = (e: KeyboardEvent) => {
       // the details editor, the date picker and dialogs take Escape for themselves
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      setOpen(new Set());
+      const m = latestManifest.current;
+      const v = latestView.current;
+      const here = new Set((v.tab === "live" ? m?.board : m?.waiting) || []);
+      const closing = v.open.filter((s) => here.has(s));
+      if (!closing.length) return;
+      setView({ open: v.open.filter((s) => !here.has(s)) }, { closed: closing });
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, setView]);
 
   // "/" jumps to "Find a person", as in most tools with a search box
   useEffect(() => {
@@ -508,13 +524,11 @@ export default function WebsitePage() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const toggleOpen = (slug: string) =>
-    setOpen((cur) => {
-      const next = new Set(cur);
-      if (next.has(slug)) next.delete(slug);
-      else next.add(slug);
-      return next;
-    });
+  /** Open someone (a new history entry, so Back closes them) or close them. */
+  const toggleOpen = (slug: string) => {
+    if (open.has(slug)) setView({ open: view.open.filter((s) => s !== slug) }, { closed: [slug] });
+    else setView({ open: [...view.open, slug] }, { push: true });
+  };
 
 
   /** Change the board on screen straight away. Its save follows. */
@@ -756,15 +770,12 @@ export default function WebsitePage() {
     const added = r.added;
     setNewSignings((cur) => cur.filter((x) => x.id !== n.id));
     if (r.manifest) setManifest(withLocal(r.manifest));
-    setTab("waiting");
-    setOnlyOverdue(false);
-    setQuery("");
     if (added) {
-      // opened alongside anyone else just added, so two at once are both in view
-      setOpen((cur) => {
-        const pending = new Set(r.manifest?.waiting || latestManifest.current?.waiting || []);
-        return new Set([...cur].filter((s) => pending.has(s))).add(added.slug);
-      });
+      // In Pending, opened alongside anyone else open there (anyone just added, so two at once are both in view)
+      setView(
+        { tab: "waiting", attention: false, q: "", open: [...latestView.current.open.filter((s) => s !== added.slug), added.slug] },
+        { push: true }
+      );
       flashRow(added.slug, "note");
       window.setTimeout(() => {
         document.querySelector(`[data-model="${CSS.escape(added.slug)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -788,7 +799,7 @@ export default function WebsitePage() {
             }).then(() => reloadWhenIdle(true)),
         },
       });
-    }
+    } else setView({ tab: "waiting", attention: false, q: "" }, { push: true });
     reloadWhenIdle(true);
   };
 
@@ -1859,15 +1870,13 @@ export default function WebsitePage() {
               aria-controls="board-panel"
               tabIndex={tab === key ? 0 : -1}
               onClick={() => {
-                setTab(key);
-                setOpen(new Set());
+                if (tab !== key) setView({ tab: key }, { push: true });
               }}
               onKeyDown={(e) => {
                 if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
                 e.preventDefault();
                 const next = key === "live" ? "waiting" : "live";
-                setTab(next);
-                setOpen(new Set());
+                setView({ tab: next }, { push: true });
                 document.getElementById(`tab-${next}`)?.focus();
               }}
               className={`relative -mb-px border-b-2 pb-2.5 text-sm transition-colors max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-top-2 max-sm:before:bottom-0 ${
@@ -1892,11 +1901,11 @@ export default function WebsitePage() {
               ref={searchRef}
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => setView({ q: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Escape" && query) {
                   e.preventDefault();
-                  setQuery("");
+                  setView({ q: "" });
                 }
               }}
               placeholder="Find a person"
@@ -1918,7 +1927,7 @@ export default function WebsitePage() {
             <button
               type="button"
               aria-pressed={onlyOverdue}
-              onClick={() => setOnlyOverdue(!onlyOverdue)}
+              onClick={() => setView({ attention: !onlyOverdue })}
               title={`Not spoken to in ${CHECK_IN_DAYS} days, or no test shoot in 6 months`}
               className={`btn btn-sm ${
                 onlyOverdue
@@ -1989,7 +1998,7 @@ export default function WebsitePage() {
             Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months.{" "}
             <button
               type="button"
-              onClick={() => setOnlyOverdue(false)}
+              onClick={() => setView({ attention: false })}
               className="relative rounded underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
             >
               Show everyone
@@ -2013,7 +2022,7 @@ export default function WebsitePage() {
             {q ? (
               <>
                 <p>No one in {tabName} matches “{query.trim()}”.</p>
-                <button type="button" onClick={() => setQuery("")} className="btn btn-ghost btn-sm mt-2">
+                <button type="button" onClick={() => setView({ q: "" })} className="btn btn-ghost btn-sm mt-2">
                   Clear search
                 </button>
               </>
