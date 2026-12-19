@@ -31,7 +31,8 @@ function pageWantsToWarn() {
  * A link between admin pages. It opens the page inside the app (quicker, and
  * prefetched), but if the page you're on has unsaved work it loads the new page
  * the ordinary way, so the browser still asks "Leave site?" first.
- * A link to the page you're already on (its tab, or the logo on Castings) does nothing.
+ * A link to the page you're already on (its tab, or the logo on Castings) scrolls it back
+ * to the top, where its own buttons and filters are.
  */
 export function AdminLink({
   href,
@@ -44,6 +45,8 @@ export function AdminLink({
       onNavigate={(e) => {
         if (href === pathname) {
           e.preventDefault();
+          const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
           return;
         }
         if (!pageWantsToWarn()) return;
