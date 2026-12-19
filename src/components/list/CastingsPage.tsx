@@ -30,10 +30,31 @@ type Job = ListJob;
 type Phase = "checking" | "signed-out" | "loading" | "error" | "ready";
 
 /*
- * The last list we loaded. Coming back from a casting (client navigation) shows
- * it straight away while a fresh copy loads, instead of a blank page.
+ * The last list we loaded. Coming back from a casting shows it straight away while a
+ * fresh copy loads, instead of a skeleton. Kept for this tab too, for when the page
+ * itself reloads (a reload, or Back after reloading a casting).
  */
 let cachedJobs: Job[] | null = null;
+const JOBS_KEY = "np_castings_jobs";
+
+function cacheJobs(jobs: Job[] | null) {
+  cachedJobs = jobs;
+  try {
+    if (jobs) sessionStorage.setItem(JOBS_KEY, JSON.stringify(jobs));
+    else sessionStorage.removeItem(JOBS_KEY);
+  } catch {
+    /* full or private mode: the next visit loads it */
+  }
+}
+
+function savedJobs(): Job[] | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(JOBS_KEY) ?? "null");
+    return Array.isArray(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
 
 class SignedOutError extends Error {}
 
@@ -252,14 +273,14 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const fetchJobs = useCallback(() => {
     return fetchJobList()
       .then((data) => {
-        cachedJobs = data;
+        cacheJobs(data);
         setJobs(data);
         setSeen(readSeen(data));
         setPhase("ready");
       })
       .catch((err) => {
         if (err instanceof SignedOutError) {
-          cachedJobs = null;
+          cacheJobs(null);
           setPhase("signed-out");
           return;
         }
@@ -267,6 +288,18 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         setPhase((p) => (p === "ready" ? p : "error"));
       });
   }, []);
+
+  // A fresh page load (the server can't know this tab's last list): show the last list
+  // before the first paint after loading, while the fetch below refreshes it.
+  useLayoutEffect(() => {
+    if (!signedIn || cachedJobs) return;
+    const saved = savedJobs();
+    if (!saved) return;
+    cachedJobs = saved;
+    setJobs(saved);
+    setSeen(readSeen(saved));
+    setPhase("ready");
+  }, [signedIn]);
 
   useEffect(() => {
     if (signedIn) {
@@ -279,8 +312,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     checkSignedIn()
       .then((ok) => {
         if (cancelled) return;
-        if (!ok) setPhase("signed-out");
-        else if (next) router.replace(next);
+        if (!ok) {
+          cacheJobs(null);
+          setPhase("signed-out");
+        } else if (next) router.replace(next);
         else {
           setPhase("loading");
           fetchJobs();
@@ -457,7 +492,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   };
 
   const signOut = () => {
-    cachedJobs = null;
+    cacheJobs(null);
     setPhase("signed-out");
   };
 
@@ -465,7 +500,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const updateJobs = (fn: (prev: Job[]) => Job[]) => {
     setJobs((prev) => {
       const nextJobs = fn(prev);
-      cachedJobs = nextJobs;
+      cacheJobs(nextJobs);
       return nextJobs;
     });
   };
