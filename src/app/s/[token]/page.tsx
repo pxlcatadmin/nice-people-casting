@@ -574,14 +574,31 @@ function ClientLookbook() {
     return () => commitNote(activeId);
   }, [activeId, commitNote]);
 
-  // Preload the next person's photos
+  // Get the faces either side ready before they're needed: straight away the
+  // first photo of the person before and the next two (decoded, so they swap
+  // in at once), then the rest of the next person's photos once the page is
+  // idle (skipped if you've already moved on).
   useEffect(() => {
     if (activeIndex === -1) return;
-    const next = ordered[activeIndex + 1];
-    next?.photos.forEach((url) => {
+    const load = (url: string) => {
       const img = new window.Image();
+      img.decoding = "async";
       img.src = url;
-    });
+      img.decode().catch(() => {});
+    };
+    for (const i of [activeIndex + 1, activeIndex - 1, activeIndex + 2]) {
+      const first = ordered[i]?.photos[0];
+      if (first) load(first);
+    }
+    const rest = ordered[activeIndex + 1]?.photos.slice(1) ?? [];
+    if (rest.length === 0) return;
+    const later = () => rest.forEach(load);
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(later, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(later, 300);
+    return () => clearTimeout(timer);
   }, [activeIndex, ordered]);
 
   // Undo and Try again run later, from a toast: always use the latest setPick.
