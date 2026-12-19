@@ -584,8 +584,9 @@ function JobReview() {
   }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort, flushUrl, jobId]);
   // A reload straight after a move, before the address caught up: open where you were.
   const arrived = useRef(false);
-  // Grid or Table straight after the slideshow (Back after a reload lands here
-  // as a fresh page): show the person you were last looking at.
+  // Grid or Table opening as a fresh page with someone else in the address than
+  // the person you last had open in the slideshow (Back after a reload loads the
+  // page again, with the address that entry had): show and outline that person.
   const backFromSlideshow = useRef(false);
   useLayoutEffect(() => {
     if (arrived.current) return;
@@ -593,10 +594,15 @@ function JobReview() {
     const how = arrival();
     const memory = readMemory(jobId);
     const bar = window.location.pathname + window.location.search;
-    const view = parseView(new URLSearchParams(window.location.search).get("view"));
-    if (how !== "reload" && view !== "slideshow" && memory.view === "slideshow" && memory.viewed) {
-      backFromSlideshow.current = true;
-      setCursor({ id: memory.viewed, index: 0 });
+    const params = new URLSearchParams(window.location.search);
+    const view = parseView(params.get("view"));
+    if (view !== "slideshow" && memory.viewed) {
+      if (memory.viewed !== params.get("p")) {
+        backFromSlideshow.current = true;
+        setCursor({ id: memory.viewed, index: 0 });
+      } else if (how !== "reload" && memory.view === "slideshow") {
+        backFromSlideshow.current = true;
+      }
     }
     if (how !== "reload" || !memory.url || memory.bar !== bar || memory.url === bar) return;
     if (Date.now() - (memory.at ?? 0) > 2000) return;
