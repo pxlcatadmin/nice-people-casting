@@ -1191,10 +1191,7 @@ export default function SubmissionForm() {
   // Back pops it, we step back one, and put it back if there's still a step to go back to.
   const historyGuardRef = useRef(false);
   const ignorePopRef = useRef(false);
-  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false });
-  useEffect(() => {
-    liveRef.current = { step, submitting, submitted, editedStep: editing?.step ?? 0, photos: photosAdded };
-  }, [step, submitting, submitted, editing, photosAdded]);
+  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false, open: false, loading: true });
   // The latest "Back to signing", for the browser's Back.
   const backToSigningRef = useRef<() => boolean>(() => false);
 
@@ -1203,6 +1200,17 @@ export default function SubmissionForm() {
   // Back must leave that page straight away.
   const showRegistered = isRegistration && !!job?.registered_at && !submitted && !registerAgain;
   const formIsOpen = !!job && !jobError && !submitted && !showRegistered;
+  useEffect(() => {
+    liveRef.current = {
+      step,
+      submitting,
+      submitted,
+      editedStep: editing?.step ?? 0,
+      photos: photosAdded,
+      open: formIsOpen,
+      loading: jobLoading,
+    };
+  }, [step, submitting, submitted, editing, photosAdded, formIsOpen, jobLoading]);
 
   // The steps share one address, so when Back moves between them the browser would put
   // back whatever scroll that history entry last had (often partway down another step).
@@ -1236,8 +1244,13 @@ export default function SubmissionForm() {
       // use that one, or Back would need an extra press that does nothing.
       if (!window.history.state?.npFormStep) window.history.pushState(formStepState(), "");
       historyGuardRef.current = true;
+    } else if (step === 1 && !historyGuardRef.current && !ignorePopRef.current && window.history.state?.npFormStep) {
+      // Opened on that entry with nothing to keep it for (a reload loses added photos):
+      // step off it, or the first Back would do nothing.
+      historyGuardRef.current = true;
+      dropHistoryGuard();
     }
-  }, [step, formIsOpen, photosAdded]);
+  }, [step, formIsOpen, photosAdded, dropHistoryGuard]);
 
   // Browser Back on the first step with photos added: the same question as the
   // links on the page. Staying puts the entry back, so the next Back asks again.
@@ -1269,7 +1282,22 @@ export default function SubmissionForm() {
         ignorePopRef.current = false;
         return;
       }
-      if (!historyGuardRef.current) return;
+      if (!historyGuardRef.current) {
+        // Forward onto the entry the form added before Back took it off the steps.
+        if (!window.history.state?.npFormStep) return;
+        const live = liveRef.current;
+        if (live.open && live.step === 1) {
+          // On to the step it was added for, the one after the welcome.
+          historyGuardRef.current = true;
+          changeStep(2);
+        } else if (!live.open && !live.loading) {
+          // No step to show (the thank-you page): straight back off it, so the
+          // next Back isn't spent on a page that doesn't change.
+          ignorePopRef.current = true;
+          window.history.back();
+        }
+        return;
+      }
       historyGuardRef.current = false;
       const live = liveRef.current;
       if (live.submitted) return;
