@@ -33,6 +33,9 @@ type PickSource = "grid" | "person" | "sheet";
 const PERSON_ENTRY = "npPersonFromGrid";
 /** Marks the history entry the open picks sheet adds (see openPicks). */
 const PICKS_ENTRY = "npPicksSheet";
+// The sheet's entry once it was closed with X, Escape, Done or a tap outside:
+// Forward onto it steps straight back, so the sheet doesn't come back.
+const PICKS_CLOSED = "npPicksClosed";
 // On the sheet's entry: the person opened from it, whose row focus goes back to.
 const PICKS_ROW = "npPicksRow";
 // "Your picks" on the grid is ?show=picks in the address. Choosing it adds a
@@ -219,6 +222,7 @@ function ClientLookbook() {
     if (!afterPicksEntry.current) {
       if (!window.history.state?.[PICKS_ENTRY]) return then?.();
       afterPicksEntry.current = [];
+      window.history.replaceState({ ...window.history.state, [PICKS_ENTRY]: false, [PICKS_CLOSED]: true }, "");
       window.history.back();
     }
     if (then) afterPicksEntry.current.push(then);
@@ -640,6 +644,10 @@ function ClientLookbook() {
   });
   useEffect(() => {
     const onPopState = () => {
+      if (window.history.state?.[PICKS_CLOSED]) {
+        window.history.back();
+        return;
+      }
       const after = afterPicksEntry.current;
       afterPicksEntry.current = null;
       syncPicks.current();
