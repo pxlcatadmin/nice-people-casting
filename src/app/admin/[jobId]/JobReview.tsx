@@ -786,13 +786,14 @@ function JobReview() {
   // A fresh copy of the applicants landing while you're in Grid or Table (someone
   // new applied, at the top): the card or row you're looking at stays where it is
   // on screen, instead of everything sliding down under you. The slideshow keeps
-  // its person by id already.
+  // its person by id already. At the very top of the page nothing is held, so
+  // whoever is new shows at the top instead of under the sticky header.
   const freshAnchor = useRef<{ id: string; top: number } | null>(null);
   useEffect(
     () =>
       store.onBeforeFresh(() => {
         freshAnchor.current = null;
-        if (!mounted.current || latestList.current.view === "slideshow") return;
+        if (!mounted.current || latestList.current.view === "slideshow" || window.scrollY <= 0) return;
         for (const el of document.querySelectorAll<HTMLElement>("[data-card]")) {
           const r = el.getBoundingClientRect();
           if (r.bottom > 0 && r.height > 0) {
