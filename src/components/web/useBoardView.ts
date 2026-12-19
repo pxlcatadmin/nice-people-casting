@@ -622,7 +622,6 @@ export function useBoardView(
   // after the browser would have restored it, so it always landed at the top).
   useEffect(() => {
     if (window.location.pathname !== PATH) return;
-    const before = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
     closedAt.current = readMap(CLOSED_KEY);
     leftByTraverse.current = false;
@@ -675,7 +674,10 @@ export function useBoardView(
       save();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", onHide);
-      window.history.scrollRestoration = before;
+      // Whichever entry is current by now: the browser's own handling again. Not
+      // the value read on arrival: after Back, Forward or a reload that was this
+      // board's own "manual", and the next page would keep it.
+      window.history.scrollRestoration = "auto";
       boardTree = null;
       // Left for another page from here (a link): the entries after this one are gone.
       const at = entryRef.current;
