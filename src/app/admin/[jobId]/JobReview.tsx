@@ -559,10 +559,13 @@ function JobReview() {
   // This page puts the scroll back itself (see below); the browser's own restore
   // would jump to wherever the slideshow was.
   useEffect(() => {
-    const before = window.history.scrollRestoration;
     window.history.scrollRestoration = "manual";
     return () => {
-      window.history.scrollRestoration = before;
+      // Whichever entry is current by now (the list or the website board after
+      // leaving): the browser's own handling again. Not whatever it was when this
+      // page opened: on an entry this page had already marked (after Forward or a
+      // reload) that's "manual" too, and the next page would keep it.
+      window.history.scrollRestoration = "auto";
     };
   }, []);
   const openPerson = (index: number) => {
