@@ -12,6 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import { Modal } from "./Modal";
 import { afterOverlaysClosed } from "./overlayHistory";
 import { currentDialogSession, useDialogSession, useMenuOpen, useModalOnScreen } from "./overlays";
@@ -100,6 +101,13 @@ export function UIProvider({ children }: { children: ReactNode }) {
     // another page, changing the address, opening another dialog) isn't undone by its step back.
     if (resolve) afterOverlaysClosed(() => resolve(ok));
   }, []);
+
+  // A question belongs to the page that asked it: going to another page (a link, Back
+  // to an earlier page) answers it "no" and closes it, instead of it following you there.
+  const pathname = usePathname();
+  useEffect(() => {
+    if (resolver.current) settle(false);
+  }, [pathname, settle]);
 
   const value = useMemo(() => ({ toast, confirm }), [toast, confirm]);
 
