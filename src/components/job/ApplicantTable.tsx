@@ -25,6 +25,7 @@ export function ApplicantTable({
   picksFor,
   sort,
   onSort,
+  flash = null,
 }: {
   list: Submission[];
   selected: Set<string>;
@@ -35,6 +36,8 @@ export function ApplicantTable({
   picksFor: (id: string) => Pick[] | undefined;
   sort: Sort;
   onSort: (key: SortKey) => void;
+  /** The person you just came back from, highlighted for a moment. */
+  flash?: { id: string; phase: "on" | "fade" } | null;
 }) {
   const allSelected = list.length > 0 && list.every((s) => selected.has(s.id));
   const someSelected = !allSelected && list.some((s) => selected.has(s.id));
@@ -112,7 +115,13 @@ export function ApplicantTable({
                 key={s.id}
                 data-card={s.id}
                 className={`border-b border-nice-border transition-colors ${
-                  isSelected ? "bg-neutral-50" : "hover:bg-neutral-50"
+                  isSelected
+                    ? "bg-neutral-50"
+                    : flash?.id === s.id
+                      ? flash.phase === "on"
+                        ? "bg-neutral-100"
+                        : "duration-1000 hover:bg-neutral-50"
+                      : "hover:bg-neutral-50"
                 }`}
               >
                 <td className={`${TD} w-8`}>

@@ -14,6 +14,7 @@ export function ApplicantGrid({
   onOpen,
   isNew,
   picksFor,
+  flash = null,
 }: {
   list: Submission[];
   selected: Set<string>;
@@ -21,6 +22,8 @@ export function ApplicantGrid({
   onOpen: (index: number) => void;
   isNew: (s: Submission) => boolean;
   picksFor: (id: string) => Pick[] | undefined;
+  /** The person you just came back from, outlined for a moment. */
+  flash?: { id: string; phase: "on" | "fade" } | null;
 }) {
   const selecting = selected.size > 0;
   // The top row loads first; every other card loads as it scrolls into view.
@@ -46,7 +49,13 @@ export function ApplicantGrid({
             >
               <span
                 className={`relative block aspect-[3/4] overflow-hidden rounded-xl bg-nice-gray ${
-                  isSelected ? "ring-2 ring-nice-black ring-offset-2" : ""
+                  isSelected
+                    ? "ring-2 ring-nice-black ring-offset-2"
+                    : flash?.id === s.id
+                      ? flash.phase === "on"
+                        ? "ring-2 ring-neutral-400 ring-offset-2"
+                        : "ring-0 ring-neutral-400 ring-offset-2 transition-shadow duration-1000"
+                      : ""
                 }`}
               >
                 {cover ? (

@@ -65,12 +65,15 @@ const parseView = (v: string | null): ViewMode => (VIEWS.includes(v as ViewMode)
 const FROM_KEY = "npJobFrom";
 
 /**
- * Remembered per casting for this tab (sessionStorage). url / bar / at: the address
- * waiting to be written, what the address bar showed then, and when. A reload
- * straight after moving to someone (before the address caught up) opens them, not
- * the person before.
+ * Remembered per casting for this tab (sessionStorage).
+ * url / bar / at: the address waiting to be written, what the address bar showed
+ * then, and when. A reload straight after moving to someone (before the address
+ * caught up) opens them, not the person before.
+ * viewed / view: the last person you had open in the slideshow, and the view you
+ * were last on. list / y: how far down Grid or Table you were, and for which list
+ * (view, filters, search and sort), so a reload or coming back keeps your place.
  */
-type Memory = { url?: string; bar?: string; at?: number };
+type Memory = { url?: string; bar?: string; at?: number; viewed?: string; view?: ViewMode; list?: string; y?: number };
 const memoryKey = (jobId: string) => `np_job_${jobId}`;
 function readMemory(jobId: string): Memory {
   try {
@@ -337,6 +340,8 @@ function JobReview() {
     [submissions, hasCurrentPick, sort]
   );
   const filtered = useMemo(() => listFor(filterStatus, filterRole, query), [listFor, filterStatus, filterRole, query]);
+  /** Grid or Table as you have it: where you were in it is remembered per list. */
+  const listKey = [viewMode, filterStatus, filterRole, query.trim(), sortParam(sort) ?? ""].join("|");
   const picksFor = useCallback((id: string) => picksBySubmission.get(id), [picksBySubmission]);
 
   const currentIndex = useMemo(() => {
@@ -494,6 +499,7 @@ function JobReview() {
   }, []);
   const changeView = (mode: ViewMode) => {
     if (mode === viewMode) return;
+    if (viewMode !== "slideshow") writeMemory(jobId, { list: listKey, y: window.scrollY });
     pushNextUrl.current = viewMode;
     setViewMode(mode);
     if (mode === "slideshow") {
@@ -548,12 +554,20 @@ function JobReview() {
   }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort, flushUrl, jobId]);
   // A reload straight after a move, before the address caught up: open where you were.
   const arrived = useRef(false);
+  // Grid or Table straight after the slideshow (Back after a reload lands here
+  // as a fresh page): show the person you were last looking at.
+  const backFromSlideshow = useRef(false);
   useLayoutEffect(() => {
     if (arrived.current) return;
     arrived.current = true;
     const how = arrival();
     const memory = readMemory(jobId);
     const bar = window.location.pathname + window.location.search;
+    const view = parseView(new URLSearchParams(window.location.search).get("view"));
+    if (how !== "reload" && view !== "slideshow" && memory.view === "slideshow" && memory.viewed) {
+      backFromSlideshow.current = true;
+      setCursor({ id: memory.viewed, index: 0 });
+    }
     if (how !== "reload" || !memory.url || memory.bar !== bar || memory.url === bar) return;
     if (Date.now() - (memory.at ?? 0) > 2000) return;
     writeMemory(jobId, { url: undefined, bar: undefined, at: undefined });
@@ -612,21 +626,79 @@ function JobReview() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  // Coming back to Grid or Table: put the person you last had open in view.
-  const scrolledFor = useRef<string | null>(null);
+  // Which person and view you were last on, and how far down Grid or Table.
   useEffect(() => {
-    if (loadState !== "ready" || viewMode === "slideshow" || !currentId) {
-      if (viewMode === "slideshow") scrolledFor.current = null;
+    if (loadState !== "ready") return;
+    writeMemory(jobId, viewMode === "slideshow" && currentId ? { view: viewMode, viewed: currentId } : { view: viewMode });
+  }, [loadState, viewMode, currentId, jobId]);
+  const latestList = useRef({ view: viewMode, key: listKey, ready: false });
+  useEffect(() => {
+    latestList.current = { view: viewMode, key: listKey, ready: loadState === "ready" };
+  });
+  useEffect(() => {
+    let timer: number | undefined;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const { view, key, ready } = latestList.current;
+        if (ready && view !== "slideshow") writeMemory(jobId, { list: key, y: window.scrollY });
+      }, 150);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.clearTimeout(timer);
+    };
+  }, [jobId]);
+
+  // Arriving at Grid or Table: back where you were in it (after a reload too).
+  // From the slideshow, the person you were just looking at is put in view and
+  // briefly outlined; later, if the person changes (a filter left them out),
+  // the new one is put in view.
+  const [flash, setFlash] = useState<{ id: string; phase: "on" | "fade" } | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const timer = window.setTimeout(
+      () => setFlash(flash.phase === "on" ? { ...flash, phase: "fade" } : null),
+      flash.phase === "on" ? 900 : 1000
+    );
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+  const lastListView = useRef<ViewMode | null>(null);
+  const scrolledFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (loadState !== "ready") return;
+    const prev = lastListView.current;
+    lastListView.current = viewMode;
+    if (viewMode === "slideshow") {
+      scrolledFor.current = null;
       return;
     }
+    const card = currentId ? document.querySelector<HTMLElement>(`[data-card="${currentId}"]`) : null;
+    const showCard = () => {
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      if (r.top < chrome || r.bottom > window.innerHeight) card.scrollIntoView({ block: "center" });
+    };
     const key = `${viewMode}:${currentId}`;
+    if (prev !== viewMode) {
+      scrolledFor.current = key;
+      const fromSlideshow = prev === "slideshow" || (prev === null && backFromSlideshow.current);
+      backFromSlideshow.current = false;
+      const memory = readMemory(jobId);
+      const y = memory.list === listKey ? memory.y : undefined;
+      if (y !== undefined) window.scrollTo(0, y);
+      if (fromSlideshow || y === undefined) showCard();
+      if (fromSlideshow && card && currentId) {
+        setFlash({ id: currentId, phase: "on" });
+        card.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (scrolledFor.current === key) return;
     scrolledFor.current = key;
-    const el = document.querySelector<HTMLElement>(`[data-card="${currentId}"]`);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    if (r.top < chrome || r.bottom > window.innerHeight) el.scrollIntoView({ block: "center" });
-  }, [loadState, viewMode, currentId, chrome]);
+    showCard();
+  }, [loadState, viewMode, currentId, chrome, listKey, jobId]);
 
   // ---- Selection (Grid and Table) ---------------------------------------------
   const lastToggled = useRef<number | null>(null);
@@ -1726,6 +1798,7 @@ function JobReview() {
               onOpen={openPerson}
               isNew={isNewSinceVisit}
               picksFor={picksFor}
+              flash={flash}
             />
           ) : (
             <ApplicantTable
@@ -1738,6 +1811,7 @@ function JobReview() {
               picksFor={picksFor}
               sort={sort}
               onSort={changeSort}
+              flash={flash}
             />
           )}
           {selectedPeople.length > 0 && (
