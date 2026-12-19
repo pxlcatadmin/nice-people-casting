@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
+import { afterOverlaysClosed } from "@/components/ui/overlayHistory";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { CastingCard } from "./CastingCard";
 import { LoginForm } from "./LoginForm";
@@ -53,12 +54,13 @@ function fetchJobList(): Promise<Job[]> {
 }
 
 /* ------------------------------------------------------------------ */
-/* Remembered between visits                                           */
+/* What the list shows, kept in the address                            */
 /* ------------------------------------------------------------------ */
 
-const SORT_KEY = "np_castings_sort";
-const SHOW_KEY = "np_castings_show";
-const QUERY_KEY = "np_castings_query";
+/* Where these used to be kept for good (localStorage) or per tab. Cleared on load. */
+const OLD_KEYS = { local: ["np_castings_sort", "np_castings_show"], session: ["np_castings_query"] };
+/** The last view in this tab (show, sort, search), for when /admin opens with a clean address. */
+const VIEW_KEY = "np_castings_view";
 const SCROLL_KEY = "np_castings_scroll";
 const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
 const SORT_LABELS: Record<SortKey, string> = {
@@ -68,6 +70,39 @@ const SORT_LABELS: Record<SortKey, string> = {
   submissions: "Most submissions",
 };
 const SHOWS: ShowKey[] = ["all", "open", "closed", "registrations"];
+
+type View = { show: ShowKey; sort: SortKey; q: string };
+const VIEW_PARAMS = ["show", "sort", "q"] as const;
+
+function viewFrom(params: URLSearchParams): View {
+  const show = params.get("show") as ShowKey | null;
+  const sort = params.get("sort") as SortKey | null;
+  return {
+    show: show && SHOWS.includes(show) ? show : "all",
+    sort: sort && SORTS.includes(sort) ? sort : "newest",
+    q: params.get("q") ?? "",
+  };
+}
+
+/** "show=open&sort=title&q=swim", leaving out whatever is the default. */
+function viewQuery(v: View) {
+  const params = new URLSearchParams();
+  if (v.show !== "all") params.set("show", v.show);
+  if (v.sort !== "newest") params.set("sort", v.sort);
+  if (v.q) params.set("q", v.q);
+  return params.toString();
+}
+
+/**
+ * The view to open with: the address's (?show=open&sort=title&q=swim, so Back, a reload
+ * and a shared link all keep it), or with a clean /admin the last one used in this tab.
+ */
+function initialView(): View {
+  if (typeof window === "undefined") return viewFrom(new URLSearchParams());
+  const params = new URLSearchParams(window.location.search);
+  if (VIEW_PARAMS.some((k) => params.has(k))) return viewFrom(params);
+  return viewFrom(new URLSearchParams(readStored<string>("session", VIEW_KEY, null, "")));
+}
 
 function readStored<T extends string>(storage: "local" | "session", key: string, allowed: readonly T[] | null, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -181,9 +216,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const [phase, setPhase] = useState<Phase>(() => (!signedIn ? "checking" : cachedJobs ? "ready" : "loading"));
   const [jobs, setJobs] = useState<Job[]>(() => (signedIn && cachedJobs) || []);
   const [seen, setSeen] = useState(() => readSeen(cachedJobs));
-  const [sortBy, setSortBy] = useState<SortKey>(() => readStored("local", SORT_KEY, SORTS, "newest"));
-  const [show, setShow] = useState<ShowKey>(() => readStored("local", SHOW_KEY, SHOWS, "all"));
-  const [query, setQuery] = useState(() => readStored<string>("session", QUERY_KEY, null, ""));
+  const [initial] = useState(initialView);
+  const [sortBy, setSortBy] = useState<SortKey>(initial.sort);
+  const [show, setShow] = useState<ShowKey>(initial.show);
+  const [query, setQuery] = useState(initial.q);
   const [newOpen, setNewOpen] = useState(false);
   const [draft, setDraft] = useState<CastingDraft>(emptyDraft);
   const [editingJob, setEditingJob] = useState<Job | null>(null);
@@ -197,6 +233,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   const focusAfterDelete = useRef<string | null>(null);
   const showScrollerRef = useRef<HTMLDivElement>(null);
   const restoredScroll = useRef(false);
+  const view = useRef<View>(initial);
+  /** Typing in the search box: the address catches up once you pause (or leave the box). */
+  const typed = useRef(false);
+  const addressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   /** Load (or reload) the list. Keeps showing the current list if a reload fails. */
   const fetchJobs = useCallback(() => {
@@ -256,6 +296,60 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     writeStored("session", SCROLL_KEY, null);
     if (y > 0) requestAnimationFrame(() => window.scrollTo(0, y));
   }, [phase]);
+
+  // The view goes in the address (replaced, never a new entry, so one Back still leaves
+  // the list) and is remembered for this tab. Not while signed out or still loading.
+  const syncAddress = useCallback(() => {
+    clearTimeout(addressTimer.current);
+    addressTimer.current = undefined;
+    // After any dialog that is closing has stepped off its history entry.
+    afterOverlaysClosed(() => {
+      if (window.location.pathname !== "/admin") return;
+      const params = new URLSearchParams(window.location.search);
+      for (const k of VIEW_PARAMS) params.delete(k);
+      for (const [k, v] of new URLSearchParams(viewQuery(view.current))) params.set(k, v);
+      const search = params.toString();
+      const url = `/admin${search ? `?${search}` : ""}${window.location.hash}`;
+      if (url === window.location.pathname + window.location.search + window.location.hash) return;
+      try {
+        // The entry's own state, whole: an open dialog's mark stays (so closing it keeps this
+        // address), and Next's router isn't told. Telling it would cancel a page change already
+        // under way (a casting clicked just as the address catches up after typing).
+        window.history.replaceState({ ...window.history.state }, "", url);
+      } catch {
+        /* Safari refuses a burst of history calls; the next change catches up. */
+      }
+    });
+  }, []);
+  useEffect(() => {
+    view.current = { show, sort: sortBy, q: query };
+    writeStored("session", VIEW_KEY, viewQuery(view.current) || null);
+    if (phase !== "ready") return;
+    clearTimeout(addressTimer.current);
+    if (typed.current) addressTimer.current = setTimeout(syncAddress, 400);
+    else syncAddress();
+    typed.current = false;
+  }, [show, sortBy, query, phase, syncAddress]);
+  useEffect(() => () => clearTimeout(addressTimer.current), []);
+  // Back or Forward to another /admin address (same page): show what it holds.
+  useEffect(() => {
+    function onPop() {
+      if (window.location.pathname !== "/admin") return;
+      const params = new URLSearchParams(window.location.search);
+      if (!VIEW_PARAMS.some((k) => params.has(k))) return;
+      const v = viewFrom(params);
+      setShow(v.show);
+      setSortBy(v.sort);
+      setQuery(v.q);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  // The old way of remembering these (for good, in this browser) is gone.
+  useEffect(() => {
+    for (const k of OLD_KEYS.local) writeStored("local", k, null);
+    for (const k of OLD_KEYS.session) writeStored("session", k, null);
+  }, []);
 
   // A casting just deleted: focus was on its dialog and its ⋮, both gone now, so move
   // it to the casting that took its place (or the one before, or the page title).
@@ -445,15 +539,13 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
 
   function changeSort(v: SortKey) {
     setSortBy(v);
-    writeStored("local", SORT_KEY, v === "newest" ? null : v);
   }
   function changeShow(v: ShowKey) {
     setShow(v);
-    writeStored("local", SHOW_KEY, v === "all" ? null : v);
   }
-  function changeQuery(v: string) {
+  function changeQuery(v: string, { typing = false } = {}) {
+    typed.current = typing;
     setQuery(v);
-    writeStored("session", QUERY_KEY, v || null);
   }
 
   /* ---------- what's on screen ---------- */
@@ -536,7 +628,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
                 ref={searchRef}
                 type="search"
                 value={query}
-                onChange={(e) => changeQuery(e.target.value)}
+                onChange={(e) => changeQuery(e.target.value, { typing: true })}
+                onBlur={() => {
+                  if (addressTimer.current) syncAddress();
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Escape" && query) {
                     e.preventDefault();
