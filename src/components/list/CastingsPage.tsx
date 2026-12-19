@@ -82,16 +82,48 @@ function fetchJobList(): Promise<Job[]> {
 const OLD_KEYS = { local: ["np_castings_sort", "np_castings_show"], session: ["np_castings_query"] };
 /** The last view in this tab (show, sort, search), for when /admin opens with a clean address. */
 const VIEW_KEY = "np_castings_view";
-/** Where the list was scrolled to when you last left it in this tab, and in which view. */
+/**
+ * Where the list was scrolled to in this tab: for each list entry in its history (Back,
+ * Forward or a reload onto it), and the last place it was left, with its view (a new visit
+ * in that same view).
+ */
 const SCROLL_KEY = "np_castings_scroll";
 
-function readScroll(view: string): number {
+type Scrolls = { last?: { view: string; y: number }; entries?: Record<string, number> };
+
+function readScrolls(): Scrolls {
   try {
     const saved = JSON.parse(readStored<string>("session", SCROLL_KEY, null, "null"));
-    return saved && saved.view === view && typeof saved.y === "number" ? saved.y : 0;
+    if (!saved || typeof saved !== "object") return {};
+    // The earlier shape: one place for the whole tab.
+    if (typeof saved.y === "number") return { last: { view: String(saved.view ?? ""), y: saved.y } };
+    return saved;
   } catch {
-    return 0;
+    return {};
   }
+}
+
+/** Where to put the list: where this entry was left, or for a new visit where the list was last left in this view. */
+function readScroll(view: string, entry: string | null): number {
+  const saved = readScrolls();
+  const own = entry ? saved.entries?.[entry] : undefined;
+  if (typeof own === "number") return own;
+  return saved.last && saved.last.view === view && typeof saved.last.y === "number" ? saved.last.y : 0;
+}
+
+function writeScroll(view: string, entry: string | null, y: number) {
+  const saved = readScrolls();
+  saved.last = { view, y };
+  if (entry) {
+    const entries = { ...saved.entries };
+    delete entries[entry];
+    entries[entry] = y;
+    // The most recent 30 are plenty.
+    const keys = Object.keys(entries);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 30))) delete entries[k];
+    saved.entries = entries;
+  }
+  writeStored("session", SCROLL_KEY, JSON.stringify(saved));
 }
 const SORTS: SortKey[] = ["newest", "oldest", "title", "submissions"];
 const SORT_LABELS: Record<SortKey, string> = {
@@ -125,11 +157,23 @@ function viewQuery(v: View) {
 }
 
 /**
- * Put on a list entry's own history state once its address holds its view. A clean /admin
- * there (Back, Forward or a reload onto it) then means the view it was left on, all castings
- * newest first, not the last view used in this tab.
+ * Put on a list entry's own history state once its address holds its view: an id for the
+ * entry. A clean /admin there (Back, Forward or a reload onto it) then means the view it was
+ * left on, all castings newest first, not the last view used in this tab. Its scroll is kept
+ * under the id.
  */
 const VIEW_MARK = "npCastingsView";
+
+/** This list entry's id, once it has one. */
+function entryMark(): string | null {
+  if (typeof window === "undefined") return null;
+  const mark = window.history.state?.[VIEW_MARK];
+  return typeof mark === "string" ? mark : null;
+}
+
+function newMark() {
+  return `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 /**
  * The view to open with: the address's (?show=open&sort=title&q=swim, so Back, a reload
@@ -349,7 +393,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     if (!listShown) return;
     if (!restoredScroll.current) {
       restoredScroll.current = true;
-      const y = readScroll(viewQuery(view.current));
+      const y = readScroll(viewQuery(view.current), entryMark());
       if (y > 0) {
         window.scrollTo(0, y);
         // A page Next has just opened gets scrolled to the top after this: put it back again.
@@ -358,15 +402,17 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
         });
       }
     }
-    let at: number | null = null;
+    let at: { y: number; view: string; entry: string | null } | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const save = () => {
       clearTimeout(timer);
-      if (at !== null) writeStored("session", SCROLL_KEY, JSON.stringify({ view: viewQuery(view.current), y: at }));
+      if (at) writeScroll(at.view, at.entry, at.y);
+      at = null;
     };
     const onScroll = () => {
       if (window.location.pathname !== "/admin") return;
-      at = Math.round(window.scrollY);
+      // Which entry it is now, while it's still the one showing.
+      at = { y: Math.round(window.scrollY), view: viewQuery(view.current), entry: entryMark() };
       clearTimeout(timer);
       timer = setTimeout(save, 200);
     };
@@ -393,12 +439,13 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       const search = params.toString();
       const url = `/admin${search ? `?${search}` : ""}${window.location.hash}`;
       const here = window.location.pathname + window.location.search + window.location.hash;
-      if (url === here && window.history.state?.[VIEW_MARK]) return;
+      const had = entryMark();
+      if (url === here && had) return;
       try {
         // The entry's own state, whole: an open dialog's mark stays (so closing it keeps this
         // address), and Next's router isn't told. Telling it would cancel a page change already
         // under way (a casting clicked just as the address catches up after typing).
-        window.history.replaceState({ ...window.history.state, [VIEW_MARK]: true }, "", url);
+        window.history.replaceState({ ...window.history.state, [VIEW_MARK]: had ?? newMark() }, "", url);
       } catch {
         /* Safari refuses a burst of history calls; the next change catches up. */
       }
