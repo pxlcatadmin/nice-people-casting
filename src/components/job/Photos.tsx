@@ -46,6 +46,9 @@ export function PhotoViewer({
   onTouchEnd,
   paused = false,
   onShown,
+  onPrevPerson,
+  onNextPerson,
+  announce = false,
 }: {
   name: string;
   photos: string[];
@@ -58,6 +61,11 @@ export function PhotoViewer({
   paused?: boolean;
   /** A photo is on screen (loaded and painted). */
   onShown?: (src: string) => void;
+  /** Past the first or last photo: the person before or after (none at the ends of the list). */
+  onPrevPerson?: () => void;
+  onNextPerson?: () => void;
+  /** Just moved here from the last photo of the person before (or the first of the one after): the counter says who. */
+  announce?: boolean;
 }) {
   const want: string | undefined = photos[index];
   // The last photo that finished loading here. Until the one you want can paint
@@ -121,6 +129,8 @@ export function PhotoViewer({
 
   const arrow =
     "absolute top-1/2 -translate-y-1/2 flex size-10 items-center justify-center rounded-full bg-black/40 text-white transition-opacity hover:bg-black/60 disabled:pointer-events-none disabled:opacity-0";
+  const personArrow =
+    "absolute top-1/2 -translate-y-1/2 flex h-10 items-center gap-1 rounded-full bg-black/40 text-sm font-medium whitespace-nowrap text-white hover:bg-black/60";
   return (
     <div
       data-viewer=""
@@ -149,11 +159,26 @@ export function PhotoViewer({
           }`}
         />
       )}
-      {photos.length > 1 && (
-        <>
+      {/* Past the first or last photo, the arrow moves to the person before or after. */}
+      {index === 0 && onPrevPerson ? (
+        <button type="button" onClick={onPrevPerson} className={`${personArrow} left-3 pl-2 pr-3`}>
+          <Chevron dir="left" className="size-4" />
+          Previous person
+        </button>
+      ) : (
+        photos.length > 1 && (
           <button type="button" onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="Previous photo" className={`${arrow} left-3`}>
             <Chevron dir="left" />
           </button>
+        )
+      )}
+      {index === photos.length - 1 && onNextPerson ? (
+        <button type="button" onClick={onNextPerson} className={`${personArrow} right-3 pl-3 pr-2`}>
+          Next person
+          <Chevron dir="right" className="size-4" />
+        </button>
+      ) : (
+        photos.length > 1 && (
           <button
             type="button"
             onClick={() => onIndex(index + 1)}
@@ -163,11 +188,14 @@ export function PhotoViewer({
           >
             <Chevron dir="right" />
           </button>
-        </>
+        )
       )}
-      <span className="absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-xs tabular-nums text-white">
+      <span className="absolute bottom-3 left-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 rounded-full bg-black/55 px-2 py-0.5 text-xs tabular-nums text-white">
         {pending && slow && <Spinner label="Loading photo" />}
-        {index + 1} / {photos.length}
+        {announce && <span className="truncate font-medium">{name} ·</span>}
+        <span className="shrink-0">
+          {index + 1} / {photos.length}
+        </span>
       </span>
       <a
         href={want}

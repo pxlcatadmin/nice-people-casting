@@ -1271,16 +1271,35 @@ function JobReview() {
     if (!touchStart.current) return;
     const dx = e.changedTouches[0].clientX - touchStart.current.x;
     const dy = e.changedTouches[0].clientY - touchStart.current.y;
-    // Only swipe if horizontal movement > vertical and > 50px
+    // Only swipe if horizontal movement > vertical and > 50px. Past the last
+    // photo it's the next person; before the first, the person before.
     if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) {
-      if (dx < 0 && currentPhoto < currentPhotos.length - 1) {
-        setCurrentPhoto((p) => p + 1);
-      } else if (dx > 0 && currentPhoto > 0) {
-        setCurrentPhoto((p) => p - 1);
+      if (dx < 0) {
+        if (currentPhoto < currentPhotos.length - 1) setCurrentPhoto((p) => p + 1);
+        else crossTo(currentIndex + 1, "first");
+      } else if (dx > 0) {
+        if (currentPhoto > 0) setCurrentPhoto((p) => p - 1);
+        else crossTo(currentIndex - 1, "last");
       }
     }
     touchStart.current = null;
   };
+  // Moved to another person from the photos (swipe or the arrow at the end),
+  // onto their first photo going forward or their last going back, like one
+  // long row of photos. Their name shows in the photo counter for a moment.
+  const [crossedTo, setCrossedTo] = useState<string | null>(null);
+  const crossTo = (index: number, edge: "first" | "last") => {
+    const person = filtered[index];
+    if (!person) return;
+    goToIndex(index);
+    setPhotoCursor({ id: person.id, index: edge === "first" ? 0 : Math.max(0, shownPhotos(person).length - 1) });
+    setCrossedTo(person.id);
+  };
+  useEffect(() => {
+    if (!crossedTo) return;
+    const timer = window.setTimeout(() => setCrossedTo(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [crossedTo]);
 
   // Exports what you're looking at (filters, search and sort), or just the ticked people.
   const exportCSV = (people: Submission[] = filtered, { selection = false } = {}) => {
@@ -1677,6 +1696,9 @@ function JobReview() {
                         onTouchEnd={handleTouchEnd}
                         paused={skimming}
                         onShown={setMainShown}
+                        onPrevPerson={currentIndex > 0 ? () => crossTo(currentIndex - 1, "last") : undefined}
+                        onNextPerson={currentIndex < filtered.length - 1 ? () => crossTo(currentIndex + 1, "first") : undefined}
+                        announce={crossedTo === current.id}
                       />
                     )}
                     <PhotoStrip
