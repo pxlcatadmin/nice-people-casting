@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { AdminLink } from "@/components/AdminNav";
 import { AdminHeader } from "@/components/ui/AdminHeader";
@@ -61,6 +61,46 @@ import { onClientLink } from "@/lib/shortlist-visibility";
 type ViewMode = "slideshow" | "grid" | "table";
 const VIEWS: ViewMode[] = ["slideshow", "grid", "table"];
 const parseView = (v: string | null): ViewMode => (VIEWS.includes(v as ViewMode) ? (v as ViewMode) : "slideshow");
+/** In a history entry's state: the view this page was on when the entry was added. */
+const FROM_KEY = "npJobFrom";
+
+/**
+ * Remembered per casting for this tab (sessionStorage). url / bar / at: the address
+ * waiting to be written, what the address bar showed then, and when. A reload
+ * straight after moving to someone (before the address caught up) opens them, not
+ * the person before.
+ */
+type Memory = { url?: string; bar?: string; at?: number };
+const memoryKey = (jobId: string) => `np_job_${jobId}`;
+function readMemory(jobId: string): Memory {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(memoryKey(jobId)) || "{}");
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+function writeMemory(jobId: string, patch: Memory) {
+  try {
+    window.sessionStorage.setItem(memoryKey(jobId), JSON.stringify({ ...readMemory(jobId), ...patch }));
+  } catch {
+    /* private mode: nothing to remember */
+  }
+}
+/** How this page got here: "reload", "back_forward" or "navigate" when the tab loaded it, "app" when the site moved to it. */
+let documentArrival: string | null = null;
+function arrival() {
+  if (documentArrival !== null) return "app";
+  const entry = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  let loadedHere = false;
+  try {
+    loadedHere = !!entry && new URL(entry.name).pathname === window.location.pathname;
+  } catch {
+    /* no entry */
+  }
+  documentArrival = loadedHere ? entry!.type : "app";
+  return documentArrival;
+}
 
 // The job review page (/admin/<id>). page.tsx renders it once it has made sure
 // the casting exists. useSearchParams needs a Suspense boundary above it.
@@ -408,11 +448,33 @@ function JobReview() {
 
   // ---- Address bar ----------------------------------------------------------
   // Switching view adds a history entry (Back returns to the grid you came
-  // from); everything else just updates the current one.
-  const pushNextUrl = useRef(false);
+  // from); everything else just updates the current one, once you've stopped
+  // for a moment. Safari refuses more than 100 address changes in 10 seconds
+  // (and Next adds one of its own to each), so writing on every person while
+  // skimming broke the page after about 50 faces. A change still waiting is
+  // written before a new entry, before a link is followed and when the tab is
+  // hidden or closed; Back drops it, so it never lands on the entry you went to.
+  const pushNextUrl = useRef<ViewMode | null>(null);
+  const pendingUrl = useRef<string | null>(null);
+  const urlTimer = useRef<number | undefined>(undefined);
+  const flushUrl = useCallback(() => {
+    window.clearTimeout(urlTimer.current);
+    urlTimer.current = undefined;
+    const url = pendingUrl.current;
+    pendingUrl.current = null;
+    if (!url || url === window.location.pathname + window.location.search) return;
+    // Keeps an open dialog's history entry marked, so closing it still steps
+    // back off it, and keeps which view this entry was opened from.
+    const from = window.history.state?.[FROM_KEY];
+    try {
+      window.history.replaceState({ ...overlayEntryState(), ...(from ? { [FROM_KEY]: from } : {}) }, "", url);
+    } catch {
+      /* Safari's limit: the address just keeps the last person it had */
+    }
+  }, []);
   const changeView = (mode: ViewMode) => {
     if (mode === viewMode) return;
-    pushNextUrl.current = true;
+    pushNextUrl.current = viewMode;
     setViewMode(mode);
     if (mode === "slideshow") {
       setSelected(new Set());
@@ -444,16 +506,75 @@ function JobReview() {
     if (sortValue) params.set("sort", sortValue);
     const search = params.toString();
     const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
-    const push = pushNextUrl.current;
-    pushNextUrl.current = false;
-    if (url === window.location.pathname + window.location.search) return;
-    if (push) window.history.pushState(null, "", url);
-    // Keeps an open dialog's history entry marked, so closing it still steps back off it.
-    else window.history.replaceState(overlayEntryState(), "", url);
-  }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort]);
+    const from = pushNextUrl.current;
+    pushNextUrl.current = null;
+    if (from) {
+      // The entry you're leaving keeps the person you were on.
+      flushUrl();
+      if (url === window.location.pathname + window.location.search) return;
+      try {
+        window.history.pushState({ [FROM_KEY]: from }, "", url);
+      } catch {
+        /* Safari's limit: the view still changes, without its own Back step */
+      }
+      return;
+    }
+    const bar = window.location.pathname + window.location.search;
+    if (url === (pendingUrl.current ?? bar)) return;
+    pendingUrl.current = url;
+    window.clearTimeout(urlTimer.current);
+    urlTimer.current = window.setTimeout(flushUrl, 400);
+    writeMemory(jobId, { url, bar, at: Date.now() });
+  }, [loadState, viewMode, currentId, filterStatus, filterRole, query, sort, flushUrl, jobId]);
+  // A reload straight after a move, before the address caught up: open where you were.
+  const arrived = useRef(false);
+  useLayoutEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    const how = arrival();
+    const memory = readMemory(jobId);
+    const bar = window.location.pathname + window.location.search;
+    if (how !== "reload" || !memory.url || memory.bar !== bar || memory.url === bar) return;
+    if (Date.now() - (memory.at ?? 0) > 2000) return;
+    writeMemory(jobId, { url: undefined, bar: undefined, at: undefined });
+    const p = new URL(memory.url, window.location.origin).searchParams;
+    setViewMode(parseView(p.get("view")));
+    setFilterStatus(p.get("status") || "all");
+    setFilterRole(p.get("role") || "all");
+    setQuery(p.get("q") || "");
+    setSort(parseSort(p.get("sort")));
+    setCursor({ id: p.get("p"), index: 0 });
+  }, [jobId]);
+  useEffect(() => {
+    const path = window.location.pathname;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushUrl();
+    };
+    // Capture: before a link's own click handler moves to another page.
+    const onClick = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest("a[href]")) flushUrl();
+    };
+    window.addEventListener("pagehide", flushUrl);
+    document.addEventListener("visibilitychange", onHide);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("pagehide", flushUrl);
+      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("click", onClick, true);
+      // Still on this page (a hot reload, not a move to another page): write it.
+      if (window.location.pathname === path) flushUrl();
+      else {
+        window.clearTimeout(urlTimer.current);
+        pendingUrl.current = null;
+      }
+    };
+  }, [flushUrl]);
   // Back and Forward between this page's own entries.
   useEffect(() => {
     const onPop = () => {
+      // A change still waiting belonged to the entry you just left.
+      window.clearTimeout(urlTimer.current);
+      pendingUrl.current = null;
       const p = new URLSearchParams(window.location.search);
       const view = parseView(p.get("view"));
       setViewMode(view);
