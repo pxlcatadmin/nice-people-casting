@@ -278,7 +278,8 @@ export function useBoardView(ready: boolean) {
       }
       // The entries below show exactly this (someone was just closed): step back onto the
       // lowest of them, like a dialog's X, so Back then goes straight to something else.
-      const list = runOf(cur);
+      // Not from a dialog's entry (an editor with unsaved details): the step would close it.
+      const list = overlayEntryState() === null ? runOf(cur) : null;
       if (cur && list) {
         const to = lowestShowing(list, cur.pos, next, closedAt.current);
         if (to < cur.pos) {
@@ -404,7 +405,7 @@ export function useBoardView(ready: boolean) {
         window.clearTimeout(stepping.current);
         stepping.current = null;
         // More people closed while it was on its way: on down past the entries that only opened them.
-        const list = landed ? runOf(landed) : null;
+        const list = landed && overlayEntryState() === null ? runOf(landed) : null;
         const to = landed && list ? lowestShowing(list, landed.pos, viewRef.current, closedAt.current) : null;
         if (landed && to !== null && to < landed.pos) {
           stepQuietly(to - landed.pos);
