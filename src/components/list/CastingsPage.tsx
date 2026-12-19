@@ -344,13 +344,10 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
   function setStatus(job: Job, status: "open" | "closed") {
     const back = job.status === "closed" ? "closed" : "open";
     if (status === back) return;
-    const isReg = job.type === "registration";
     changeJob(
       job,
       { status },
-      status === "closed"
-        ? `Closed “${job.title}”. ${isReg ? "It can't be signed now." : "It's not taking applications."}`
-        : `Opened “${job.title}”. ${isReg ? "It can be signed now." : "It's taking applications."}`,
+      status === "closed" ? `Closed “${job.title}”.` : `Opened “${job.title}”.`,
       () => changeJob({ ...job, status }, { status: back }, back === "open" ? `Reopened “${job.title}”.` : `Closed “${job.title}” again.`),
     );
   }
@@ -361,7 +358,7 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
     changeJob(
       job,
       { visibility },
-      visibility === "private" ? `“${job.title}” is private. It's off the public castings page.` : `“${job.title}” is public. It's on the castings page.`,
+      visibility === "private" ? `“${job.title}” is private.` : `“${job.title}” is public.`,
       () => changeJob({ ...job, visibility }, { visibility: back }, `“${job.title}” is ${back} again.`),
     );
   }
