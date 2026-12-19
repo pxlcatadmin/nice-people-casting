@@ -625,6 +625,18 @@ export default function WebsitePage() {
     const d = el.getBoundingClientRect().top - hold.top;
     if (Math.abs(d) >= 1) window.scrollBy(0, d);
   });
+  /** Up and down on a name go to the person above or below, kept clear of the bars at the top. */
+  const stepPerson = (from: HTMLElement, key: string) => {
+    const names = [...document.querySelectorAll<HTMLElement>('#board-panel [aria-controls^="panel-"]')];
+    const i = names.indexOf(from);
+    const to = names[key === "Home" ? 0 : key === "End" ? names.length - 1 : i + (key === "ArrowUp" ? -1 : 1)];
+    if (i < 0 || !to || to === from) return;
+    to.focus({ preventScroll: true });
+    const box = (to.closest<HTMLElement>("[data-model] > div") ?? to).getBoundingClientRect();
+    const top = coveredTop();
+    if (box.top < top - 1) window.scrollBy(0, box.top - top - 8);
+    else if (box.bottom > window.innerHeight - 8) window.scrollBy(0, box.bottom - window.innerHeight + 8);
+  };
   /** The person you were on: the row you're in, else someone open on screen. */
   const personInView = () => {
     const inRow = document.activeElement?.closest<HTMLElement>("[data-model]");
@@ -2479,10 +2491,18 @@ export default function WebsitePage() {
                         aria-controls={`panel-${slug}`}
                         onClick={() => toggleOpen(slug)}
                         onKeyDown={(e) => {
+                          const upDown = e.key === "ArrowUp" || e.key === "ArrowDown";
                           // Alt (Option) + up/down moves them on the board, like the arrows
-                          if (!reorderable || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+                          if (e.altKey) {
+                            if (!reorderable || !upDown) return;
+                            e.preventDefault();
+                            move(slug, e.key === "ArrowUp" ? -1 : 1);
+                            return;
+                          }
+                          // on their own, up/down (and Home/End) go from person to person
+                          if (e.ctrlKey || e.metaKey || e.shiftKey || (!upDown && e.key !== "Home" && e.key !== "End")) return;
                           e.preventDefault();
-                          move(slug, e.key === "ArrowUp" ? -1 : 1);
+                          stepPerson(e.currentTarget, e.key);
                         }}
                         className="min-w-0 truncate rounded-md text-left text-sm text-nice-black"
                       >
@@ -2852,7 +2872,8 @@ export default function WebsitePage() {
 
         {shown.length > 0 && (
           <p className="mt-6 text-[12px] text-neutral-500 pointer-coarse:hidden">
-            <kbd className="font-sans">/</kbd> find · <kbd className="font-sans">S</kbd> spoke today ·{" "}
+            <kbd className="font-sans">/</kbd> find · <kbd className="font-sans">↑↓</kbd> next person ·{" "}
+            <kbd className="font-sans">S</kbd> spoke today ·{" "}
             <kbd className="font-sans">T</kbd> test shoot today
             {reorderable && <> · <kbd className="font-sans">Alt ↑↓</kbd> move</>} · <kbd className="font-sans">Esc</kbd> close all
           </p>
