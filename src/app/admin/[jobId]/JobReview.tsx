@@ -1494,9 +1494,7 @@ function JobReview() {
 
             {/* Filters and view */}
             <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap">
-              {/* Phones reviewing in the slideshow don't need the search taking a row;
-                  it's there in Grid and Table, or whenever a search is active. */}
-              {!isDesktop && searchField(`w-full sm:w-56 ${viewMode === "slideshow" && !query ? "max-sm:hidden" : ""}`)}
+              {!isDesktop && searchField("w-full sm:w-56")}
               <select
                 aria-label="Filter by status"
                 value={filterStatus}
