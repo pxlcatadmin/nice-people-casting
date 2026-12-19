@@ -1496,6 +1496,21 @@ export default function WebsitePage() {
     enqueue([entry]);
   };
 
+  /**
+   * A faded tile's button is about to go (Retry, Discard): carry on from the same button on
+   * the next photo that didn't upload, or the one before, else the + tile, not the top of the page.
+   */
+  const focusPast = (button: HTMLElement, label: "Try" | "Discard") => {
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== button) return;
+    const box = button.closest("[data-pending]")?.parentElement;
+    if (!box) return;
+    const same = [...box.querySelectorAll<HTMLElement>(`[data-pending] button[aria-label^="${label} "]`)];
+    const i = same.indexOf(button);
+    const to = same[i + 1] ?? same[i - 1] ?? box.querySelector<HTMLElement>('input[type="file"]');
+    to?.focus({ preventScroll: true });
+  };
+
   /** Give up on a failed tile. */
   const discardPending = (id: string) => {
     const gone = pendingPhotos.find((x) => x.id === id);
@@ -2797,7 +2812,7 @@ export default function WebsitePage() {
                         // once the real photo is showing, its faded tile steps aside
                         .filter((up) => up.slug === slug && !(up.savedAs && m.photos.includes(up.savedAs) && urls[`models/${slug}/${up.savedAs}`]))
                         .map((up) => (
-                          <div key={up.id} className="relative">
+                          <div key={up.id} className="relative" data-pending>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                               src={up.preview}
@@ -2810,7 +2825,10 @@ export default function WebsitePage() {
                               {up.failed ? (
                                 <button
                                   type="button"
-                                  onClick={() => retryPending(up.id)}
+                                  onClick={(e) => {
+                                    focusPast(e.currentTarget, "Try");
+                                    retryPending(up.id);
+                                  }}
                                   title={`${up.file.name} did not upload`}
                                   aria-label={`Try ${up.file.name} again`}
                                   className="btn btn-secondary btn-sm px-2.5 text-red-600"
@@ -2824,7 +2842,10 @@ export default function WebsitePage() {
                             {up.failed && (
                               <button
                                 type="button"
-                                onClick={() => discardPending(up.id)}
+                                onClick={(e) => {
+                                  focusPast(e.currentTarget, "Discard");
+                                  discardPending(up.id);
+                                }}
                                 aria-label={`Discard ${up.file.name}`}
                                 title="Discard this photo"
                                 className="absolute -top-2 -right-2 grid size-6 place-items-center rounded-full border border-neutral-200 bg-white text-neutral-500 hover:border-neutral-400 hover:text-nice-black before:absolute before:-inset-2"
