@@ -88,3 +88,86 @@ export function resolveBackLink(slug: string, visibility: string | undefined): B
   }
   return found;
 }
+
+/*
+ * Going back to the board, rather than opening it again.
+ *
+ * When the board is the page right behind this one, "Back to castings" (and the logo,
+ * and "See other castings" after applying) step back to it like the browser's Back:
+ * the same board, at the same scroll, with no extra page in the history. Otherwise
+ * they open it as a new page, as before.
+ *
+ * The Navigation API (Chrome, Edge, Safari 26.2+) says what's behind. Without it, the
+ * board notes which casting was tapped (noteBoardExit) and the casting marks its own
+ * history entry when it opens from that tap (markArrival). The mark stays with the
+ * entry, so it still holds after a reload, Back and Forward.
+ */
+
+const EXIT_KEY = "np_board_exit";
+/** On the casting's history entry (and the form's own step entry above it): the board right behind it. */
+export const FROM_BOARD = "npFromBoard";
+
+type NavEntry = { url: string | null; index: number };
+type NavLike = { currentEntry: NavEntry | null; entries(): NavEntry[] };
+
+function navigationApi(): NavLike | null {
+  const nav = (window as unknown as { navigation?: NavLike }).navigation;
+  return nav && typeof nav.entries === "function" && nav.currentEntry ? nav : null;
+}
+
+/** The board, when a casting card is tapped. */
+export function noteBoardExit(from: string, to: string) {
+  try {
+    sessionStorage.setItem(EXIT_KEY, JSON.stringify({ from, to, at: Date.now() }));
+  } catch {
+    // Private browsing can throw. The link then just opens the board.
+  }
+}
+
+/** The casting, when it opens: marks its entry if it was opened by a tap on the board. */
+export function markArrival() {
+  if (typeof window === "undefined" || navigationApi()) return;
+  try {
+    const raw = sessionStorage.getItem(EXIT_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(EXIT_KEY);
+    const exit = JSON.parse(raw) as { from?: unknown; to?: unknown; at?: unknown };
+    if (
+      typeof exit.from !== "string" ||
+      exit.to !== window.location.pathname ||
+      typeof exit.at !== "number" ||
+      Date.now() - exit.at > 15000 ||
+      window.history.state?.[FROM_BOARD]
+    ) {
+      return;
+    }
+    window.history.replaceState({ ...window.history.state, [FROM_BOARD]: exit.from }, "");
+  } catch {
+    // Without the mark the link opens the board as a new page.
+  }
+}
+
+/**
+ * How many steps back the board at `href` is, skipping the form's own entries (its
+ * steps and open dialogs share this address). 0 when it isn't right behind this page.
+ */
+export function stepsBackTo(href: string): number {
+  if (typeof window === "undefined" || !href.startsWith("/")) return 0;
+  const nav = navigationApi();
+  if (nav) {
+    const list = nav.entries();
+    const here = nav.currentEntry!.index;
+    let i = here - 1;
+    while (i >= 0 && sameAddress(list[i]?.url)) i--;
+    const url = i >= 0 && list[i]?.url ? safeUrl(list[i].url!) : null;
+    return url && url.origin === location.origin && url.pathname === href ? here - i : 0;
+  }
+  const state = window.history.state;
+  if (state?.[FROM_BOARD] !== href) return 0;
+  return state.npFormStep ? 2 : 1;
+}
+
+function sameAddress(url: string | null | undefined) {
+  const u = url ? safeUrl(url) : null;
+  return !!u && u.origin === location.origin && u.pathname === location.pathname;
+}

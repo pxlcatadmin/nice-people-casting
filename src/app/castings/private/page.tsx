@@ -1,4 +1,5 @@
 import BoardVisitMarker from "@/components/BoardVisitMarker";
+import { BoardExitMark } from "@/components/form/BoardExitMark";
 import {
   CastingCards,
   CastingsPage,
@@ -35,6 +36,7 @@ export default async function PrivateCastingsPage() {
   return (
     <>
       <BoardVisitMarker path="/castings/private" />
+      <BoardExitMark path="/castings/private" />
       <CastingsPage
         heading="Private castings"
         summary={

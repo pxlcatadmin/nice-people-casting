@@ -15,7 +15,7 @@ import { usePageTitle } from "@/components/ui/usePageTitle";
 import { Spinner } from "@/components/ui/Spinner";
 import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import { FormHeader } from "@/components/form/FormHeader";
-import { resolveBackLink, type BackLink } from "@/components/form/backLink";
+import { FROM_BOARD, markArrival, resolveBackLink, stepsBackTo, type BackLink } from "@/components/form/backLink";
 import { Input, TextArea, ChoiceGroup, Checkbox } from "@/components/form/Field";
 import { PhotoPicker, previewFor } from "@/components/form/PhotoPicker";
 import { ReadingBox } from "@/components/form/ReadingBox";
@@ -137,6 +137,15 @@ type ProfileSession = {
 const PROFILE_SESSION_KEY = "np_profile_session";
 // Most digitals kept on a saved profile.
 const PROFILE_DIGI_MAX = 30;
+
+/**
+ * The form's own extra history entry (see "Browser Back" below). It carries the
+ * marks of the entry under it, so they still hold while it's on top.
+ */
+function formStepState() {
+  const mark = window.history.state?.[FROM_BOARD];
+  return mark ? { npFormStep: true, [FROM_BOARD]: mark } : { npFormStep: true };
+}
 
 function forgetProfileSession() {
   try {
@@ -473,6 +482,12 @@ export default function SubmissionForm() {
     dropStaleProfileHandoff();
     fetchJob(String(slug)).then(applyJobResult);
   }, [slug, applyJobResult]);
+
+  // Opened by a tap on the board: note it on this page's history entry, so the
+  // ways back to the board can step back to it (browsers without the Navigation API).
+  useEffect(() => {
+    markArrival();
+  }, []);
 
   const retryJob = () => {
     setJobError("");
@@ -1008,9 +1023,21 @@ export default function SubmissionForm() {
   // While sending, or with photos added that a reload would lose, ask before
   // the tab is closed or reloaded.
   const photosAdded = digiFiles.length + portfolioFiles.length > 0;
+  // Set once the person has chosen to leave (or there was nothing to lose), so
+  // nothing on the way out asks again or steps the form back.
+  const leavingRef = useRef(false);
+  useEffect(() => {
+    // Back to this page from the browser's memory: it's open again.
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) leavingRef.current = false;
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
   useEffect(() => {
     if (submitted || (!submitting && !photosAdded)) return;
     const warn = (e: BeforeUnloadEvent) => {
+      if (leavingRef.current) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -1029,28 +1056,53 @@ export default function SubmissionForm() {
   // "Sign in with Google" are the words the welcome email tells people to look for.
   const googleLabel = `${isRegistration ? "Been here before?" : "Applied before?"} Sign in with Google`;
 
-  // Same for the logo and back links inside the page.
-  const guardLeave = async (e: React.MouseEvent<HTMLAnchorElement>) => {
-    if (submitted || (!submitting && !photosAdded)) return;
-    e.preventDefault();
-    const href = e.currentTarget.getAttribute("href") || "/castings";
-    const ok = await confirm(
-      submitting
-        ? {
-            title: "Leave before it's sent?",
-            body: `Your ${isRegistration ? "registration" : "application"} is still sending. If you leave now it may not reach us.`,
-            confirmLabel: "Leave",
-            danger: true,
-          }
-        : {
-            title: "Leave this page?",
-            body: "Your answers are saved on this device, but you'll need to add your photos again.",
-            confirmLabel: "Leave",
-          }
-    );
-    if (!ok) return;
+  /**
+   * Goes to `href`: a step back when it's the board right behind this page (the same
+   * board, at the same scroll), else as a new page.
+   */
+  const leaveTo = (href: string) => {
+    leavingRef.current = true;
+    const steps = stepsBackTo(href);
+    if (steps) {
+      const from = window.location.href;
+      window.history.go(-steps);
+      // Should the browser not move (an out-of-date mark), open it instead.
+      window.setTimeout(() => {
+        if (window.location.href === from) router.push(href);
+      }, 600);
+      return;
+    }
     if (href.startsWith("/")) router.push(href);
     else window.location.assign(href);
+  };
+
+  // Same for the logo and back links inside the page: ask first if leaving now would
+  // lose something, and go back to the board rather than open it again.
+  const guardLeave = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    // A new tab loses nothing here.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const href = e.currentTarget.getAttribute("href") || "/castings";
+    const ask = !submitted && (submitting || photosAdded);
+    if (!ask && !stepsBackTo(href)) return;
+    e.preventDefault();
+    if (ask) {
+      const ok = await confirm(
+        submitting
+          ? {
+              title: "Leave before it's sent?",
+              body: `Your ${isRegistration ? "registration" : "application"} is still sending. If you leave now it may not reach us.`,
+              confirmLabel: "Leave",
+              danger: true,
+            }
+          : {
+              title: "Leave this page?",
+              body: "Your answers are saved on this device, but you'll need to add your photos again.",
+              confirmLabel: "Leave",
+            }
+      );
+      if (!ok) return;
+    }
+    leaveTo(href);
   };
 
   // ---------- Moving between steps ----------
@@ -1133,13 +1185,14 @@ export default function SubmissionForm() {
     if (step > 1 && !historyGuardRef.current) {
       // After a reload (or Forward) we're already on the entry added last time:
       // use that one, or Back would need an extra press that does nothing.
-      if (!window.history.state?.npFormStep) window.history.pushState({ npFormStep: true }, "");
+      if (!window.history.state?.npFormStep) window.history.pushState(formStepState(), "");
       historyGuardRef.current = true;
     }
   }, [step, formIsOpen]);
 
   useEffect(() => {
     const onPopState = () => {
+      if (leavingRef.current) return;
       if (ignorePopRef.current) {
         ignorePopRef.current = false;
         return;
@@ -1150,7 +1203,7 @@ export default function SubmissionForm() {
       if (live.submitted) return;
       if (live.submitting) {
         // Don't leave the step mid-upload: put the entry straight back.
-        window.history.pushState({ npFormStep: true }, "");
+        window.history.pushState(formStepState(), "");
         historyGuardRef.current = true;
         return;
       }
@@ -1426,7 +1479,17 @@ export default function SubmissionForm() {
           </>
         }
         logoHref={moreHref}
-        primary={{ label: "See other castings", href: moreHref }}
+        primary={{
+          label: "See other castings",
+          href: moreHref,
+          // Back to the board they came from, at the same place, when it's right behind.
+          onClick: (e?: React.MouseEvent) => {
+            if (!e || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            if (!stepsBackTo(moreHref)) return;
+            e.preventDefault();
+            leaveTo(moreHref);
+          },
+        }}
         secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
       >
         {profileUpdateLine}
