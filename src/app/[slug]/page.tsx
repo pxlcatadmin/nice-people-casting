@@ -1116,7 +1116,11 @@ export default function SubmissionForm() {
   }, [submitting, photosAdded, submitted]);
 
   // Google sign-in fills in details (and saved digitals) from a past application.
+  // When "Register again" opened the form: its button sits where Google's now is, so the
+  // second click of a double click isn't a sign-in.
+  const againOpenedAtRef = useRef(-Infinity);
   const signInWithGoogle = () => {
+    if (performance.now() - againOpenedAtRef.current < 600) return;
     startHandoff({ action: "autofill", slug: String(slug), title: job?.title });
     supabase.auth.signInWithOAuth({
       provider: "google",
@@ -1547,6 +1551,7 @@ export default function SubmissionForm() {
   const openRegisterAgain = () => {
     // Only one entry for it, even from a double click.
     if (!window.history.state?.npRegisterAgain) window.history.pushState({ ...carriedState(), npRegisterAgain: true }, "");
+    againOpenedAtRef.current = performance.now();
     depthRef.current = 0;
     setRegisterAgain(true);
   };
