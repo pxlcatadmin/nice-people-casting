@@ -1927,7 +1927,7 @@ export default function SubmissionForm() {
             {(savedDigiUrls.length > 0 || spareSavedDigis.length > 0) && (
               <div>
                 <p className="text-xs text-neutral-500">
-                  Photos marked Saved come from your profile. Remove any that don&apos;t look like you now.
+                  Remove any saved photos that don&apos;t look like you now.
                 </p>
                 {spareSavedDigis.length > 0 && (
                   <div className="mt-4">
