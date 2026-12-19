@@ -319,9 +319,12 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
 
   /**
    * Open/close or public/private: changes straight away, says so with an Undo,
-   * and puts it back with a message if the save fails.
+   * and puts it back with a message if the save fails. A newer message about the
+   * same setting on the same casting replaces the one showing, so only the latest
+   * Undo is ever offered.
    */
   async function changeJob(job: Job, changes: Partial<Pick<Job, "status" | "visibility">>, message: string, undo?: () => void) {
+    const key = `${Object.keys(changes).join("+")}:${job.id}`;
     const before: Partial<Job> = {};
     for (const k of Object.keys(changes) as (keyof typeof changes)[]) before[k] = job[k];
     updateJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...changes } : j)));
@@ -333,11 +336,11 @@ export function CastingsPage({ signedIn, next }: { signedIn: boolean; next: stri
       });
       if (res.status === 401) return signOut();
       if (!res.ok) throw new Error(`PATCH ${res.status}`);
-      toast(message, undo ? { action: { label: "Undo", onClick: undo } } : undefined);
+      toast(message, { key, ...(undo && { action: { label: "Undo", onClick: undo } }) });
     } catch (err) {
       console.warn("Couldn't update casting:", err);
       updateJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, ...before } : j)));
-      toast(`Couldn't update “${job.title}”. Try again.`, { tone: "error" });
+      toast(`Couldn't update “${job.title}”. Try again.`, { tone: "error", key });
     }
   }
 
