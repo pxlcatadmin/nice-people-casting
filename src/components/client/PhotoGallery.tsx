@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
 import { ChevronLeftIcon, ChevronRightIcon } from "./icons";
 import { PhotoViewer } from "./PhotoViewer";
@@ -8,6 +8,10 @@ import { PhotoViewer } from "./PhotoViewer";
 /**
  * One person's photos: the current one big, thumbnails under it. Swipe, the arrows or Shift + ← → change
  * photo; tapping the photo opens it full screen.
+ *
+ * Past the last photo (a swipe, or the arrow, which then says "Next person")
+ * goes on to the next person, and before the first back to the previous one;
+ * the new face slides in from that side so it's clear the person changed.
  *
  * A new person starts on their first photo. The big photo is the same image
  * from one person to the next, so the face on screen stays until the next one
@@ -18,14 +22,19 @@ export function PhotoGallery({
   photos,
   name,
   initials,
+  onPrevPerson,
+  onNextPerson,
 }: {
   personId: string;
   photos: string[];
   name: string;
   initials: string;
+  onPrevPerson: (() => void) | null;
+  onNextPerson: (() => void) | null;
 }) {
   // Which photo, for whom: another person starts again at their first.
   const [at, setAt] = useState({ personId, index: 0 });
+  if (at.personId !== personId) setAt({ personId, index: 0 });
   const index = at.personId === personId ? at.index : 0;
   const setIndex = (next: number | ((i: number) => number)) =>
     setAt((prev) => {
@@ -47,6 +56,41 @@ export function PhotoGallery({
       const current = prev.personId === id ? prev.index : 0;
       return { personId: id, index: Math.min(n - 1, Math.max(0, current + by)) };
     });
+
+  // Past either end of the photos: on to the next (or previous) person, with
+  // the face sliding in from that side. Not when people are flicked through
+  // quickly, or with reduced motion: then it just swaps.
+  const slide = useRef<{ from: 1 | -1; at: number } | null>(null);
+  const lastSlide = useRef(0);
+  const mainPhoto = useRef<HTMLImageElement>(null);
+  const toPerson = (by: 1 | -1) => {
+    const go = by > 0 ? onNextPerson : onPrevPerson;
+    if (!go) return;
+    slide.current = { from: by, at: performance.now() };
+    go();
+  };
+  useLayoutEffect(() => {
+    const s = slide.current;
+    slide.current = null;
+    const img = mainPhoto.current;
+    if (!s || !img || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const quick = s.at - lastSlide.current < 400;
+    lastSlide.current = s.at;
+    if (quick) return;
+    const run = () =>
+      img.animate(
+        [
+          { transform: `translateX(${s.from * 40}px)`, opacity: 0.3 },
+          { transform: "none", opacity: 1 },
+        ],
+        { duration: 200, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      );
+    // The old face stays until the new one has loaded: slide in the new one
+    // (unless it has been moved on from by then).
+    const src = img.src;
+    if (img.complete) run();
+    else img.addEventListener("load", () => img.src === src && run(), { once: true });
+  }, [personId]);
 
   // Shift + ← → for photos (plain arrows move between people).
   useEffect(() => {
@@ -78,6 +122,11 @@ export function PhotoGallery({
   }
 
   const photo = photos[Math.min(index, count - 1)];
+  const edge = "absolute top-1/2 z-10 grid min-h-11 min-w-11 -translate-y-1/2 place-items-center rounded-full";
+  const round =
+    "grid size-9 place-items-center rounded-full bg-black/30 text-white transition-colors hover:bg-black/50 sm:size-10";
+  const pill =
+    "inline-flex h-9 items-center gap-1 rounded-full bg-black/40 px-3 text-xs font-medium text-white transition-colors hover:bg-black/60 sm:h-10";
 
   return (
     <div>
@@ -95,7 +144,12 @@ export function PhotoGallery({
           if (!t || t.multi || e.touches.length > 0) return;
           const dx = e.changedTouches[0].clientX - t.x;
           const dy = e.changedTouches[0].clientY - t.y;
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1);
+          if (Math.abs(dx) <= 50 || Math.abs(dx) <= Math.abs(dy)) return;
+          if (dx < 0) {
+            if (index < count - 1) step(1);
+            else toPerson(1);
+          } else if (index > 0) step(-1);
+          else toPerson(-1);
         }}
       >
         {/* The same photo, blurred, fills the space around a photo that isn't 3:4. */}
@@ -108,6 +162,7 @@ export function PhotoGallery({
         />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
+          ref={mainPhoto}
           src={photo}
           alt={`${name}, photo ${index + 1} of ${count}`}
           className="relative h-full w-full object-contain"
@@ -121,32 +176,64 @@ export function PhotoGallery({
           className="absolute inset-0 cursor-zoom-in"
         />
 
+        {/* A photo back or on; at either end, the person before or after. */}
+        {index > 0 ? (
+          <button
+            type="button"
+            onClick={() => step(-1)}
+            aria-label="Previous photo"
+            title="Previous photo (Shift + ←)"
+            className={`${edge} left-1 sm:left-2`}
+          >
+            <span className={round}>
+              <ChevronLeftIcon className="size-5" />
+            </span>
+          </button>
+        ) : (
+          onPrevPerson && (
+            <button
+              type="button"
+              onClick={() => toPerson(-1)}
+              title="Previous person (←)"
+              className={`${edge} left-1 sm:left-2`}
+            >
+              <span className={pill}>
+                <ChevronLeftIcon className="-ml-1 size-4" />
+                Previous person
+              </span>
+            </button>
+          )
+        )}
+        {index < count - 1 ? (
+          <button
+            type="button"
+            onClick={() => step(1)}
+            aria-label="Next photo"
+            title="Next photo (Shift + →)"
+            className={`${edge} right-1 sm:right-2`}
+          >
+            <span className={round}>
+              <ChevronRightIcon className="size-5" />
+            </span>
+          </button>
+        ) : (
+          onNextPerson && (
+            <button
+              type="button"
+              onClick={() => toPerson(1)}
+              title="Next person (→)"
+              className={`${edge} right-1 sm:right-2`}
+            >
+              <span className={pill}>
+                Next person
+                <ChevronRightIcon className="-mr-1 size-4" />
+              </span>
+            </button>
+          )
+        )}
+
         {count > 1 && (
           <>
-            <button
-              type="button"
-              onClick={() => step(-1)}
-              disabled={index === 0}
-              aria-label="Previous photo"
-              title="Previous photo (Shift + ←)"
-              className="absolute left-1 top-1/2 z-10 grid size-11 -translate-y-1/2 place-items-center rounded-full disabled:invisible sm:left-2"
-            >
-              <span className="grid size-9 place-items-center rounded-full bg-black/30 text-white transition-colors hover:bg-black/50 sm:size-10">
-                <ChevronLeftIcon className="size-5" />
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => step(1)}
-              disabled={index === count - 1}
-              aria-label="Next photo"
-              title="Next photo (Shift + →)"
-              className="absolute right-1 top-1/2 z-10 grid size-11 -translate-y-1/2 place-items-center rounded-full disabled:invisible sm:right-2"
-            >
-              <span className="grid size-9 place-items-center rounded-full bg-black/30 text-white transition-colors hover:bg-black/50 sm:size-10">
-                <ChevronRightIcon className="size-5" />
-              </span>
-            </button>
             <p
               aria-hidden="true"
               className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/40 px-3 py-1 text-xs tabular-nums text-white"

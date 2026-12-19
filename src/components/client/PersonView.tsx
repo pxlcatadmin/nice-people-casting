@@ -195,6 +195,8 @@ export function PersonView({
               photos={person.photos}
               name={name}
               initials={`${person.first_name[0] ?? ""}${person.last_name[0] ?? ""}`}
+              onPrevPerson={onPrev}
+              onNextPerson={onNext}
             />
           </div>
 
