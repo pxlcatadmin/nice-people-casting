@@ -165,7 +165,18 @@ function landingFor(list: Run, pos: number, dir: number, now: BoardView, closedA
  * given the copy Next already has. Added as this file loads, ahead of Next's own listener.
  */
 let boardTree: unknown = null;
+/**
+ * A Back or Forward is being handled right now. Next takes the board away inside its own
+ * popstate listener, before the board's listener hears it, so without this the board
+ * couldn't tell being left by Back (its later entries are still there, for Forward) from
+ * being left by a link. In Chrome Next's listener even runs before the one below, but the
+ * board is taken away while the event is still the current one.
+ */
+let traversing = false;
+const inTraverse = () => traversing || (window as { event?: Event }).event?.type === "popstate";
 function keepNextTree(e: PopStateEvent) {
+  traversing = true;
+  window.setTimeout(() => (traversing = false), 0);
   const st = e.state as Record<string, unknown> | null;
   if (!boardTree || window.location.pathname !== PATH || !st || typeof st !== "object") return;
   if (!st[KEY] || !st.__NA || !st[NEXT_TREE] || JSON.stringify(st[NEXT_TREE]) === JSON.stringify(boardTree)) return;
@@ -380,7 +391,7 @@ export function useBoardView(ready: boolean) {
       boardTree = null;
       // Left for another page from here (a link): the entries after this one are gone.
       const at = entryRef.current;
-      if (at && !leftByTraverse.current && window.location.pathname !== PATH) remember(at, null, { cut: true });
+      if (at && !leftByTraverse.current && !inTraverse() && window.location.pathname !== PATH) remember(at, null, { cut: true });
     };
   }, []);
 
