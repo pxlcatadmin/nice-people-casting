@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { IconButton } from "@/components/ui/IconButton";
+import { usePrefetchCasting } from "@/components/job/usePrefetchCasting";
 import type { MenuItem, MenuTriggerProps } from "@/components/ui/Menu";
 import { mergeConfig } from "./assetConfig";
 import { ListMenu } from "./ListMenu";
@@ -100,6 +101,8 @@ export function CastingCard({
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
+  // Its applicants start loading when the pointer rests on the card or a finger touches it.
+  const prefetch = usePrefetchCasting(job.id);
   const isReg = job.type === "registration";
   const count = submissionCount(job);
   const config = mergeConfig(job.asset_config);
@@ -163,6 +166,7 @@ export function CastingCard({
       >
         <Link
           href={`/admin/${job.id}`}
+          {...prefetch}
           className="min-w-0 break-words outline-none after:absolute after:inset-0 after:rounded-xl after:content-[''] focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-nice-black"
         >
           {job.title}
