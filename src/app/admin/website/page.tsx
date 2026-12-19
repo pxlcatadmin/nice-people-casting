@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { IconButton } from "@/components/ui/IconButton";
 import { Menu } from "@/components/ui/Menu";
 import { DateMenu } from "@/components/web/DateMenu";
+import { MenuBack } from "@/components/web/MenuBack";
 import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/components/web/icons";
 import { PhotoTile } from "@/components/web/PhotoTile";
 import { useRowDrag } from "@/components/web/useRowDrag";
@@ -1681,9 +1682,12 @@ export default function WebsitePage() {
     <Menu
       label="Hidden signings"
       trigger={(props) => (
-        <button {...props} className="btn btn-ghost btn-sm shrink-0 text-neutral-600">
-          {label} <span className="tabular-nums">{hiddenSignings.length}</span>
-        </button>
+        <>
+          <MenuBack open={props["aria-expanded"]} triggerId={props.id} />
+          <button {...props} className="btn btn-ghost btn-sm shrink-0 text-neutral-600">
+            {label} <span className="tabular-nums">{hiddenSignings.length}</span>
+          </button>
+        </>
       )}
       items={hiddenSignings.map((name) => ({
         label: `Show ${name} again`,

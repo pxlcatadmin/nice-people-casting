@@ -12,6 +12,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/Modal";
+import { useOverlayHistory } from "@/components/ui/overlayHistory";
+import { useEscapeLayer, useOverlay } from "@/components/ui/overlays";
 import { daysAgo, longDate, today } from "./format";
 
 /** The quick options offered when setting a date from the row. */
@@ -26,13 +28,48 @@ const WHEN: { label: string; value: () => string }[] = [
 const GAP = 4;
 const EDGE = 8;
 
+/*
+ * A press outside the open popover only closes it: the button or row under the
+ * pointer isn't pressed as well (the same as the site's menus). The click that
+ * follows the press is stopped before anything sees it. A new press, a scroll
+ * (pointercancel) or letting go without a click forgets about it.
+ */
+function swallowNextClick(pressed: PointerEvent) {
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const onClick = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    unarm();
+  };
+  const onNextPress = (e: PointerEvent) => {
+    if (e !== pressed) unarm();
+  };
+  const onUp = () => {
+    timers.push(setTimeout(unarm, 500));
+  };
+  function unarm() {
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("pointerdown", onNextPress, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", unarm, true);
+    timers.forEach(clearTimeout);
+  }
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("pointerdown", onNextPress, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", unarm, true);
+  timers.push(setTimeout(unarm, 5000));
+}
+
 /**
  * A row's date ("spoke 22d ago", "not shot yet") and the small picker it opens.
  *
  * On a computer it is a popover fixed to the screen, so the row's layout can
  * never clip it. On a phone it is a bottom sheet. Either way focus moves into
- * it, arrow keys move between the options, Escape closes it and focus goes
- * back to the date. A typed date only saves when Set (or Enter) is pressed:
+ * it, arrow keys move between the options, and Escape or Back closes just it
+ * (not the open people under it), with focus back on the date. A press outside
+ * only closes it. A typed date only saves when Set (or Enter) is pressed:
  * saving on every keystroke used to save "05/12" before the month was typed.
  */
 export function DateMenu({
@@ -135,6 +172,10 @@ function DatePopover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const headingId = useId();
+  // Back closes just this, Escape closes just this, and toasts wait behind it, like a menu.
+  useOverlayHistory(true, () => onClose(true));
+  useEscapeLayer(true, () => onClose(true), () => ref.current);
+  useOverlay("menu", true);
 
   // Line up under the date's right edge, flip up near the bottom, stay on screen,
   // then put focus on the first option.
@@ -164,6 +205,7 @@ function DatePopover({
       const t = e.target as Node;
       if (ref.current?.contains(t) || anchor?.contains(t)) return;
       onClose(false);
+      swallowNextClick(e);
     }
     function onScroll(e: Event) {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
@@ -183,12 +225,6 @@ function DatePopover({
   }, [anchor, onClose]);
 
   function onKeyDown(e: ReactKeyboardEvent) {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose(true);
-      return;
-    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     // The date field uses the arrow keys itself.
     if ((e.target as HTMLElement).tagName === "INPUT") return;

@@ -3,6 +3,7 @@
 import type { DragEvent } from "react";
 import { Menu } from "@/components/ui/Menu";
 import { ChevronIcon, CrossIcon, DotsIcon, StarIcon } from "./icons";
+import { MenuBack } from "./MenuBack";
 
 const overlayBtn =
   "grid size-6 place-items-center rounded-md bg-nice-black/75 text-white hover:bg-nice-black focus-visible:outline-offset-1";
@@ -126,13 +127,16 @@ export function PhotoTile({
         <Menu
           label={`Photo ${n} of ${personName}`}
           trigger={(props) => (
-            <button
-              {...props}
-              aria-label={`Actions for photo ${n} of ${personName}`}
-              className="relative grid size-7 place-items-center rounded-md bg-nice-black/70 text-white before:absolute before:-inset-1.5"
-            >
-              <DotsIcon className="size-4" />
-            </button>
+            <>
+              <MenuBack open={props["aria-expanded"]} triggerId={props.id} />
+              <button
+                {...props}
+                aria-label={`Actions for photo ${n} of ${personName}`}
+                className="relative grid size-7 place-items-center rounded-md bg-nice-black/70 text-white before:absolute before:-inset-1.5"
+              >
+                <DotsIcon className="size-4" />
+              </button>
+            </>
           )}
           items={[
             { label: makeFirstLabel, onSelect: onMakeFirst, disabled: first },
