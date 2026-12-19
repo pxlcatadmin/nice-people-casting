@@ -592,7 +592,7 @@ export default function WebsitePage() {
    * clearing), so the page never jumps out from under you. A slug keeps that row (if
    * it's on screen); undefined keeps whichever row is at the top of the screen.
    */
-  const placeHold = useRef<{ slug: string; top: number; at: number } | null>(null);
+  const placeHold = useRef<{ slug: string; top: number; at: number; focus?: boolean } | null>(null);
   const holdPlace = (slug?: string | null) => {
     placeHold.current = null;
     if (slug === null) return;
@@ -616,7 +616,7 @@ export default function WebsitePage() {
     const top = coveredTop();
     const box = rows[i].getBoundingClientRect();
     if (box.bottom <= top || box.top >= window.innerHeight) return;
-    placeHold.current = { slug: next.dataset.model!, top: Math.max(box.top, top), at: performance.now() };
+    placeHold.current = { slug: next.dataset.model!, top: Math.max(box.top, top), at: performance.now(), focus: true };
   };
   useLayoutEffect(() => {
     const hold = placeHold.current;
@@ -627,6 +627,11 @@ export default function WebsitePage() {
     if (!el) return;
     const d = el.getBoundingClientRect().top - hold.top;
     if (Math.abs(d) >= 1) window.scrollBy(0, d);
+    // The button you pressed left with its row: carry on from the person who took its place.
+    const active = document.activeElement;
+    if (hold.focus && (!active || active === document.body)) {
+      el.querySelector<HTMLElement>(`[aria-controls="panel-${CSS.escape(hold.slug)}"]`)?.focus({ preventScroll: true });
+    }
   });
   /** Up and down on a name go to the person above or below, kept clear of the bars at the top. */
   const stepPerson = (from: HTMLElement, key: string) => {
