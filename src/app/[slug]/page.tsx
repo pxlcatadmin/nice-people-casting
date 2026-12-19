@@ -142,6 +142,16 @@ const PROFILE_DIGI_MAX = 30;
  * The form's own extra history entry (see "Browser Back" below). It carries the
  * marks of the entry under it, so they still hold while it's on top.
  */
+/**
+ * Whether the tab has a page before this one (the form's own extra entry, when
+ * it's the current one, doesn't count).
+ */
+function pageBehind(onFormEntry: boolean) {
+  const nav = (window as { navigation?: { currentEntry?: { index: number } | null } }).navigation;
+  const before = nav?.currentEntry ? nav.currentEntry.index : window.history.length - 1;
+  return before > (onFormEntry ? 1 : 0);
+}
+
 function formStepState() {
   const mark = window.history.state?.[FROM_BOARD];
   return mark ? { npFormStep: true, [FROM_BOARD]: mark } : { npFormStep: true };
@@ -1064,6 +1074,11 @@ export default function SubmissionForm() {
    * Goes to `href`: a step back when it's the board right behind this page (the same
    * board, at the same scroll), else as a new page.
    */
+  const LEAVE_WITH_PHOTOS = {
+    title: "Leave this page?",
+    body: "Your answers are saved on this device, but you'll need to add your photos again.",
+    confirmLabel: "Leave",
+  };
   const leaveTo = (href: string) => {
     leavingRef.current = true;
     const steps = stepsBackTo(href);
@@ -1098,11 +1113,7 @@ export default function SubmissionForm() {
               confirmLabel: "Leave",
               danger: true,
             }
-          : {
-              title: "Leave this page?",
-              body: "Your answers are saved on this device, but you'll need to add your photos again.",
-              confirmLabel: "Leave",
-            }
+          : LEAVE_WITH_PHOTOS
       );
       if (!ok) return;
     }
@@ -1180,10 +1191,10 @@ export default function SubmissionForm() {
   // Back pops it, we step back one, and put it back if there's still a step to go back to.
   const historyGuardRef = useRef(false);
   const ignorePopRef = useRef(false);
-  const liveRef = useRef({ step, submitting, submitted, editedStep: 0 });
+  const liveRef = useRef({ step, submitting, submitted, editedStep: 0, photos: false });
   useEffect(() => {
-    liveRef.current = { step, submitting, submitted, editedStep: editing?.step ?? 0 };
-  }, [step, submitting, submitted, editing]);
+    liveRef.current = { step, submitting, submitted, editedStep: editing?.step ?? 0, photos: photosAdded };
+  }, [step, submitting, submitted, editing, photosAdded]);
   // The latest "Back to signing", for the browser's Back.
   const backToSigningRef = useRef<() => boolean>(() => false);
 
@@ -1214,15 +1225,42 @@ export default function SubmissionForm() {
     window.history.back();
   }, []);
 
+  // With photos added, the entry stays on the first step too (when there's a page
+  // to go back to), so the browser's Back asks before leaving and losing them.
+  const keepEntryOnFirstStep = (onFormEntry: boolean) => photosAdded && pageBehind(onFormEntry);
+
   useEffect(() => {
     if (!formIsOpen) return;
-    if (step > 1 && !historyGuardRef.current) {
+    if ((step > 1 || (photosAdded && pageBehind(false))) && !historyGuardRef.current) {
       // After a reload (or Forward) we're already on the entry added last time:
       // use that one, or Back would need an extra press that does nothing.
       if (!window.history.state?.npFormStep) window.history.pushState(formStepState(), "");
       historyGuardRef.current = true;
     }
-  }, [step, formIsOpen]);
+  }, [step, formIsOpen, photosAdded]);
+
+  // Browser Back on the first step with photos added: the same question as the
+  // links on the page. Staying puts the entry back, so the next Back asks again.
+  const askBeforeBackRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    askBeforeBackRef.current = async () => {
+      const ok = await confirm(LEAVE_WITH_PHOTOS);
+      if (!ok) {
+        if (!historyGuardRef.current) {
+          window.history.pushState(formStepState(), "");
+          historyGuardRef.current = true;
+        }
+        return;
+      }
+      leavingRef.current = true;
+      const from = window.location.href;
+      window.history.back();
+      // Nothing behind after all (an old browser counted wrong): go where the link at the top goes.
+      window.setTimeout(() => {
+        if (window.location.href === from) leaveTo(backLink?.href ?? "/castings");
+      }, 600);
+    };
+  });
 
   useEffect(() => {
     const onPopState = () => {
@@ -1251,6 +1289,7 @@ export default function SubmissionForm() {
         return;
       }
       if (live.step > 1) changeStep(live.step - 1);
+      else if (live.photos) void askBeforeBackRef.current();
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -1283,7 +1322,7 @@ export default function SubmissionForm() {
     }
     const prev = step - 1;
     changeStep(prev);
-    if (prev === 1) dropHistoryGuard();
+    if (prev === 1 && !keepEntryOnFirstStep(true)) dropHistoryGuard();
   };
 
   // "Start over" from the welcome-back note: clear what's saved on this device.
