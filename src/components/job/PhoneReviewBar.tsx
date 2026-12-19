@@ -23,8 +23,9 @@ const ONE_TOAST = 52;
 const GAP = 16;
 
 /**
- * Phones only: previous, Shortlist, more, next, always in reach at the
- * bottom of the screen, so reviewing doesn't mean scrolling for every person.
+ * Phones only: back to the grid, previous, Shortlist, more, next, always in
+ * reach at the bottom of the screen, so reviewing doesn't mean scrolling for
+ * every person.
  * Pass the slideshow's photo and self tape column as `media`: its rows marked
  * data-toast-above are kept clear of toasts too.
  */
@@ -36,6 +37,8 @@ export function PhoneReviewBar({
   onPrev,
   onNext,
   onStatus,
+  onBack,
+  backTo,
   media,
 }: {
   status: Status;
@@ -45,6 +48,9 @@ export function PhoneReviewBar({
   onPrev: () => void;
   onNext: () => void;
   onStatus: (status: Status) => void;
+  /** Back to Grid or Table (whichever you came from). */
+  onBack: () => void;
+  backTo: "grid" | "table";
   media?: HTMLElement | null;
 }) {
   const shortlisted = status === "shortlisted";
@@ -99,9 +105,28 @@ export function PhoneReviewBar({
   return (
     <div
       ref={setBar}
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-nice-border bg-white/95 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-nice-border bg-white/95 px-4 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 backdrop-blur max-[359px]:px-3 lg:hidden"
     >
-      <div className="mx-auto flex max-w-xl items-center gap-2">
+      <div className="mx-auto flex max-w-xl items-center gap-2 max-[359px]:gap-1.5">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label={backTo === "table" ? "Back to Table" : "Back to Grid"}
+          className="btn btn-secondary size-11 shrink-0 p-0"
+        >
+          {backTo === "table" ? (
+            <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+              <path strokeLinecap="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          ) : (
+            <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+              <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+              <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+              <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+              <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+            </svg>
+          )}
+        </button>
         <button type="button" onClick={onPrev} disabled={!hasPrev} aria-label="Previous person" className="btn btn-secondary size-11 shrink-0 p-0 disabled:opacity-30">
           <Chevron dir="left" />
         </button>
@@ -109,11 +134,12 @@ export function PhoneReviewBar({
           type="button"
           onClick={() => onStatus(shortlisted ? "new" : "shortlisted")}
           aria-pressed={shortlisted}
-          className={`btn h-11 min-w-0 flex-1 gap-2 font-semibold ${
+          className={`btn h-11 min-w-0 flex-1 gap-2 font-semibold max-[359px]:px-2 ${
             shortlisted ? "border-transparent bg-nice-green text-white" : "btn-primary"
           }`}
         >
-          {saving ? <Spinner /> : <StarIcon filled={shortlisted} />}
+          {/* The narrowest phones have room for the word only. */}
+          <span className="inline-flex max-[359px]:hidden">{saving ? <Spinner /> : <StarIcon filled={shortlisted} />}</span>
           {shortlisted ? "Shortlisted" : "Shortlist"}
         </button>
         <Menu

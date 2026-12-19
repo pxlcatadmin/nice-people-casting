@@ -520,6 +520,20 @@ function JobReview() {
     goToIndex(index);
     changeView("slideshow");
   };
+  // Grid or Table, whichever you used last (the phone bar's back button shows which).
+  const [listView, setListView] = useState<"grid" | "table">(() => (viewMode === "table" ? "table" : "grid"));
+  if (viewMode !== "slideshow" && viewMode !== listView) setListView(viewMode);
+  // From the slideshow back to Grid or Table: a real Back step when that's where
+  // you came from, so this and the browser's Back go to the same place.
+  const backToList = () => {
+    const from = window.history.state?.[FROM_KEY];
+    if (from === "grid" || from === "table") {
+      flushUrl();
+      window.history.back();
+    } else {
+      changeView(listView);
+    }
+  };
   useEffect(() => {
     if (loadState !== "ready") return;
     const params = new URLSearchParams();
@@ -1784,6 +1798,8 @@ function JobReview() {
               onPrev={() => goToIndex(currentIndex - 1)}
               onNext={() => goToIndex(currentIndex + 1)}
               onStatus={(next) => pressStatus(current, next)}
+              onBack={backToList}
+              backTo={listView}
               media={mediaEl}
             />
           )}
