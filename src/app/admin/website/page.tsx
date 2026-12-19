@@ -12,8 +12,9 @@ import { ChevronIcon, CrossIcon, ExternalIcon, GripIcon, PlusIcon } from "@/comp
 import { PhotoTile } from "@/components/web/PhotoTile";
 import { useRowDrag } from "@/components/web/useRowDrag";
 import { useBoardView } from "@/components/web/useBoardView";
+import { overlaysClosed, useOverlayHistory } from "@/components/ui/overlayHistory";
 import { shouldIgnoreHotkey } from "@/lib/hotkeys";
-import { useToast } from "@/components/ui/UIProvider";
+import { useConfirm, useToast } from "@/components/ui/UIProvider";
 import {
   type DateField,
   CHECK_IN_DAYS,
@@ -217,6 +218,30 @@ function isDraftChanged(d?: Draft, m?: Model) {
   return MEASUREMENT_FIELDS.some((f) => fieldChanged(f, d, m));
 }
 
+const DRAFTS_KEY = "np-website-drafts";
+
+/** Details that were being edited when the page last went (a reload), as they were. */
+function readStoredDrafts(): Record<string, Draft> {
+  if (typeof window === "undefined") return {};
+  try {
+    const v = JSON.parse(sessionStorage.getItem(DRAFTS_KEY) || "{}");
+    const out: Record<string, Draft> = {};
+    for (const [slug, d] of Object.entries(v && typeof v === "object" ? v : {})) {
+      const draft = d as Draft;
+      if (typeof draft?.full_name === "string" && draft.measurements && typeof draft.measurements === "object") out[slug] = draft;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Gives a details editor with unsaved changes a Back step of its own, so Back asks first. */
+function UnsavedBack({ onBack }: { onBack: () => void }) {
+  useOverlayHistory(true, onBack);
+  return null;
+}
+
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** How long a removed photo can be brought back before it is deleted. A little longer than the toast. */
@@ -274,9 +299,10 @@ export default function WebsitePage() {
   const [uploadNotes, setUploadNotes] = useState<Record<string, string>>({});
   /**
    * Details being edited, one working copy per person, so opening a second
-   * editor never throws away what was typed in the first.
+   * editor never throws away what was typed in the first. Kept for the tab's
+   * session too, so a reload (or the browser dropping the page) doesn't lose them.
    */
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(readStoredDrafts);
   const [savingDetails, setSavingDetails] = useState<string | null>(null);
   /** Photos currently uploading, shown straight away so the wait is visible. */
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -299,9 +325,11 @@ export default function WebsitePage() {
   /** The board as it is now, for actions that run later (Undo) and must not use an old copy. */
   const latestManifest = useRef<Manifest | null>(null);
   const latestView = useRef(view);
+  const latestDrafts = useRef(drafts);
   useEffect(() => {
     latestManifest.current = manifest;
     latestView.current = view;
+    latestDrafts.current = drafts;
   });
 
   /** Why the board didn't load: a plain sentence, plus the technical text for Details. */
@@ -505,12 +533,11 @@ export default function WebsitePage() {
       const v = latestView.current;
       const here = new Set((v.tab === "live" ? m?.board : m?.waiting) || []);
       const closing = v.open.filter((s) => here.has(s));
-      if (!closing.length) return;
-      setView({ open: v.open.filter((s) => !here.has(s)) }, { closed: closing });
+      if (closing.length) closePeopleRef.current(closing);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [open, setView]);
+  }, [open]);
 
   // "/" jumps to "Find a person", as in most tools with a search box
   useEffect(() => {
@@ -526,9 +553,57 @@ export default function WebsitePage() {
 
   /** Open someone (a new history entry, so Back closes them) or close them. */
   const toggleOpen = (slug: string) => {
-    if (open.has(slug)) setView({ open: view.open.filter((s) => s !== slug) }, { closed: [slug] });
+    if (open.has(slug)) closePeople([slug]);
     else setView({ open: [...view.open, slug] }, { push: true });
   };
+  /** Close these people, asking first if any of them has details typed but not saved. */
+  const closePeople = (slugs: string[]) => {
+    const close = () => setView({ open: latestView.current.open.filter((s) => !slugs.includes(s)) }, { closed: slugs });
+    if (!unsavedAmong(slugs).length) close();
+    else void discardEdits(slugs).then((ok) => ok && close());
+  };
+  const closePeopleRef = useRef(closePeople);
+  useEffect(() => {
+    closePeopleRef.current = closePeople;
+  });
+
+  const confirm = useConfirm();
+  /** Of these people, the ones with details typed but not saved. */
+  const unsavedAmong = (slugs: string[]) =>
+    slugs.filter((s) => isDraftChanged(latestDrafts.current[s], latestManifest.current?.models[s]));
+  /**
+   * Before closing someone (or their editor) with details typed but not saved: ask, and
+   * on yes throw the typing away. False: keep editing.
+   */
+  const discardEdits = async (slugs: string[]) => {
+    const changed = unsavedAmong(slugs);
+    if (!changed.length) return true;
+    const names = changed.map(nameOf);
+    const who = names.length === 1 ? `${names[0]}'s` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}'s`;
+    const ok = await confirm({
+      title: "Discard your changes?",
+      body: `What you changed in ${who} details won't be saved.`,
+      confirmLabel: "Discard",
+      cancelLabel: "Keep editing",
+      danger: true,
+    });
+    if (!ok) return false;
+    setDrafts((d) => {
+      const next = { ...d };
+      for (const s of changed) delete next[s];
+      return next;
+    });
+    // Each had a Back step of its own while unsaved: let those go first.
+    await overlaysClosed();
+    return true;
+  };
+  /** After the editor closes, back to its Edit details (unless you've moved on). */
+  const focusEdit = (slug: string) =>
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && !document.getElementById(`panel-${slug}`)?.contains(active)) return;
+      document.getElementById(`edit-${slug}`)?.focus({ preventScroll: true });
+    }, 0);
 
 
   /** Change the board on screen straight away. Its save follows. */
@@ -1488,6 +1563,15 @@ export default function WebsitePage() {
     };
   }, [toast]); // toast never changes, so this still runs once
 
+  useEffect(() => {
+    try {
+      if (Object.keys(drafts).length) sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+      else sessionStorage.removeItem(DRAFTS_KEY);
+    } catch {
+      /* private mode: they just don't outlive the page */
+    }
+  }, [drafts]);
+
   // Details typed but not saved: ask before leaving.
   useEffect(() => {
     if (!manifest || !Object.keys(drafts).some((slug) => isDraftChanged(drafts[slug], manifest.models[slug]))) return;
@@ -1663,6 +1747,7 @@ export default function WebsitePage() {
     setSavingDetails(null);
     if (r.ok) {
       stopEditing(slug);
+      focusEdit(slug);
       flashRow(slug, "note");
       reloadWhenIdle(true);
     }
@@ -2192,14 +2277,22 @@ export default function WebsitePage() {
                         }}
                         onKeyDown={(e) => {
                           if (e.key !== "Escape") return;
-                          // Escape cancels the edit, and stops there: the row stays open
+                          // Escape cancels the edit (asking first if anything changed), and
+                          // stops there: the row stays open
                           e.preventDefault();
                           e.stopPropagation();
-                          stopEditing(slug);
+                          if (!unsaved) {
+                            stopEditing(slug);
+                            focusEdit(slug);
+                          } else void discardEdits([slug]).then((ok) => ok && focusEdit(slug));
                         }}
                         aria-label={`Details for ${name}`}
                         className="mb-4 rounded-lg border border-nice-border bg-neutral-50/70 p-3 sm:p-4"
                       >
+                        {/* while something's changed, Back asks before throwing it away */}
+                        {unsaved && (
+                          <UnsavedBack onBack={() => void discardEdits([slug]).then((ok) => ok && focusEdit(slug))} />
+                        )}
                         <label htmlFor={`name-${slug}`} className="label text-xs">
                           Name on the site
                         </label>
@@ -2261,7 +2354,14 @@ export default function WebsitePage() {
                             {savingDetails === slug && <Spinner />}
                             Save
                           </button>
-                          <button type="button" onClick={() => stopEditing(slug)} className="btn btn-ghost btn-sm">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              stopEditing(slug);
+                              focusEdit(slug);
+                            }}
+                            className="btn btn-ghost btn-sm"
+                          >
                             Cancel
                           </button>
                         </div>
@@ -2280,6 +2380,7 @@ export default function WebsitePage() {
                         )}
                         <button
                           type="button"
+                          id={`edit-${slug}`}
                           onClick={() => startEditing(slug, m)}
                           className="relative rounded text-[12px] text-neutral-500 underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-2 max-sm:before:-inset-y-3"
                         >
