@@ -222,7 +222,7 @@ export function NewCastingModal({
       open={open}
       onClose={close}
       title={isReg ? "New registration" : "New casting"}
-      description={draft.copiedFrom ? `A copy of “${draft.copiedFrom}”, with the same description and form settings.` : undefined}
+      description={draft.copiedFrom ? `A copy of “${draft.copiedFrom}”.` : undefined}
       size="md"
       dismissible={!creating}
       align="top"
