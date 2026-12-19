@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
 import { useOverlayHistory } from "./overlayHistory";
@@ -73,6 +81,99 @@ function visible(el: HTMLElement) {
 
 const subscribeNothing = () => () => {};
 
+/*
+ * On a phone the dialog is a sheet along the bottom: pulling its top part (the grab bar,
+ * title and X row) down closes it, the same as its X. Only a clear downward pull counts,
+ * and only from there, so the sheet's own content still scrolls as normal. A short pull
+ * springs back. If it doesn't close (it asks first, or is busy) it springs back too.
+ */
+const PHONE = "(max-width: 639.98px)";
+const NOT_A_HANDLE = "button, a, input, textarea, select, label, [role='button']";
+
+function useSwipeToClose(panelRef: RefObject<HTMLDivElement | null>, close: () => void, enabled: boolean) {
+  const drag = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    dy: number;
+    active: boolean;
+    lastY: number;
+    lastT: number;
+    speed: number;
+  } | null>(null);
+
+  function settleBack(panel: HTMLElement) {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.style.transition = reduce ? "" : "transform 200ms ease-out";
+    panel.style.transform = "";
+    if (!reduce) {
+      const done = () => {
+        panel.style.transition = "";
+        panel.removeEventListener("transitionend", done);
+      };
+      panel.addEventListener("transitionend", done);
+    }
+  }
+
+  function onPointerDown(e: ReactPointerEvent<HTMLElement>) {
+    if (!enabled || !e.isPrimary || e.button !== 0 || !window.matchMedia(PHONE).matches) return;
+    if (e.target instanceof Element && e.target.closest(NOT_A_HANDLE)) return;
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dy: 0, active: false, lastY: e.clientY, lastT: e.timeStamp, speed: 0 };
+  }
+
+  function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    const d = drag.current;
+    const panel = panelRef.current;
+    if (!d || e.pointerId !== d.id || !panel) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.active) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      // Sideways or upwards: not a pull to close.
+      if (dy <= 0 || dy < Math.abs(dx) * 1.2) {
+        drag.current = null;
+        return;
+      }
+      d.active = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* the finger already lifted */
+      }
+      panel.style.animation = "none";
+      panel.style.transition = "none";
+    }
+    const dt = e.timeStamp - d.lastT;
+    if (dt > 0) d.speed = (e.clientY - d.lastY) / dt;
+    d.lastY = e.clientY;
+    d.lastT = e.timeStamp;
+    d.dy = Math.max(0, dy);
+    panel.style.transform = `translateY(${d.dy}px)`;
+  }
+
+  function onPointerEnd(e: ReactPointerEvent<HTMLElement>) {
+    const d = drag.current;
+    if (!d || e.pointerId !== d.id) return;
+    drag.current = null;
+    const panel = panelRef.current;
+    if (!d.active || !panel) return;
+    // Far enough, or let go mid-flick (a finger that stopped before lifting isn't a flick).
+    const flick = d.speed > 0.5 && e.timeStamp - d.lastT < 100;
+    const far = d.dy > Math.min(120, panel.offsetHeight * 0.3) || (flick && d.dy > 30);
+    if (e.type === "pointerup" && far) {
+      close();
+      // Still open (it asked first, or it's saving): back into place.
+      setTimeout(() => {
+        if (panel.isConnected) settleBack(panel);
+      }, 50);
+    } else {
+      settleBack(panel);
+    }
+  }
+
+  return { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd };
+}
+
 /**
  * The one dialog. Centred card on desktop, bottom sheet on phones.
  *
@@ -124,6 +225,8 @@ export function Modal({
   useOverlayHistory(open && isClient, close, { enabled: history });
   // Escape closes it (only the newest one, and nothing on the page underneath reacts too).
   useEscapeLayer(open && isClient, close, () => panelRef.current);
+  // On a phone, pulling the sheet's top part down closes it, like its X.
+  const swipe = useSwipeToClose(panelRef, close, dismissible);
 
   useEffect(() => {
     if (!open) return;
@@ -209,8 +312,14 @@ export function Modal({
           align === "top" ? "sm:mt-[6vh]" : ""
         } ${SIZES[size]} ${className}`}
       >
+        {/* The grab bar: phones only, where the dialog is a sheet that can be pulled down. */}
         <div
-          className={`flex shrink-0 items-start gap-3 px-5 pt-5 sm:px-6 sm:pt-6 ${
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-2 h-1 w-9 -translate-x-1/2 rounded-full bg-neutral-300 sm:hidden"
+        />
+        <div
+          {...swipe}
+          className={`flex shrink-0 items-start gap-3 px-5 pt-5 max-sm:touch-none sm:px-6 sm:pt-6 ${
             !hasBody && !footer ? safeBottom : ""
           }`}
         >
