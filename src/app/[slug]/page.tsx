@@ -1181,7 +1181,10 @@ export default function SubmissionForm() {
             }
           : LEAVE_WITH_PHOTOS
       );
-      if (!ok) return;
+      if (!ok) {
+        catchUpWithEntry();
+        return;
+      }
     }
     leaveTo(href);
   };
@@ -1388,6 +1391,28 @@ export default function SubmissionForm() {
     [changeStep]
   );
 
+  /**
+   * After one of the page's questions closes: back in step with the entry it's really on.
+   * While a question is open, Back is the question's to handle and the form doesn't hear
+   * of it. Presses that come together can take it below the entry it was asked on, and the
+   * question's own entry then takes the place of the form's ones above. Without catching
+   * up, the next Continue would build on entries that are gone, and Back from the step
+   * after would go nowhere.
+   */
+  const catchUpWithEntry = useCallback(() => {
+    if (quietRef.current.length || window.location.pathname !== pathRef.current) return;
+    const here = readEntry();
+    depthRef.current = here.depth;
+    markRef.current = here.edit;
+    const live = liveRef.current;
+    if (leavingRef.current || !live.open || live.submitting) return;
+    // The casting's own entry is the first step's, unless the form opened further on and
+    // its entries wait for the first tap.
+    if (here.step === null && entriesWaitRef.current) return;
+    const shown = Math.max(1, Math.min(here.step ?? 1, live.total));
+    if (shown !== live.step) showEntry(shown, here.edit);
+  }, [showEntry]);
+
   // Back from the first step with photos added: the same question as the links on the
   // page. It's asked on the first step's own entry, so staying needs no new entry and
   // the next Back asks again. `to`: the page Back was headed for, when that's known.
@@ -1399,8 +1424,13 @@ export default function SubmissionForm() {
       askingRef.current = true;
       const ok = await confirm(LEAVE_WITH_PHOTOS);
       askingRef.current = false;
-      if (!ok) return;
+      if (!ok) {
+        catchUpWithEntry();
+        return;
+      }
       leavingRef.current = true;
+      // (Leaving: only the count, for the step back below.)
+      catchUpWithEntry();
       const from = window.location.href;
       const nav = (window as { navigation?: { traverseTo?: (key: string) => unknown } }).navigation;
       if (to && nav?.traverseTo) {
@@ -1726,7 +1756,10 @@ export default function SubmissionForm() {
       confirmLabel: "Start over",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) {
+      catchUpWithEntry();
+      return;
+    }
     localStorage.removeItem(draftKey);
     hasDraftRef.current = false;
     setForm(EMPTY_FORM);
@@ -1745,7 +1778,10 @@ export default function SubmissionForm() {
       body: `This signs ${signedInEmail || "you"} out and clears the form on this device.`,
       confirmLabel: "Sign out",
     });
-    if (!ok) return;
+    if (!ok) {
+      catchUpWithEntry();
+      return;
+    }
     await signOutHere(supabase.auth);
     forgetProfileSession();
     localStorage.removeItem(draftKey);
