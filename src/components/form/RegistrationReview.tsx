@@ -110,7 +110,7 @@ export function RegistrationReview({
   return (
     <details className="group rounded-xl border border-nice-border">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm font-medium text-nice-black [&::-webkit-details-marker]:hidden">
-        Check your details before you sign
+        Check your details
         <svg
           aria-hidden="true"
           viewBox="0 0 16 16"
