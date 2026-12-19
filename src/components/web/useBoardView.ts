@@ -36,6 +36,8 @@ const SCROLL_KEY = "np-website-scroll";
 const CLOSED_KEY = "np-website-closed";
 /** What each entry of each visit shows, by its place: { [run]: [{ s: address, q: seq }] }. */
 const RUNS_KEY = "np-website-runs";
+/** Next's own copy of the page, kept in each history entry. */
+const NEXT_TREE = "__PRIVATE_NEXTJS_INTERNALS_TREE";
 
 /** id: this entry, for its scroll. pos: how far along this visit's entries it is.
  *  seq: when it was last written. run: this visit (the entries made since arriving). */
@@ -153,6 +155,32 @@ function landingFor(list: Run, pos: number, dir: number, now: BoardView, closedA
     if (!sameView(v, now)) return dir < 0 ? lowestShowing(list, p, v, closedAt) : p;
   }
   return dir < 0 ? -1 : list.length;
+}
+
+/*
+ * Back or Forward onto an entry made before a reload. Every entry carries Next's own copy
+ * of the page, and one made before the reload holds the copy from before it. Next swaps
+ * copies by loading the whole page again, though here they differ only by the address
+ * they were loaded at, and the board reads that from the address itself. So the entry is
+ * given the copy Next already has. Added as this file loads, ahead of Next's own listener.
+ */
+let boardTree: unknown = null;
+function keepNextTree(e: PopStateEvent) {
+  const st = e.state as Record<string, unknown> | null;
+  if (!boardTree || window.location.pathname !== PATH || !st || typeof st !== "object") return;
+  if (!st[KEY] || !st.__NA || !st[NEXT_TREE] || JSON.stringify(st[NEXT_TREE]) === JSON.stringify(boardTree)) return;
+  st[NEXT_TREE] = boardTree;
+  try {
+    // With Next's mark (__NA), so Next writes it as it is.
+    window.history.replaceState({ ...window.history.state, [NEXT_TREE]: boardTree }, "");
+  } catch {}
+}
+if (typeof window !== "undefined") {
+  // One listener per page load: a hot reload of this file swaps it.
+  const holder = window as unknown as { __npWebKeepTree?: (e: PopStateEvent) => void };
+  if (holder.__npWebKeepTree) window.removeEventListener("popstate", holder.__npWebKeepTree, true);
+  holder.__npWebKeepTree = keepNextTree;
+  window.addEventListener("popstate", keepNextTree, true);
 }
 
 /**
@@ -300,6 +328,8 @@ export function useBoardView(ready: boolean) {
     window.history.scrollRestoration = "manual";
     closedAt.current = readMap(CLOSED_KEY);
     leftByTraverse.current = false;
+    // The copy of the page Next has now (see keepNextTree).
+    boardTree = window.history.state?.[NEXT_TREE] ?? null;
     let e = readEntry();
     if (e) {
       // Back, Forward or a reload onto an entry of ours: put its scroll back.
@@ -346,6 +376,7 @@ export function useBoardView(ready: boolean) {
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", onHide);
       window.history.scrollRestoration = before;
+      boardTree = null;
       // Left for another page from here (a link): the entries after this one are gone.
       const at = entryRef.current;
       if (at && !leftByTraverse.current && window.location.pathname !== PATH) remember(at, null, { cut: true });
