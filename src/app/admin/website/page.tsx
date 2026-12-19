@@ -1127,7 +1127,7 @@ export default function WebsitePage() {
       const note =
         failures.length === 1
           ? failures[0]
-          : `${failures.length} photos didn't upload. Select a faded photo to try it again.`;
+          : `${failures.length} photos didn't upload. Select a faded one to retry.`;
       setUploadNotes((n) => ({ ...n, [slug]: note }));
       toast(
         failures.length === 1
@@ -1221,7 +1221,7 @@ export default function WebsitePage() {
       at: job.since,
       message: job.started
         ? "The build takes about four minutes. You can leave this page."
-        : "GitHub usually starts the build within the hour, then it takes a few minutes. You can leave this page.",
+        : "GitHub usually starts the build within the hour, then it takes a few minutes.",
     });
     if (poll.current) window.clearInterval(poll.current);
     const stop = () => {
@@ -1581,9 +1581,9 @@ export default function WebsitePage() {
         ? `Over ${CHECK_IN_DAYS} days since we last spoke (${longDate(d)})`
         : d
         ? `Last spoke ${longDate(d)}`
-        : "No catch-up logged yet"
+        : undefined
       : !d
-      ? "No test shoot logged yet"
+      ? undefined
       : warn
       ? `Over 6 months since their last test shoot (${longDate(d)})`
       : `Last test shoot ${longDate(d)}`;
@@ -1677,12 +1677,12 @@ export default function WebsitePage() {
   const tabName = tab === "live" ? "Live" : "Pending";
   // Signings hidden with ×, so one hidden by mistake can be offered again.
   const hiddenSignings = manifest.dismissed || [];
-  const hiddenMenu = (
+  const hiddenMenu = (label: string) => (
     <Menu
       label="Hidden signings"
       trigger={(props) => (
         <button {...props} className="btn btn-ghost btn-sm shrink-0 text-neutral-600">
-          Hidden <span className="tabular-nums">{hiddenSignings.length}</span>
+          {label} <span className="tabular-nums">{hiddenSignings.length}</span>
         </button>
       )}
       items={hiddenSignings.map((name) => ({
@@ -1780,7 +1780,7 @@ export default function WebsitePage() {
           )}
           <IconButton
             aria-label={waitingOnBuild ? "Hide this note" : "Dismiss"}
-            title={waitingOnBuild ? "Hide this note. It keeps going, and the header still shows it." : undefined}
+            title={waitingOnBuild ? "Hide" : undefined}
             onClick={() => {
               if (waitingOnBuild) return hidePublishNote();
               setPub({ phase: "idle" });
@@ -1940,7 +1940,7 @@ export default function WebsitePage() {
                   Adding someone brings their photos and measurements across, into Pending.
                 </p>
               </div>
-              {hiddenSignings.length > 0 && hiddenMenu}
+              {hiddenSignings.length > 0 && hiddenMenu("Hidden")}
             </div>
             <ul className="mt-2 divide-y divide-nice-border">
               {newSignings.map((n) => (
@@ -1967,7 +1967,7 @@ export default function WebsitePage() {
                   </button>
                   <IconButton
                     aria-label={`Hide ${n.name}`}
-                    title="Hide: already on the site under another name, or not going ahead"
+                    title="Hide"
                     onClick={() => void dismissSigning(n)}
                     disabled={busy.has(n.id)}
                     className="shrink-0"
@@ -1982,35 +1982,26 @@ export default function WebsitePage() {
 
         {onlyOverdue ? (
           <p className="mb-2 text-[12px] text-neutral-500">
-            Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months. Longest since a shoot first.
-            {tab === "live" && " Reordering is off until you "}
-            {tab === "live" ? (
-              <button
-                type="button"
-                onClick={() => setOnlyOverdue(false)}
-                className="relative rounded underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
-              >
-                show everyone
-              </button>
-            ) : null}
-            {tab === "live" && "."}
+            Not spoken to in {CHECK_IN_DAYS} days, or no test shoot in 6 months.{" "}
+            <button
+              type="button"
+              onClick={() => setOnlyOverdue(false)}
+              className="relative rounded underline underline-offset-2 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
+            >
+              Show everyone
+            </button>
           </p>
         ) : q ? (
           tab === "live" && <p className="mb-2 text-[12px] text-neutral-500">Reordering is off while you search.</p>
         ) : (
           tab === "live" &&
           manifest.board.length > 1 && (
-            <p className="mb-2 text-[12px] text-neutral-500">
-              The order people appear on nicepeople.au. Drag a row, or use the arrows, to move someone.
-            </p>
+            <p className="mb-2 text-[12px] text-neutral-500">The order people appear on nicepeople.au.</p>
           )
         )}
 
         {tab === "waiting" && !onlyOverdue && (
-          <p className="text-[12px] text-neutral-500 mb-2">
-            Not showing on the site. Newly signed models land here, as does anyone you move off
-            the site. Nothing is deleted.
-          </p>
+          <p className="text-[12px] text-neutral-500 mb-2">Not showing on the site.</p>
         )}
 
         {shown.length === 0 && (
@@ -2146,7 +2137,6 @@ export default function WebsitePage() {
                           e.preventDefault();
                           move(slug, e.key === "ArrowUp" ? -1 : 1);
                         }}
-                        title={reorderable ? "Alt + up or down arrow moves them on the board" : undefined}
                         className="min-w-0 truncate rounded-md text-left text-sm text-nice-black"
                       >
                         {name}
@@ -2291,7 +2281,6 @@ export default function WebsitePage() {
                           href={`https://nicepeople.au/${slug}`}
                           target="_blank"
                           rel="noreferrer"
-                          title="Their profile as it is on the site now. Changes show after publishing."
                           className="relative inline-flex items-center gap-1 rounded-md text-[12px] text-neutral-500 hover:text-nice-black max-sm:before:absolute max-sm:before:-inset-x-1 max-sm:before:-inset-y-3"
                         >
                           nicepeople.au/{slug}
@@ -2323,7 +2312,6 @@ export default function WebsitePage() {
                           type="button"
                           onClick={() => void setLive(slug, false)}
                           disabled={busy.has(slug)}
-                          title="Takes them off the site. Their photos and details stay here."
                           className="btn btn-secondary btn-sm"
                         >
                           {busy.has(slug) && <Spinner />}
@@ -2342,7 +2330,7 @@ export default function WebsitePage() {
                             {(() => {
                               const at = lastPosition(slug);
                               return at !== undefined && at < manifest.board.length
-                                ? `Make live, back at number ${at + 1}`
+                                ? `Make live at no. ${at + 1}`
                                 : "Make live";
                             })()}
                           </button>
@@ -2456,7 +2444,7 @@ export default function WebsitePage() {
                         ))}
 
                       <label
-                        title="Add photos, or drop them here"
+                        title="Add photos"
                         className="grid h-[100px] w-[72px] cursor-pointer place-items-center rounded-[4px] border border-dashed border-neutral-300 text-neutral-400 transition-colors hover:border-neutral-500 hover:text-nice-black has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-nice-black"
                       >
                         <PlusIcon className="size-5" />
@@ -2486,17 +2474,14 @@ export default function WebsitePage() {
         </div>
 
         {newSignings.length === 0 && hiddenSignings.length > 0 && (
-          <div className="mt-6 flex items-center gap-1 text-[12px] text-neutral-500">
-            Signed agreements you&rsquo;ve hidden: {hiddenMenu}
-          </div>
+          <div className="mt-6 -ml-3 flex items-center">{hiddenMenu("Hidden signings")}</div>
         )}
 
         {shown.length > 0 && (
           <p className="mt-6 text-[12px] text-neutral-500 pointer-coarse:hidden">
-            Keys: <kbd className="font-sans">/</kbd> find a person
-            {reorderable && <> · <kbd className="font-sans">Alt ↑ ↓</kbd> move the selected person</>} ·{" "}
-            <kbd className="font-sans">S</kbd> spoke today · <kbd className="font-sans">T</kbd> test shoot today ·{" "}
-            <kbd className="font-sans">Esc</kbd> close everyone
+            <kbd className="font-sans">/</kbd> find · <kbd className="font-sans">S</kbd> spoke today ·{" "}
+            <kbd className="font-sans">T</kbd> test shoot today
+            {reorderable && <> · <kbd className="font-sans">Alt ↑↓</kbd> move</>} · <kbd className="font-sans">Esc</kbd> close all
           </p>
         )}
 
