@@ -1,7 +1,13 @@
 "use client";
 
-import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Checkbox, ChoiceGroup, Input } from "@/components/form/Field";
+import { FormHeader } from "@/components/form/FormHeader";
+import { Spinner } from "@/components/ui/Spinner";
+import { StatePage } from "@/components/ui/StatePage";
+
+const SITE_URL = "https://nicepeople.au";
+const INSTAGRAM_URL = "https://www.instagram.com/nicepeopleau/";
 
 const TALENT_TYPES = [
   { value: "model", label: "Model" },
@@ -21,17 +27,24 @@ const PREFERRED_DAYS = [
   { value: "either", label: "Either" },
 ];
 
-const inputClass =
-  "w-full px-4 py-3 rounded-lg border border-nice-border text-sm focus:outline-none focus:border-gray-400";
-const labelClass = "block text-sm font-medium mb-2 text-gray-700";
+// Same label and required mark as the fields in components/form/Field.tsx.
+const LABEL = "block text-sm font-medium mb-2 text-neutral-700";
 
-function chipClass(selected: boolean) {
-  return `px-4 py-2 rounded-full border text-sm transition-colors ${
-    selected
-      ? "bg-nice-black text-white border-nice-black"
-      : "border-nice-border text-gray-600 hover:border-gray-400"
-  }`;
+function RequiredMark() {
+  return (
+    <span aria-hidden="true" className="ml-1 text-neutral-500">
+      *
+    </span>
+  );
 }
+
+type FieldErrors = {
+  first_name?: string;
+  email?: string;
+  city?: string;
+  talent_types?: string;
+  is_adult?: string;
+};
 
 export default function NiceListForm() {
   const [form, setForm] = useState({
@@ -47,37 +60,76 @@ export default function NiceListForm() {
   });
   const [talentTypes, setTalentTypes] = useState<string[]>([]);
   const [isAdult, setIsAdult] = useState(false);
-  const [error, setError] = useState("");
+  const [errors, setErrors] = useState<FieldErrors>({});
+  // A problem that isn't one field's fault: the save failed, no connection.
+  const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // Bumped whenever there's something to point at, so focus moves after the
+  // messages are on the page.
+  const [focusTick, setFocusTick] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
 
-  // Any edit clears the last error, so a fixed mistake doesn't keep nagging.
+  // Editing a field clears its own message, so a fixed mistake doesn't keep nagging.
+  const clearError = (key: keyof FieldErrors) => {
+    setFormError("");
+    setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+  };
+
   const update = (field: keyof typeof form, value: string) => {
-    setError("");
+    if (field === "first_name" || field === "email" || field === "city") clearError(field);
+    else setFormError("");
     setForm((prev) => ({ ...prev, [field]: value }));
   };
 
   const toggleTalentType = (value: string) => {
-    setError("");
+    clearError("talent_types");
     setTalentTypes((prev) =>
       prev.includes(value) ? prev.filter((t) => t !== value) : [...prev, value]
     );
   };
 
+  // Go to the first field with a message, or to the form's own message.
+  useEffect(() => {
+    if (!focusTick) return;
+    const root = formRef.current;
+    if (!root) return;
+    const target = Array.from(
+      root.querySelectorAll<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]')
+    ).find((el) => el.matches("input, textarea, select, button"));
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+      return;
+    }
+    const message = document.getElementById("form-error");
+    if (message) {
+      message.focus({ preventScroll: true });
+      message.scrollIntoView({ block: "center" });
+    }
+  }, [focusTick]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    setError("");
+    setFormError("");
 
-    if (!form.first_name.trim()) return setError("Please add your first name.");
+    const found: FieldErrors = {};
+    if (!form.first_name.trim()) found.first_name = "Please add your first name.";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      return setError("Please enter a valid email address.");
+      found.email = "Please enter a valid email address.";
     }
-    if (!form.city.trim()) return setError("Please tell us your city or suburb.");
+    if (!form.city.trim()) found.city = "Please tell us your city or suburb.";
     if (talentTypes.length === 0) {
-      return setError("Please pick at least one that describes you.");
+      found.talent_types = "Please pick at least one that describes you.";
     }
-    if (!isAdult) return setError("This one is for people 18 and over.");
+    if (!isAdult) found.is_adult = "This one is for people 18 and over.";
+
+    setErrors(found);
+    if (Object.keys(found).length > 0) {
+      setFocusTick((t) => t + 1);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -94,13 +146,15 @@ export default function NiceListForm() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.success) {
-        setError(data?.error || "Something went wrong. Please try again.");
+        setFormError(data?.error || "Something went wrong. Please try again.");
+        setFocusTick((t) => t + 1);
         return;
       }
       setSubmitted(true);
       window.scrollTo({ top: 0 });
     } catch {
-      setError("Something went wrong. Please check your connection and try again.");
+      setFormError("Something went wrong. Please check your connection and try again.");
+      setFocusTick((t) => t + 1);
     } finally {
       setSubmitting(false);
     }
@@ -108,236 +162,169 @@ export default function NiceListForm() {
 
   if (submitted) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-white">
-        <Image
-          src="/nice-people-logo.png"
-          alt="Nice People"
-          width={135}
-          height={60}
-          className="mb-6"
-          unoptimized
-        />
-        <h1 className="text-2xl font-semibold text-center mb-3">
-          {"Your name's down."}
-        </h1>
-        <p className="text-gray-500 text-sm text-center max-w-sm">
-          {"We'll reach out personally in the new year with more details and next steps."}
-        </p>
-        <a
-          href="https://instagram.com/nicepeopleau"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-8 text-xs text-black hover:underline"
-        >
-          Follow @nicepeopleau →
-        </a>
-      </div>
+      <StatePage
+        title="Your name's down"
+        message="We'll reach out personally in the new year with more details and next steps."
+        logoHref={SITE_URL}
+        secondary={{ label: "Follow @nicepeopleau", href: INSTAGRAM_URL }}
+      />
     );
   }
 
   return (
     <div className="min-h-screen bg-white">
-      <header className="border-b border-nice-border">
-        <div className="max-w-lg mx-auto px-6 py-4 flex items-center justify-between">
-          <a href="https://nicepeople.au" className="flex items-center">
-            <Image
-              src="/nice-people-logo.png"
-              alt="Nice People"
-              width={81}
-              height={36}
-              unoptimized
-            />
-          </a>
-          <a
-            href="https://instagram.com/nicepeopleau"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-xs text-gray-500 hover:text-black transition-colors"
-          >
-            @nicepeopleau
-          </a>
-        </div>
-      </header>
+      <FormHeader step={0} total={0} logoHref={SITE_URL} logoLabel="Nice People website" />
 
-      <main className="max-w-lg mx-auto px-6 pt-8 pb-16">
-        <h1 className="text-2xl font-semibold">Model + creator workshop</h1>
-        <p className="text-gray-500 text-sm mt-3">
+      <main id="main" className="max-w-lg mx-auto px-6 py-8">
+        <h1 className="text-2xl font-semibold text-nice-black">Model + creator workshop</h1>
+        <p className="mt-3 text-sm text-neutral-600">
           {"Our first workshop for developing models, creators and actors, in Melbourne in March 2027. Put your name down for a spot and we'll reach out personally in the new year with more details and next steps."}
         </p>
-        <p className="text-gray-400 text-xs mt-2">
+        <p className="hint mt-2">
           {"It's a paid event with limited numbers. No payment needed to put your name down."}
         </p>
 
-        <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-6">
+        <form ref={formRef} onSubmit={handleSubmit} noValidate className="mt-8 space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="nl-first-name" className={labelClass}>
-                First name<span className="text-gray-300 ml-1">*</span>
-              </label>
-              <input
-                id="nl-first-name"
-                type="text"
-                autoComplete="given-name"
-                value={form.first_name}
-                onChange={(e) => update("first_name", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="nl-last-name" className={labelClass}>
-                Last name
-              </label>
-              <input
-                id="nl-last-name"
-                type="text"
-                autoComplete="family-name"
-                value={form.last_name}
-                onChange={(e) => update("last_name", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="nl-email" className={labelClass}>
-              Email<span className="text-gray-300 ml-1">*</span>
-            </label>
-            <input
-              id="nl-email"
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              value={form.email}
-              onChange={(e) => update("email", e.target.value)}
-              className={inputClass}
+            <Input
+              label="First name"
+              name="first_name"
+              value={form.first_name}
+              onChange={(v) => update("first_name", v)}
+              autoComplete="given-name"
+              required
+              error={errors.first_name}
+            />
+            <Input
+              label="Last name"
+              name="last_name"
+              value={form.last_name}
+              onChange={(v) => update("last_name", v)}
+              autoComplete="family-name"
             />
           </div>
 
-          <div>
-            <label htmlFor="nl-city" className={labelClass}>
-              City or suburb<span className="text-gray-300 ml-1">*</span>
-            </label>
-            <input
-              id="nl-city"
-              type="text"
-              autoComplete="address-level2"
-              placeholder="e.g. Brunswick"
-              value={form.city}
-              onChange={(e) => update("city", e.target.value)}
-              className={inputClass}
-            />
-          </div>
+          <Input
+            label="Email"
+            name="email"
+            type="email"
+            inputMode="email"
+            value={form.email}
+            onChange={(v) => update("email", v)}
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            required
+            error={errors.email}
+          />
 
-          <div role="group" aria-labelledby="nl-types-label">
-            <p id="nl-types-label" className={labelClass}>
-              {"I'm a"}<span className="text-gray-300 ml-1">*</span>
-              <span className="text-gray-400 font-normal ml-2">Pick any that fit</span>
+          <Input
+            label="City or suburb"
+            name="city"
+            value={form.city}
+            onChange={(v) => update("city", v)}
+            autoComplete="address-level2"
+            placeholder="e.g. Brunswick"
+            required
+            error={errors.city}
+          />
+
+          {/* Any number of these can be picked, so it's a group of toggles
+              rather than the one-answer ChoiceGroup. Same look. */}
+          <div>
+            <p id="nl-types-label" className={LABEL}>
+              {"I'm a"}
+              <RequiredMark />
+              <span className="ml-2 font-normal text-neutral-500">Pick any that fit</span>
             </p>
-            <div className="flex flex-wrap gap-2">
-              {TALENT_TYPES.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={talentTypes.includes(value)}
-                  onClick={() => toggleTalentType(value)}
-                  className={chipClass(talentTypes.includes(value))}
-                >
-                  {label}
-                </button>
-              ))}
+            <div
+              role="group"
+              aria-labelledby="nl-types-label"
+              aria-describedby={errors.talent_types ? "nl-types-msg" : undefined}
+              className="flex flex-wrap gap-2"
+            >
+              {TALENT_TYPES.map(({ value, label }, i) => {
+                const picked = talentTypes.includes(value);
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={picked}
+                    data-invalid={errors.talent_types && i === 0 ? "true" : undefined}
+                    onClick={() => toggleTalentType(value)}
+                    className={`px-4 py-2.5 rounded-full text-sm border transition-colors ${
+                      picked
+                        ? "bg-nice-black text-white border-nice-black"
+                        : errors.talent_types
+                          ? "border-red-300 text-neutral-600 hover:border-neutral-400"
+                          : "border-nice-border text-neutral-600 hover:border-neutral-400"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
+            {errors.talent_types && (
+              <p id="nl-types-msg" className="error-text mt-1.5">
+                {errors.talent_types}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="nl-instagram" className={labelClass}>
-                Instagram
-              </label>
-              <input
-                id="nl-instagram"
-                type="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                placeholder="@handle"
-                value={form.instagram}
-                onChange={(e) => update("instagram", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="nl-tiktok" className={labelClass}>
-                TikTok
-              </label>
-              <input
-                id="nl-tiktok"
-                type="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                placeholder="@handle"
-                value={form.tiktok}
-                onChange={(e) => update("tiktok", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          <div role="group" aria-labelledby="nl-represented-label">
-            <p id="nl-represented-label" className={labelClass}>
-              Are you with an agency?
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {REPRESENTED.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={form.represented === value}
-                  onClick={() =>
-                    update("represented", form.represented === value ? "" : value)
-                  }
-                  className={chipClass(form.represented === value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div role="group" aria-labelledby="nl-days-label">
-            <p id="nl-days-label" className={labelClass}>
-              Which suits you better?
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {PREFERRED_DAYS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={form.preferred_days === value}
-                  onClick={() =>
-                    update("preferred_days", form.preferred_days === value ? "" : value)
-                  }
-                  className={chipClass(form.preferred_days === value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="flex items-start gap-3 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isAdult}
-              onChange={(e) => {
-                setError("");
-                setIsAdult(e.target.checked);
-              }}
-              className="mt-0.5 w-5 h-5 rounded border-nice-border text-nice-black focus:ring-0 accent-nice-black"
+            <Input
+              label="Instagram"
+              name="instagram"
+              value={form.instagram}
+              onChange={(v) => update("instagram", v)}
+              prefix="@"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
             />
-            <span className="text-sm text-gray-700">
-              {"I'm 18 or over"}
-              <span className="text-gray-300 ml-1">*</span>
-            </span>
-          </label>
+            <Input
+              label="TikTok"
+              name="tiktok"
+              value={form.tiktok}
+              onChange={(v) => update("tiktok", v)}
+              prefix="@"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          </div>
+
+          <ChoiceGroup
+            label="Are you with an agency?"
+            options={REPRESENTED}
+            value={form.represented}
+            onChange={(v) => update("represented", v)}
+          />
+
+          <ChoiceGroup
+            label="Which suits you better?"
+            options={PREFERRED_DAYS}
+            value={form.preferred_days}
+            onChange={(v) => update("preferred_days", v)}
+          />
+
+          <Checkbox
+            label={
+              <>
+                {"I'm 18 or over"}
+                <RequiredMark />
+              </>
+            }
+            name="is_adult"
+            checked={isAdult}
+            onChange={(checked) => {
+              clearError("is_adult");
+              setIsAdult(checked);
+            }}
+            error={errors.is_adult}
+          />
 
           {/* Honeypot: hidden from people and screen readers, so only bots fill it. */}
           <div className="hidden" aria-hidden="true">
@@ -352,21 +339,27 @@ export default function NiceListForm() {
             />
           </div>
 
-          {error && (
-            <p role="alert" className="text-sm text-nice-red">
-              {error}
-            </p>
+          {formError && (
+            <div
+              id="form-error"
+              role="alert"
+              tabIndex={-1}
+              className="p-3 bg-red-50 text-red-600 text-sm rounded-lg"
+            >
+              {formError}
+            </div>
           )}
 
           <div>
             <button
               type="submit"
-              disabled={submitting}
-              className="w-full py-3 rounded-full bg-nice-black text-white text-sm font-medium disabled:opacity-50 hover:bg-black transition-colors"
+              aria-busy={submitting || undefined}
+              className="btn btn-primary btn-lg w-full"
             >
-              {submitting ? "Adding you..." : "Put my name down"}
+              {submitting && <Spinner />}
+              {submitting ? "Adding your name" : "Put my name down"}
             </button>
-            <p className="text-gray-400 text-xs mt-3">
+            <p className="hint mt-3">
               {"We'll only use this to contact you about the workshop. We may share totals with brand partners, never your details."}
             </p>
           </div>

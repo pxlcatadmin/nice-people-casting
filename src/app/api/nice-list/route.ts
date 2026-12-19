@@ -40,7 +40,10 @@ function invalid(message: string) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return invalid("Couldn't read what was sent. Try again.");
+    }
 
     // Honeypot. The field is hidden from people, so only a bot fills it.
     // Answer as if it worked and save nothing.
