@@ -314,10 +314,7 @@ export function NewCastingModal({
             onChange={(e) => patch({ openNow: e.target.checked })}
             className="mt-0.5 size-4 shrink-0 cursor-pointer rounded accent-nice-black"
           />
-          <span>
-            <span className="block text-sm text-nice-black">{isReg ? "Open for signing now" : "Open for applications now"}</span>
-            <span className="hint mt-0.5 block">Untick to set it up first and open it later from the list.</span>
-          </span>
+          <span className="text-sm text-nice-black">{isReg ? "Open for signing now" : "Open for applications now"}</span>
         </label>
 
         {!isReg && (
