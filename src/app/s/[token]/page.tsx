@@ -33,6 +33,8 @@ type PickSource = "grid" | "person" | "sheet";
 const PERSON_ENTRY = "npPersonFromGrid";
 /** Marks the history entry the open picks sheet adds (see openPicks). */
 const PICKS_ENTRY = "npPicksSheet";
+// On the sheet's entry: the person opened from it, whose row focus goes back to.
+const PICKS_ROW = "npPicksRow";
 // "Your picks" on the grid is ?show=picks in the address. Choosing it adds a
 // history entry with this mark, so Back (or Everyone) goes back to everyone.
 const PICKS_FILTER = "npPicksFilter";
@@ -594,8 +596,12 @@ function ClientLookbook() {
   }, [data, activeParam, everyone, urlFor]);
 
   const commitAllNotes = notes.commitAll;
-  const showPicks = useCallback(() => {
+  // The row keyboard focus starts on: the person you were just looking at
+  // when Back brings the sheet back, otherwise the first.
+  const [sheetFocusId, setSheetFocusId] = useState<string | null>(null);
+  const showPicks = useCallback((focusId: string | null = null) => {
     setSheetIds(everyone.filter((s) => s.selected).map((s) => s.id));
+    setSheetFocusId(focusId);
     setPicksOpen(true);
   }, [everyone]);
   /** The picks sheet gets its own history entry, so Back or swiping back closes it first. */
@@ -624,7 +630,8 @@ function ClientLookbook() {
       if (wanted && !data.allow_selections) {
         leavePicksEntry();
       } else if (wanted && !picksOpen) {
-        showPicks();
+        const row = window.history.state?.[PICKS_ROW];
+        showPicks(typeof row === "string" ? row : null);
       } else if (!wanted && picksOpen) {
         commitAllNotes();
         setPicksOpen(false);
@@ -867,10 +874,17 @@ function ClientLookbook() {
       notes={notes}
       onTogglePick={(id) => toggleSelection(id, "sheet")}
       pickNoticeFor={(id) => pickNoticeFor(id, "sheet")}
-      onOpenPerson={(id) => {
-        // Once the sheet's history entry has gone, so one Back still goes to the grid.
-        closePicks(() => (active ? showPerson(id) : openPerson(id)));
-      }}
+      onOpenPerson={(id) => afterPicksStep(() => {
+        // The person goes on top of the sheet's history entry, so Back (or
+        // Back on the person) comes back to this list.
+        commitAllNotes();
+        setPicksOpen(false);
+        setIntroDone(true);
+        if (!active) saveGridScroll(window.scrollY);
+        window.history.replaceState({ ...window.history.state, [PICKS_ROW]: id }, "");
+        window.history.pushState({ [PERSON_ENTRY]: true }, "", urlFor(id));
+      })}
+      focusId={sheetFocusId}
       onlyPicks={onlyPicks}
       onShowOnlyPicks={() => {
         closePicks(() => {

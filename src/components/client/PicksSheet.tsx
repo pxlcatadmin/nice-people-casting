@@ -34,6 +34,7 @@ export function PicksSheet({
   onlyPicks,
   onShowOnlyPicks,
   pickNoticeFor,
+  focusId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -46,7 +47,10 @@ export function PicksSheet({
   onShowOnlyPicks: () => void;
   /** A person's pick didn't save: the message for their row. */
   pickNoticeFor: (id: string) => Notice | null;
+  /** Whose row keyboard focus starts on (the first row if they're not listed). */
+  focusId: string | null;
 }) {
+  const focusIndex = Math.max(0, people.findIndex((p) => p.id === focusId));
   return (
     <Modal
       open={open}
@@ -92,7 +96,7 @@ export function PicksSheet({
                     type="button"
                     onClick={() => onOpenPerson(p.id)}
                     // Focus lands here on open, not in a note (that would pop up the phone keyboard).
-                    data-autofocus={i === 0 ? true : undefined}
+                    data-autofocus={i === focusIndex ? true : undefined}
                     className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
                     aria-label={`Open ${name}`}
                   >
