@@ -12,6 +12,7 @@ const NEWSLETTER_SEGMENT = "8cd02f66-d567-4655-9fe2-2d0266d23bfe";
 
 // The form lives on the link in bio page, which is a different site from this app.
 const ALLOWED_ORIGINS = [
+  "https://linktree.nicepeople.au",
   "https://nice-people-links.vercel.app",
   "https://nicepeople.au",
   "https://www.nicepeople.au",
