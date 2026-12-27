@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import { addToNewsletter } from "@/lib/mailing-list";
 import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { Resend } from "resend";
 
@@ -13,7 +14,7 @@ const FONT = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 // row of links. Not lib/email-signature.ts, which rebuilds it differently.
 const SIGNATURE = `
 <tr><td align="left" style="padding:40px 0 0;"><img src="https://ci3.googleusercontent.com/mail-sig/AIorK4z97CWGE-7T8ZVJpB7JrIYBD_3_cyMi4dJW25CURGcR7bF26gv8RUzIwd8hQ0drNElQ2TuSZS8BaqcM" width="420" height="113" alt="Nice People, Talent &amp; Casting. Phone +61 423 979 333. Email info@nicepeople.au. Website www.nicepeople.au" style="display:block;width:100%;max-width:420px;height:auto;border:0;outline:none;"></td></tr>
-<tr><td align="left" style="padding:20px 0 0;font-family:monospace;font-size:x-small;line-height:1.6;color:#222222;"><a href="https://www.instagram.com/nicepeopleau/" style="color:#1155cc;">Instagram</a> | <a href="https://nicepeople.au/" style="color:#1155cc;">Website</a> | <a href="https://nicepeople.myflodesk.com/nicepaper" style="color:#1155cc;">Subscribe to Nice Paper</a></td></tr>`;
+<tr><td align="left" style="padding:20px 0 0;font-family:monospace;font-size:x-small;line-height:1.6;color:#222222;"><a href="https://www.instagram.com/nicepeopleau/" style="color:#1155cc;">Instagram</a> | <a href="https://nicepeople.au/" style="color:#1155cc;">Website</a> | <a href="https://paper.nicepeople.au/" style="color:#1155cc;">Nice Paper</a></td></tr>`;
 
 function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -198,6 +199,8 @@ export async function POST(request: NextRequest) {
     if (personError) {
       console.error("[nice-list] Confirmation email failed:", JSON.stringify(personError));
     }
+
+    after(() => addToNewsletter(entry.email));
 
     return NextResponse.json({ success: true });
   } catch (error) {

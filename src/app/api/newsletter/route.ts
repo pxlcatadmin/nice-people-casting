@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { addToNewsletter } from "@/lib/mailing-list";
 import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { Resend } from "resend";
 
@@ -6,9 +7,6 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 
 const EMAIL_FROM = process.env.EMAIL_FROM || "Nice People <hello@nicepeople.au>";
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "info@nicepeople.au";
-
-// The "General" segment in Resend. It is the newsletter list: send newsletters to it.
-const NEWSLETTER_SEGMENT = "8cd02f66-d567-4655-9fe2-2d0266d23bfe";
 
 // The form lives on the link in bio page, which is a different site from this app.
 const ALLOWED_ORIGINS = [
@@ -50,27 +48,6 @@ function cors(request: NextRequest): Record<string, string> {
   };
 }
 
-/** Puts the email on the Resend list. "already" means it was there before. */
-async function addToResend(email: string): Promise<"added" | "already" | "failed"> {
-  const found = await resend.contacts.get({ email });
-  if (found.error && found.error.name !== "not_found") {
-    console.error("[newsletter] Resend lookup failed:", JSON.stringify(found.error));
-    return "failed";
-  }
-
-  if (found.error) {
-    const { error } = await resend.contacts.create({ email, segments: [{ id: NEWSLETTER_SEGMENT }] });
-    if (error) console.error("[newsletter] Resend create failed:", JSON.stringify(error));
-    return error ? "failed" : "added";
-  }
-
-  const segments = await resend.contacts.segments.list({ email });
-  if (segments.data?.data.some((s) => s.id === NEWSLETTER_SEGMENT)) return "already";
-  const { error } = await resend.contacts.segments.add({ email, segmentId: NEWSLETTER_SEGMENT });
-  if (error) console.error("[newsletter] Resend add failed:", JSON.stringify(error));
-  return error ? "failed" : "added";
-}
-
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, { status: 204, headers: cors(request) });
 }
@@ -99,7 +76,7 @@ export async function POST(request: NextRequest) {
       .select("id");
     if (saveError) console.error("[newsletter] Save failed:", JSON.stringify(saveError));
 
-    const listed = await addToResend(email);
+    const listed = await addToNewsletter(email);
 
     // Neither place took it, so email it to the team rather than lose it.
     if (saveError && listed === "failed") {
@@ -118,7 +95,9 @@ export async function POST(request: NextRequest) {
 
     // Confirm once per person. Signing up again must not send another email,
     // or the form could be used to fill someone's inbox.
-    const isNew = saveError ? listed === "added" : inserted.length > 0 && listed !== "already";
+    // Someone who unsubscribed stays off the list, so they aren't told they're on it.
+    const isNew =
+      listed !== "unsubscribed" && (saveError ? listed === "added" : inserted.length > 0 && listed !== "already");
     if (isNew) {
       const { error } = await resend.emails.send({
         from: EMAIL_FROM,

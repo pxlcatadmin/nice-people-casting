@@ -21,6 +21,6 @@ export const EMAIL_SIGNATURE = `
   &nbsp;|&nbsp;
   <a href="https://nicepeople.au/" style="color: #333; text-decoration: none;">Website</a>
   &nbsp;|&nbsp;
-  <a href="https://nicepeople.myflodesk.com/nicepaper?fbclid=PAZXh0bgNhZW0CMTEAAafsgaSkiAj4mgOOFa0EDR3GJhyxFIfS5xfGG7clTy7dueoiHOlKKNswwB8BPw_aem_Bcwyygk45gpNXvLQC-vQ3w" style="color: #333; text-decoration: none;">Subscribe to Nice Paper</a>
+  <a href="https://paper.nicepeople.au/" style="color: #333; text-decoration: none;">Subscribe to Nice Paper</a>
 </p>
 `;

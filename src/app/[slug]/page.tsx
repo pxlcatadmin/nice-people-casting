@@ -3411,6 +3411,11 @@ export default function SubmissionForm() {
             </button>
           )}
         </div>
+        {step === TOTAL_STEPS && (
+          <p className="hint mt-3">
+            {"You'll also get our newsletter: castings, events and workshops. Unsubscribe any time."}
+          </p>
+        )}
         {returnToSigning && !backIsToSigning && isRegistration && currentStepName !== "agreement" && (
           <button type="button" onClick={() => backToSigning()} className="btn btn-ghost btn-lg mt-3 w-full">
             Back to signing

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
+import { addToNewsletter } from "@/lib/mailing-list";
 import { supabaseAdmin as supabase } from "@/lib/supabase-server";
 import { Resend } from "resend";
 import { EMAIL_SIGNATURE } from "@/lib/email-signature";
@@ -443,6 +444,8 @@ export async function POST(request: NextRequest) {
         console.error("[email] Applicant thank-you threw:", emailError);
       }
     }
+
+    after(() => addToNewsletter(body.email));
 
     return NextResponse.json({ success: true, submission_id: submission?.id });
   } catch (error) {

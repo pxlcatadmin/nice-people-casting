@@ -180,6 +180,9 @@ export default function NiceListForm() {
             {submitting && <Spinner />}
             {submitting ? "Adding your name" : "Put my name down"}
           </button>
+          <p className="hint">
+            {"You'll also get our newsletter: castings, events and workshops. Unsubscribe any time."}
+          </p>
         </form>
       </main>
     </div>
